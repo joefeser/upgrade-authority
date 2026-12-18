@@ -1,13 +1,15 @@
 # ua dependency graph v0 — the contract for deferral-impact consumers
 
-**Status:** PROPOSED 2026-12-18 — awaiting Modernization Kit review. Not implemented. Nothing in
-this contract changes the planner, `plan.v1`, `registry.v1`, `drift.v1`, the HACP task packet, the
-campaign manifest, tracemap, or execution authority. "Proposal accepted" is not "execution
-authorized" (`ua-wits-integration.md`).
+**Status:** AMENDED 2026-12-18 after Modernization Kit coordinator review (two independent
+reviews; direction supported; the worked example passed independent Ajv Draft 2020-12 validation).
+The review's corrections are incorporated below and this text is the pinned contract; `ua graph` is
+implemented against it. Nothing in this contract changes the planner, `plan.v1`, `registry.v1`,
+`drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority.
+"Proposal accepted" is not "execution authorized" (`ua-wits-integration.md`).
 **Emits:** upgrade-authority (`ua graph`). **Consumes:** Modernization Kit.
 **Schema:** [`docs/schemas/dependency-graph.schema.v0.json`](../schemas/dependency-graph.schema.v0.json).
 **Worked example:** [`docs/contracts/examples/dependency-graph.v0.example.json`](examples/dependency-graph.v0.example.json)
-— it validates against the schema and its digest verifies.
+— it validates against the schema and both of its digests verify.
 
 ## 1. What it answers
 
@@ -39,7 +41,8 @@ ua graph <fixture-dir> [--out <file> | -o <file>]
   `--out` (the registry/drift convention); `--sanitized` applies to console output only.
 - Exit 0 for any successfully loaded input — unknowns are content, not failures. Exit 1 for usage,
   3 for load errors.
-- Byte-deterministic, no clock bytes, invariant to the order of records in any input file.
+- Byte-deterministic, no clock bytes. The semantic arrays are in a deterministic semantic order;
+  the snapshot block is raw input identity (§9).
 
 ## 3. The document
 
@@ -50,7 +53,13 @@ ua graph <fixture-dir> [--out <file> | -o <file>]
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "7b0eed0895abff2f1641bcd4a564cf814205955959a76e1f8578ec868eebca2b"
+    "value": "<64 hex>"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "<64 hex>"
   },
   "generator": "1.0.0",
   "snapshot": {
@@ -76,10 +85,10 @@ the house canonical form, the same family as `plan.v1` and `registry.v1`.
 
 `repos[]` has one entry per repo the engine knows: its ownership, whether it is archived, the union
 of its projects' frameworks, its projects with their own frameworks, its solution inventory, and
-`coverage` — scan status, which closure evidence exists, whether any of it is proof, and whether
-structure was evidenced at all. Coverage is what separates "no edge because none exists" from "no
-edge because nothing looked". When the structure channel is absent, `repos[].tfms` falls back to
-the repo-frameworks channel (`repo-frameworks.v0.json`); with neither it is `[]`.
+`coverage` — scan status, every closure source, and per-project closure coverage (§4). Coverage is
+what separates "no edge because none exists" from "no edge because nothing looked". When the
+structure channel is absent, `repos[].tfms` falls back to the repo-frameworks channel
+(`repo-frameworks.v0.json`); with neither it is `[]`.
 
 ## 4. Dependencies — directional
 
@@ -87,108 +96,78 @@ One edge per piece of evidence. Edges are never merged.
 
 | `relation` | from → to | Means | `evidence.kind` | Carries |
 |---|---|---|---|---|
-| `declared` | repo (and project, when named) → package | a reference site: what the source says | `package-reference`, `central-pin`, `version-override`, `packages.config` | `declaredConstraint`, `constraintSource`, path, line, commit |
-| `resolved` | repo → package | a closure row with a resolved version: what restore/build actually took. For a direct dependency, or one the closure could not classify (`dependencyRelation: "unknown"`) | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `dependencyNames`, `provable`, `tfm` |
-| `transitive` | repo → package | a closure row reached through another package; the repo has no reference site for it | `lockfile`, `deps.json` | `version`, `via`, `dependencyNames`, `provable`, `tfm` |
+| `declared` | repo (and project, when named) → package | a reference site: what the source says. No resolution | `package-reference`, `central-pin`, `version-override`, `packages.config` | `declaredConstraint`, `constraintSource`, path, line, commit |
+| `proven-direct` | repo → package | a **provable** closure row for a **direct** dependency | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `dependencyNames`, `tfm` |
+| `proven-transitive` | repo → package | a **provable** closure row reached through another package | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `via`, `dependencyNames`, `tfm` |
+| `proven-unclassified` | repo → package | a **provable** closure row whose directness the closure did not state | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `dependencyNames`, `tfm` |
+| `unproven` | repo → package | a closure observation that proves nothing, whatever relation it states | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `via`, `dependencyNames`, `tfm` |
 | `pack-dependency` | produced package → package | a produced package's static dependency, read from a project reference between the two producing projects | `project-reference` | target project and lines, `includeHash`, `extractorVersion` |
 
-- **Declared, resolved and transitive are distinct facts.** A repo that pins X and also has a
-  resolved row for X carries two edges. A transitive-only consumer carries one `transitive` edge
-  and no `declared` edge — exposed with no edit site. A consumer that never sees this difference
-  edits sites that do not exist or clears repos that are exposed.
+- **Declared, proven-direct, proven-unclassified and unproven are distinct facts, and unknown
+  directness is not direct.** A repo that pins X and has a proven direct row for X carries two
+  edges. A repo whose closure holds X without saying how is `proven-unclassified`: exposed, not
+  thereby direct. A transitive-only consumer carries one `proven-transitive` edge and no `declared`
+  edge — exposed with no edit site.
+- **Provable mirrors the planner's gate.** A checked-in lockfile row is proof; a deps.json row is
+  proof only under a `fresh` / `fresh-by-build` build verdict with a manifest hash. Everything else
+  is `unproven`: reported, never used for a claim.
 - **`declaredConstraint: ""`** — the reference is evidenced, its version is not (no inline version
   and no correlated central pin). Never guess it.
 - **`tfm`** is the framework this relationship is evidenced for, verbatim from the source
   (framework-specific lockfile and deps.json groups stay separate edges). Omitted means not
   evidenced at that site; it does **not** mean every framework. The project's own declarations are
   in `repos[].projects[].tfms`, the repo's union in `repos[].tfms`.
-- **Closure rows are all reported, and each says whether it is proof.** `provable` mirrors the
-  planner's gate: a checked-in lockfile row is proof; a deps.json row is proof only under a
-  `fresh` / `fresh-by-build` build verdict. `provable: false` is an observation that proves nothing
-  in either direction.
-- **`dependencyNames`** are the children a closure row names — enough to rebuild the closure graph
-  inside one (lockfile, framework) group. **`dependencyNamesOmitted: true`**: the scanner bounded
-  the list out of the fact. Unknown child detail, never evidence of absence.
+- **`dependencyNames`** are the children a closure row names, parent to child — enough to rebuild
+  the closure graph inside one (lockfile, framework) group with its direction intact.
+  **`dependencyNamesOmitted: true`**: the scanner bounded the list out of the fact. Unknown child
+  detail, never evidence of absence.
 - **`via`** is the direct parent the closure names for a transitive row; omitted when the parent is
   not evidenced.
 - **`siteSpelling`** — identity is case-insensitive (SPEC-021); the site's own spelling is emitted
   only when it differs from `to.packageId`, because that is what an edit must match.
-- **A `pack-dependency` edge is a declaration and it is unversioned.** It says the producing
-  project references the sibling's project. It cannot say whether a sibling needs a *newer* version
-  of the deferred package.
+- **A `pack-dependency` edge is directional and it is unversioned.** `from` is the package whose
+  producing project carries the reference; `to` is the referenced package. It says nothing about
+  versions, so it **never establishes a mandatory upgrade or a co-deferral in either direction**.
 - In-repo project-reference consumption is deliberately not a consumer fact (the scanner's law:
   in-repo consumption is not `PackageReferenced` evidence). It appears only as `pack-dependency`
   evidence and `project-reference` membership.
 
-A transitive edge and a producer-side edge, from the worked example (shown with the indentation
-they carry as array elements):
+### Closure coverage — one project's closure is not the repository's
 
-```json
-  {
-    "from": {
-      "repo": "api"
-    },
-    "to": {
-      "packageId": "Contoso.Core.Abstractions"
-    },
-    "relation": "transitive",
-    "evidence": {
-      "kind": "lockfile",
-      "lockfile": "src/Api/packages.lock.json"
-    },
-    "version": "1.4.0",
-    "via": "Contoso.Core.Lib",
-    "dependencyNames": [],
-    "provable": true,
-    "tfm": "net8.0"
-  }
-```
+A lockfile for one project proves that project's closure and nothing about the repo's other
+projects. `coverage.closure` lists every closure source (a lockfile, a built deps.json): its path,
+the project it is attributed to (the project in its directory), whether it is provable, and the
+frameworks it has rows for, normalized to short form. `coverage.closureCoverage` then states, per
+evidenced project, which of its declared frameworks are covered by a provable source:
 
-```json
-  {
-    "from": {
-      "repo": "core",
-      "packageId": "Contoso.Core.Lib",
-      "projectPath": "src/Lib/Lib.csproj"
-    },
-    "to": {
-      "packageId": "Contoso.Core.Abstractions",
-      "repo": "core",
-      "projectPath": "src/Abstractions/Abstractions.csproj"
-    },
-    "relation": "pack-dependency",
-    "evidence": {
-      "kind": "project-reference",
-      "path": "src/Lib/Lib.csproj",
-      "line": 7,
-      "extractorVersion": "project-file/0.4.2",
-      "includeHash": "2222222222222222222222222222222222222222222222222222222222222222",
-      "targetProjectPath": "src/Abstractions/Abstractions.csproj",
-      "targetStartLine": 4,
-      "targetEndLine": 5
-    },
-    "targetPackageIdProvenance": "declared"
-  }
-```
+| `status` | Meaning |
+|---|---|
+| `complete` | every evidenced project has provable closure evidence for every framework it declares — the **only** state in which a negative conclusion may be drawn |
+| `partial` | the inventory is evidenced and at least one project or framework lacks provable coverage |
+| `unknown` | the inventory or a framework is not evidenced, or a closure source cannot be placed |
+
+A project is `unknown` when it declares no evidenced framework or a provable source attributed to
+it carries none. A closure source that matches no single evidenced project makes the repo
+`unknown`. **A negative conclusion requires `complete`** (§11 rule 4). The planner's own
+not-affected rule is more permissive — the presence of a lockfile suffices there — and it is
+unchanged by this contract.
 
 ## 5. Build membership — what builds together
 
 | `basis` | `projects` | Evidence | Strength |
 |---|---|---|---|
-| `repository` | every evidenced project of the repo | producer claims and reference sites | always true; the weakest boundary |
-| `project-reference` | `[from, to]` | the reference line in the referencing project, the identity span in the referenced one | compile-time coupling |
-| `central-package-management` | the projects one central pin feeds | the props file and its line | version-pin coupling; partial by nature (only projects evidenced to consume a pin) |
+| `repository` | every evidenced project of the repo | producer claims and reference sites | the weakest boundary |
+| `project-reference` | `[from, to]` | the reference line in the referencing project, the identity span in the referenced one | compile-time coupling, `from` to `to` |
+| `central-package-management` | the projects one central pin feeds | the props file | version-pin coupling; partial by nature (only projects evidenced to consume a pin) |
 | `solution` | `[]` | the solution file path | an inventory fact — membership is unknown |
 
 Laws:
 
 - **Solution membership is never inferred.** The scanner declares solution files; it does not
-  evidence which projects a solution contains (verified against current upstream, §14). Every
-  `solution` entry therefore carries `membership: "unknown"` and the repo gets a
-  `solution-membership` unknown. The inventory is build-scope information only.
-- **Shared build membership is never promoted** to a dependency or to publication coordination.
-- Project references are evidenced only between two projects that both produce a package (the
-  producer reader's scope). Every other project reference is unknown.
+  evidence which projects a solution contains (§14). Every `solution` entry carries
+  `membership: "unknown"` and the repo gets a `solution-membership` unknown. The inventory is
+  build-scope information only.
+- **Shared build membership is never promoted** to a dependency or to a publication obligation.
 
 ## 6. Publication — what publishes together
 
@@ -203,29 +182,12 @@ Laws:
 Laws:
 
 - **Independent publication is never inferred** — not from absent dependencies, not from different
-  workflows, not from differing version numbers. No value means independent; `[]` means unknown.
-- **Coordinated publication is never inferred from solution membership**, nor from a shared
-  repository, a project reference or a version number.
-- A shared workflow definition is not evidence that one run publishes every member, nor that
-  members share a version. It is exactly the stated scope.
-
-```json
-  {
-    "repo": "core",
-    "packageId": "Contoso.Core.Lib",
-    "status": "published",
-    "coordination": [
-      {
-        "basis": "shared-workflow-definition",
-        "workflowPath": ".github/workflows/release.yml",
-        "group": "core#workflow:.github/workflows/release.yml",
-        "claimSources": [
-          "ci-pack-step"
-        ]
-      }
-    ]
-  }
-```
+  workflows, not from differing version numbers. No value means independent; `[]` means none
+  evidenced.
+- **Mandatory coordinated publication is never inferred.** A shared repository, a shared solution
+  or a shared workflow definition is evidence of scope, not of obligation: no value in this
+  contract says a package must be published together with another. A shared workflow definition is
+  not evidence that one run publishes every member, nor that members share a version.
 
 ## 7. Packages and producers
 
@@ -237,51 +199,30 @@ Laws:
 - **`producers[]` has one row per (repo, package) identity.** `provenance` is the winning claim as
   fusion recorded it; `provenances` lists every class recorded (a versionless shadow claim stays
   visible). When two repos claim one package, both rows are listed and nothing is chosen.
-- **`projectPaths`** — several producers sharing one path are several packages from one project.
-- **`identityProvenance`** — the scanner's honesty tiers for the id, verbatim (`declared`,
-  `interpolated`, `derived-default`, `declared-id`). A derived default is a weaker claim than a
-  declaration and must not be presented as one.
-
-`packDependencyEvidence.status` — whether the producer's dependency on its siblings is known:
+- **An ambiguous producer keeps its uncertainty.** `projectPaths` lists every producing project;
+  `claims[]` lists every scan claim with its own evidence status; `producedVersion` is omitted when
+  the rows for one identity disagree.
+- **`packDependencyEvidence` on the producer row aggregates over producing projects,
+  conservatively.** The evidence describes one project's reference list, so claims naming the
+  **same** project path are one observation and the most complete of them stands — a CI claim and a
+  project claim for one project describe the same project file, and the CI lane (which carries no
+  pack-dependency evidence) must not erase the project lane's read. Across **different** projects
+  the aggregate is the worst: any `unknown` project makes it `unknown`, else any `partial` makes it
+  `partial`, else all-empty is `evidenced-empty` and otherwise `evidenced`. The counts are sums. A
+  claim that names no project adds no project and no evidence; a producer with no attributed
+  project is `unknown`. Every claim keeps its own status in `claims[]`, so a reader that wants the
+  strictest reading — any `unknown` claim at all — can compute it.
 
 | status | Meaning |
 |---|---|
 | `evidenced` | the producing project's references to other produced packages were read in full |
 | `evidenced-empty` | a scanner version that emits the evidence (project-file 0.4.2 or later) saw none |
 | `partial` | some was truncated, omitted or unattributed — the counts say how much |
-| `unknown` | no claim carried the evidence: an older scan, a CI-only claim, no project named. Read the dependency set as unknown, not empty |
+| `unknown` | no evidence was carried: an older scan, a CI-only claim, no project named. Read the dependency set as unknown, not empty |
 
-```json
-    {
-      "repo": "core",
-      "provenance": "ci-defined",
-      "provenances": [
-        "ci-defined",
-        "project-declared"
-      ],
-      "producedVersion": "1.4.0",
-      "publicationStatus": "published",
-      "projectPaths": [
-        "src/Lib/Lib.csproj"
-      ],
-      "workflowPaths": [
-        ".github/workflows/release.yml"
-      ],
-      "identityProvenance": [
-        "declared-id",
-        "interpolated"
-      ],
-      "claimSources": [
-        "build-file",
-        "ci-pack-step"
-      ],
-      "packDependencyEvidence": {
-        "status": "evidenced",
-        "unresolvedCount": 0,
-        "omittedCount": 0
-      }
-    }
-```
+- **`identityProvenance`** — the scanner's honesty tiers for the id, verbatim (`declared`,
+  `interpolated`, `derived-default`, `declared-id`). A derived default is a weaker claim than a
+  declaration and must not be presented as one.
 
 ## 8. Release units — the planner's model, reported and unchanged
 
@@ -293,26 +234,32 @@ evidence. **It is not changed by this contract** — the planner does not consum
 declare a version. `uniform`: every declared version shares one major. `differs`: at least two
 majors. A `differs` unit is not thereby a set of independently published packages (§6).
 
-## 9. Snapshot identity and source provenance
+## 9. Two identities: the evidence, and this document
 
-- **`digest`** — sha256 of the JCS (RFC 8785) serialization of
-  `{"domain":"io.ua.dependency-graph.v0","record":<document minus digest>}`: the same envelope
-  shape as task packets and the campaign manifest. Two graphs with one digest derive from one
-  input snapshot through one planner.
-- **`snapshot.repos`** — every repo the engine knows, normalized as the planner resolves it.
-- **`snapshot.inputSha256`** — raw-byte sha256 of each present input the graph derives from. Two
-  graphs with equal snapshot blocks derive from equal bytes. A replan that changes any input is a
-  visible new revision.
-- **`snapshot.otherInputs`** — other top-level files under `input/`: present, not read, not hashed
-  (flag-passed truth files live there in some fixtures). `ua graph` never refuses on them; this
-  differs from `export-campaign`'s typed refusal on purpose — a read-only report must not fail
-  because a feed file sits beside the inputs.
+- **`semanticDigest`** — the identity of the **evidence**: sha256 of the JCS (RFC 8785)
+  serialization of `{"domain":"io.ua.dependency-graph.v0/semantic","record":{scope when present,
+  repos, packages, dependencies, buildMembership, publication, releaseUnits, unknowns}}`. The arrays
+  are in the deterministic semantic order of §12, so two documents with one `semanticDigest` state
+  the same evidence regardless of how their input files were ordered.
+- **`snapshot`** — the **raw identity of the inputs**: `repos` (every repo the engine knows,
+  normalized as the planner resolves it) and `inputSha256` (raw-byte sha256 of each present input
+  the graph derives from). **Reordered source bytes legitimately change these values** while the
+  evidence is unchanged.
+- **`digest`** — the identity of **this document**: the JCS envelope over the document minus
+  `digest` and `semanticDigest`, so it covers the evidence, the raw snapshot and the generator. A
+  change to any of them — including a pure reordering of records inside an input file — is a new
+  identity. Same envelope shape as task packets and the campaign manifest.
+- **`snapshot.otherInputs`** — names of other top-level files under `input/`, listed for
+  transparency only. Their bytes are not read and not hashed: they are **outside the evidence
+  coverage of this document and outside the digest's content guarantee**. `ua graph` never refuses
+  on them (unlike `export-campaign`'s typed refusal — a read-only report must not fail because a
+  feed file sits beside the inputs).
 - **Per-record provenance.** Producers: claim provenance, identity provenance, claim source,
-  project and workflow paths. Edges: evidence kind, site path and line, commit, lockfile path,
-  upstream deps.json placeholders passed through untouched, extractor version on producer-side
-  edges.
+  project and workflow paths, per-claim evidence status. Edges: evidence kind, site path and line,
+  commit, lockfile path, upstream deps.json placeholders passed through untouched, extractor
+  version on producer-side edges.
 - **`generator`** — the ua assembly version: same inputs and a changed graph builder give a
-  different digest, nameably.
+  different `digest` and the same `semanticDigest` for the same evidence, nameably.
 - **Not carried:** the scanner's fact id and rule id do not reach fixture inputs today. Provenance
   is at the level of evidence kind + input file + site + commit. Fact-level traceability is a
   separate, larger change to the consumer-fact contract and is not smuggled in here.
@@ -325,13 +272,13 @@ majors. A `differs` unit is not thereby a set of independently published package
 |---|---|---|
 | `structure-absent` | repo | no project or solution evidence (older ingest, or no project facts) |
 | `solution-membership` | repo | solution files are declared; which projects they contain is not evidenced |
-| `closure-absent` | repo | something is consumed but there is no closure evidence — transitive exposure unknown |
-| `closure-not-provable` | repo | closure rows exist but none is usable as proof |
+| `closure-coverage` | repo | closure coverage is not complete — no negative conclusion may be drawn for this repo |
 | `scan-coverage` | repo | package-relevant evidence was lost, or no coverage record exists |
 | `producer-contradiction` | package | two or more repos claim it |
+| `producer-ambiguous` | producer | the rows for one identity disagree (versions or publication status) |
 | `producer-unknown` | package | consumed, produced nowhere, declared nowhere |
 | `pack-dependency-unevidenced` | producer | no claim carried pack-dependency evidence |
-| `pack-dependency-partial` | producer | some pack-dependency evidence was bounded out |
+| `pack-dependency-partial` | producer | some pack-dependency evidence was bounded out or left unattributed |
 
 An observed edge is never downgraded by an unknown: a repo with scan gaps and a declared edge is
 consumed *and* carries additional unknown work. That is the planner's rule and it holds here.
@@ -340,40 +287,50 @@ consumed *and* carries additional unknown work. That is the planner's rule and i
 
 Let P be the package whose upgrade is deferred.
 
-1. **Direct consumers** — distinct `from.repo` over `declared` and `resolved` edges to P. (`resolved`
-   includes rows whose directness the closure could not state.)
-2. **Closure-evidenced transitive consumers** — distinct `from.repo` over `transitive` edges to P
-   with `provable: true`.
-3. **Every other repo** — if `coverage.closureKinds` is non-empty, `coverage.provableClosure` is
-   true and the repo has no edge to P: no closure-evidenced path to P (positive evidence, on the
-   planner's terms). Otherwise: **unknown**.
-4. **Siblings in the producer's repo** are affected only through evidence, and each kind of
-   evidence is a different consequence: a `pack-dependency` edge in either direction (a
-   declaration — see §4), a shared `publication` group (release coupling), shared
-   `buildMembership` (build coupling). No evidence: unknown, never "unaffected".
-5. **Ripple through an internal package Q** — repo C consumes Q. Whether Q carries P is known only
-   from a `pack-dependency` edge Q → P or from C's own closure (a `transitive` edge C → P with
-   `via: Q`). Otherwise: unknown.
-6. **Never parse prose and never infer from wave order** — this document has neither.
+1. **Direct consumers** — distinct `from.repo` over `declared` and `proven-direct` edges to P. A
+   `proven-unclassified` edge is not direct; an `unproven` edge is nothing.
+2. **Closure-proven transitive consumers** — distinct `from.repo` over `proven-transitive` edges to
+   P. **A transitive ripple claim requires provable closure evidence**; an `unproven` row supports
+   none, whatever relation it states.
+3. **Exposed, classification unknown** — a repo with a `proven-unclassified` edge to P holds P in
+   its proven closure without the closure saying whether the path is direct or transitive.
+4. **Every other repo** — "no closure-evidenced path to P" **only** when `coverage.scan` is
+   `complete` **and** `coverage.closureCoverage.status` is `complete`. Otherwise: **unknown**. One
+   project's closure never establishes repository-wide absence.
+5. **Siblings in the producer's repo** — a `pack-dependency` edge is a directional, unversioned
+   declaration. Deferring P leaves every sibling's requirement **unknown**: such an edge never
+   establishes a mandatory upgrade or a co-deferral. Shared `buildMembership` is build coupling and
+   a shared `publication` group is scope evidence; neither is an obligation. No evidence: unknown,
+   never "unaffected".
+6. **Ripple through an internal package Q** — repo C consumes Q. C is exposed to P **only** on a
+   `proven-transitive` edge C → P in C's own closure. A `pack-dependency` edge Q → P is a
+   declaration and leaves C's exposure unknown.
+7. **Publication** — no evidence in this contract establishes mandatory coordinated publication.
+8. **Never parse prose and never infer from wave order** — this document has neither.
 
 Known limit, stated: the planner treats the presence of a lockfile as a complete closure. It cannot
-tell a repo whose lockfile covers one project from one whose lockfile covers all of them, and
-neither can this graph.
+tell a repo whose lockfile covers one project from one whose lockfile covers all of them. This
+contract can (§4), and it refuses the negative conclusion there; the planner is unchanged.
 
 ## 12. Ordering and identity
 
+Semantic order — deterministic, never a function of input file order:
+
 - Ordinal: `snapshot.repos`, `snapshot.inputSha256` keys, `otherInputs`, `repos` (by repo),
-  `repos[].projects` (by path), `tfms`, `solutions`, `packages` (by package id), producers (by
-  repo), `publication` (by repo, then package id), `releaseUnits` (by repo).
+  `repos[].projects` (by path), `tfms`, `solutions`, `coverage.closure` (by path),
+  `closureCoverage.projects` (by path), `packages` (by package id), producers (by repo), `claims`
+  (by provenance rank, then project path, then workflow path, then extractor version), `publication`
+  (by repo, then package id), `coordination` (by group), `releaseUnits` (by repo), `unknowns`
+  (by kind in the schema's listed order, then subject, then detail).
 - Fixed order: `coverage.closureKinds` `[lockfile, deps.json]`; `provenances`
   `[operator-declared, ci-defined, project-declared]`; producer `claimSources`
   `[build-file, ci-pack-step, ci-hint-workflow]`; coordination `claimSources`
   `[ci-pack-step, ci-hint-workflow]`; `buildMembership` by basis
-  `[repository, project-reference, central-package-management, solution]`; `unknowns` by kind in
-  the schema's listed order.
+  `[repository, project-reference, central-package-management, solution]`.
 - `dependencies` by the tuple (from repo, from package id, from project path, to package id,
-  relation in the order declared / resolved / transitive / pack-dependency, evidence kind,
-  evidence path, lockfile, framework, line, `via`, version).
+  relation in the order declared / proven-direct / proven-transitive / proven-unclassified /
+  unproven / pack-dependency, evidence kind, evidence path, lockfile, framework, line, `via`,
+  version).
 - Unit packages use the planner's natural sort; `versioning.groups` is largest group first, tie on
   the lowest major.
 - Package identity is case-insensitive; one spelling per node. Repo identity is the planner's,
@@ -399,10 +356,10 @@ scan-sourced producer claim, as the scanner emitted it, **before fusion**:
       "projectPath": "src/Lib/Lib.csproj", "packageIdProvenance": "interpolated", "packageIdSource": "MSBuildProjectName",
       "packDependencyCount": 1, "packDependencies": ["Contoso.Core.Abstractions"],
       "packDependencyEvidence": [
-        { "line": 7, "includeHash": "2222222222222222222222222222222222222222222222222222222222222222",
-          "targetProjectPath": "src/Abstractions/Abstractions.csproj",
-          "packageId": "Contoso.Core.Abstractions", "packageIdSource": "PackageId", "packageIdProvenance": "declared",
-          "targetStartLine": 4, "targetEndLine": 5 } ],
+        { "Line": 7, "IncludeHash": "2222222222222222222222222222222222222222222222222222222222222222",
+          "TargetProjectPath": "src/Abstractions/Abstractions.csproj",
+          "PackageId": "Contoso.Core.Abstractions", "PackageIdSource": "PackageId", "PackageIdProvenance": "declared",
+          "TargetStartLine": 4, "TargetEndLine": 5 } ],
       "packDependencyCoverage": "partial", "packDependencyUnresolvedCount": 1 }
   ]
 }
@@ -418,14 +375,14 @@ scan-sourced producer claim, as the scanner emitted it, **before fusion**:
 | `packageIdProvenance`, `packageIdSource`, `packSignals` | same names | identity tiers and how the claim was made |
 | `packDependencies` | `packDependencies` | split into an array |
 | `packDependenciesTruncated`, `packDependenciesOmittedCount` | same names | when the joined list exceeded the scanner's bound |
-| `packDependencyEvidence` | `packDependencyEvidence` | parsed; property names verbatim |
+| `packDependencyEvidence` | `packDependencyEvidence` | parsed; the scanner's member names kept verbatim (`Line`, `IncludeHash`, `TargetProjectPath`, `PackageId`, `PackageIdSource`, `PackageIdProvenance`, `TargetStartLine`, `TargetEndLine`) |
 | `packDependencyCount`, `packDependencyUnresolvedCount`, `packDependencyEvidenceCount`, `packDependencyEvidenceOmittedCount`, `packDependencyReferenceOmittedCount` | same names | integers |
 | `packDependencyCoverage` | `packDependencyCoverage` | `partial` |
 
-- The pack-dependency family passes through with the scanner's own property names (the SPEC-019 §4
+- The pack-dependency family passes through with the scanner's own names (the SPEC-019 §4
   precedent: upstream evidence is never renamed or rewritten); counts become integers.
-- The key is omitted entirely when no scan claim exists, so every fixture without producer facts
-  keeps its bytes.
+- The key is omitted entirely when the fixture has no scan-sourced producer claim, so every
+  hand-written fixture keeps its bytes.
 - **Why a list and not fields on `producers[]`:** fusion collapses claims — a CI claim outranks a
   project claim, an operator sidecar overrides both — and only the project claim carries pack
   dependencies. Structure on the collapsed entry would be lost, or need merge rules for every
@@ -433,7 +390,8 @@ scan-sourced producer claim, as the scanner emitted it, **before fusion**:
   stays visible, and operator entries are never edited.
 - The planner, registry, drift, audit and the upgrade-plan layer do not read `claims[]`.
 - A malformed value (a non-string where a string is expected, a non-numeric or negative count, an
-  unknown coverage value) is skipped with a warning naming the fact. Never guessed.
+  unknown coverage value, evidence that is not an array) is skipped with a warning naming the
+  fact. Never guessed.
 
 **B. A new input, `input/repo-structure.v0.json`:**
 
@@ -451,11 +409,12 @@ existing `repo-frameworks.v0.json` is untouched — it is the upgrade-plan layer
 **C. Effect on existing material**
 
 - Hand-written fixture inputs are unchanged: no claims, no structure file.
-- Real-ingest fixture inputs regenerate: `F-ci` gains `claims[]` and the structure file. Its
-  planner-visible content does not change, and every golden — plan, report, registry — stays
-  byte-identical, asserted by the selftest pins that already exist.
-- An older fixture yields `coverage.structure: "absent"`, `projectPaths: []`,
-  `packDependencyEvidence.status: "unknown"` — never an error, never an empty-looking fact.
+- Real-ingest fixture inputs regenerate where a selftest pins them by bytes: `F-ci` gains `claims[]`
+  and the structure file. Its planner-visible content does not change, and every golden — plan,
+  report, registry — stays byte-identical.
+- An older fixture yields `coverage.structure: "absent"`, `closureCoverage.status: "unknown"`,
+  `projectPaths: []`, `packDependencyEvidence.status: "unknown"` — never an error, never an
+  empty-looking fact.
 
 ## 14. The upstream contract relied on
 
@@ -492,20 +451,36 @@ the deferred rung); a project reference where either end does not produce a pack
 - A reader ignores members it does not recognize. A reader that meets an unrecognized enum value
   treats it as unknown and says so — never as absence of evidence.
 - A new coordination basis or build-membership basis is additive. Nothing in v0 may ever be read as
-  "independent".
+  "independent" or as "mandatory".
 
-## 16. Fixture coverage — synthetic, neutral names
+## 16. Fixtures — synthetic, neutral names
 
 Each fixture is hand-written inputs plus a `golden/plan.json` and a
-`golden/dependency-graph.v0.json`, checked for bytes, determinism and input-order invariance:
+`golden/dependency-graph.v0.json`, checked for bytes, determinism and input-order invariance. The
+selftest also runs a reference reader that implements §11 over every negative fixture and asserts
+the conservative result.
+
+Positive:
 
 | Fixture | Covers |
 |---|---|
 | `F-graph-multi-package` | one project packed under two ids (two CI claims, one `projectPath`); sibling projects; pack dependencies with line evidence; an unattributed reference; a truncated list |
 | `F-graph-multi-solution` | two solutions and four projects; membership unknown; nothing inferred from the inventory |
-| `F-graph-independent-siblings` | the F1b shape — eight packages on one major, two on another: `versioning: differs`, coordination unknown, and no value meaning independent anywhere |
-| `F-graph-coordinated-release` | three producers share one workflow definition (one `ci-pack-step`, two `ci-hint-workflow`); a fourth is packed by another workflow: coordination evidenced for the group, unknown for the fourth; one operator-declared `unpublished` |
-| `F-graph-partial-evidence` | a transitive-only consumer; stale deps.json rows (`provable: false`); one lockfile across two frameworks; an omitted child list; an unknown producer; a produced-but-unconsumed package; two repos claiming one id; a case-variant site spelling; an archived repo; an externally owned repo; a central-pin fan-out; a repo with scan gaps |
+| `F-graph-independent-siblings` | the F1b shape — eight packages on one major, two on another: `versioning: differs`, no coordination evidenced, and no value meaning independent anywhere |
+| `F-graph-coordinated-release` | three producers share one workflow definition (one `ci-pack-step`, two `ci-hint-workflow`); a fourth is packed by another workflow: coordination evidenced for the group, none for the fourth; one operator-declared `unpublished` |
+| `F-graph-partial-evidence` | a transitive-only consumer; stale deps.json rows; one lockfile across two frameworks; an omitted child list; an unknown producer; a produced-but-unconsumed package; a case-variant site spelling; an archived repo; an externally owned repo; a central-pin fan-out; a repo with scan gaps |
+
+Negative — one per review correction:
+
+| Fixture | The correction it pins |
+|---|---|
+| `F-graph-neg-one-project-closure` | one project's lockfile in a two-project repo gives `closureCoverage.status: "partial"` — no negative conclusion, where the planner's unchanged rule says not-affected |
+| `F-graph-neg-unknown-directness` | a closure row with unknown directness is `proven-unclassified` and is not a direct consumer |
+| `F-graph-neg-unproven-transitive` | a stale transitive row is `unproven` and supports no ripple claim |
+| `F-graph-neg-reference-direction` | a pack dependency exists in one direction only, and establishes no mandatory upgrade or co-deferral |
+| `F-graph-neg-shared-not-mandatory` | a shared repository, solution and workflow definition yield evidence groups and never mandatory coordination |
+| `F-graph-neg-ambiguous-producer` | two producing projects with different evidence aggregate to the worst and every claim and every project stays visible; two lanes claiming ONE project do not erase each other; disagreeing rows stay ambiguous |
+| `F-graph-neg-reordered-bytes` | the same evidence as `F-graph-multi-package` with reordered input records: equal `semanticDigest`, different `snapshot.inputSha256` and `digest` |
 
 Plus one real-path case: synthetic scans (`facts.ndjson` + `scan-manifest.json` in the current
 upstream shape) run through `Ingest.Run`, so the claims and structure files are produced by the
@@ -516,24 +491,33 @@ the loader, not the ingest.
 
 - Any planner behavior: units stay `assumed-same-repo`; `plan.v1`, `registry.v1`, `drift.v1`,
   `apply`, `push` and their goldens are untouched.
-- An impact verb. The reading rules above are the contract; ua computes no closure in v0.
+- An impact verb — deferred by the review: `ua impact` is to be implemented inside ua later so the
+  reading rules keep one authoritative implementation.
 - Allowed maxima, pegs, per-framework ceilings (the upgrade-plan layer) and advisories (audit).
   The graph says who consumes what, never what version they may take.
-- Project-to-solution membership and pack scope — both need a scanner slice.
+- Project-to-solution membership and pack scope — both need a scanner slice; neither is a
+  prerequisite for this conservative reporting.
 - Publish receipts, feed truth for internal packages, operator-declared publication groups.
 - tracemap, HACP, Modernization Kit, execution authority.
 
-## 18. Decisions requested from review
+## 18. Review record
 
-1. **`claims[]` as a separate list** rather than structure fields on `producers[]` (recommended —
-   lossless under fusion).
-2. **Coordination evidence scoped to the workflow definition**, and no operator-declared
-   publication group in v0 (recommended — unknown is valid, and the operator already has
-   `publicationStatus`). Does Modernization Kit need a declared group?
-3. **Project-to-solution membership stays unknown in v0.** Is the solution inventory enough for
-   deferral analysis, or is the scanner slice a prerequisite?
-4. **Digest as the JCS envelope**, consistent with packets and the campaign manifest (recommended).
-5. **`ua graph` lists unrecognized input files instead of refusing** (recommended for a read-only
-   report).
-6. **Whether Modernization Kit later wants `ua impact --defer <package>`** computing §11 inside ua,
-   so the reading rules have one implementation.
+Modernization Kit coordinator review against `e1b55df`, two independent reviews, both supporting
+the direction:
+
+1. Separate `claims[]` — approved.
+2. Workflow-definition evidence only; no operator-declared publication group in v0 — approved.
+3. Solution membership unknown in v0; no scanner change is a prerequisite — approved.
+4. JCS envelope — approved.
+5. Unrecognized inputs listed, explicitly outside evidence coverage and digest content
+   guarantees — approved.
+6. `ua impact` to be implemented inside ua later — approved, deferred.
+
+Corrections incorporated before implementation: repository-wide absence needs complete
+project/framework coverage; declared, proven-direct, proven-unclassified and unproven observations
+are separate and unknown directness is not direct; transitive ripple needs provable closure;
+dependency direction is preserved and unversioned project references establish no mandatory upgrade
+or co-deferral; shared repository, solution or workflow evidence establishes no mandatory
+coordinated publication; ambiguous producers keep their uncertainty and coverage aggregates
+conservatively; semantic order is distinguished from raw snapshot identity; a negative fixture
+covers each correction (§16).

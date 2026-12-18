@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "upgrade-authority/dependency-graph.schema.v0.json",
   "title": "upgrade-authority Dependency Graph v0",
-  "description": "Output contract for `ua graph` (docs/contracts/ua-dependency-graph-v0.md): typed producer-to-consumer evidence for deferral-impact consumers. A read-only report over the same fused evidence the planner, registry and drift read. Closed key sets: ua emits exactly the documented members; a reader ignores members it does not recognize and treats an unrecognized enum value as unknown, never as absence of evidence. Three concepts are kept in separate arrays so one can never be read as another: dependencies (directional), buildMembership (build-boundary evidence), publication (release evidence).",
+  "description": "Output contract for `ua graph` (docs/contracts/ua-dependency-graph-v0.md): typed producer-to-consumer evidence for deferral-impact consumers. A read-only report over the same fused evidence the planner, registry and drift read. Closed key sets: ua emits exactly the documented members; a reader ignores members it does not recognize and treats an unrecognized enum value as unknown, never as absence of evidence. Three concepts are kept in separate arrays so one can never be read as another: dependencies (directional), buildMembership (build-boundary evidence), publication (release evidence). Unknown is an answer everywhere.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "digest",
+    "semanticDigest",
     "generator",
     "snapshot",
     "repos",
@@ -24,6 +25,9 @@
     },
     "digest": {
       "$ref": "#/$defs/digest"
+    },
+    "semanticDigest": {
+      "$ref": "#/$defs/semanticDigest"
     },
     "generator": {
       "type": "string",
@@ -105,7 +109,32 @@
         },
         "value": {
           "$ref": "#/$defs/sha256",
-          "description": "sha256 of the JCS (RFC 8785) serialization of {\"domain\":<digestDomain>,\"record\":<this document minus digest>} — the same envelope shape as task packets and the campaign manifest"
+          "description": "the IDENTITY of this document: sha256 of the JCS (RFC 8785) serialization of {\"domain\":<digestDomain>,\"record\":<this document minus digest and semanticDigest>}. It covers the evidence, the raw-byte snapshot and the generator. A change to any of them — including a pure reordering of records inside an input file — is a new identity"
+        }
+      }
+    },
+    "semanticDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "canonicalization",
+        "digestDomain",
+        "value"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "sha256"
+        },
+        "canonicalization": {
+          "const": "json-rfc8785-jcs"
+        },
+        "digestDomain": {
+          "const": "io.ua.dependency-graph.v0/semantic"
+        },
+        "value": {
+          "$ref": "#/$defs/sha256",
+          "description": "the identity of the EVIDENCE: sha256 of the JCS serialization of {\"domain\":<digestDomain>,\"record\":{scope (when present), repos, packages, dependencies, buildMembership, publication, releaseUnits, unknowns}}. The arrays are in the deterministic semantic order the contract defines, so two documents with one semanticDigest state the same evidence. It does not cover input bytes or the generator"
         }
       }
     },
@@ -145,7 +174,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/sha256"
           },
-          "description": "raw-byte sha256 of each PRESENT input the graph derives from; keys ordinal-sorted. Two graphs with equal snapshot blocks derive from equal bytes"
+          "description": "RAW SNAPSHOT IDENTITY: raw-byte sha256 of each PRESENT input the graph derives from, keys ordinal-sorted. Reordered source bytes legitimately change these values while the evidence (semanticDigest) is unchanged"
         },
         "otherInputs": {
           "type": "array",
@@ -153,7 +182,7 @@
           "items": {
             "type": "string"
           },
-          "description": "names of other top-level files under input/ — present, NOT read, NOT hashed into inputSha256 (flag-passed truth files live there in some fixtures). The graph never refuses on them; omitted when none"
+          "description": "names of other top-level files under input/ — listed for transparency only. Their bytes are not read and not hashed; they are outside the evidence coverage of this document and outside the digest's content guarantee. The graph never refuses on them; omitted when none"
         }
       }
     },
@@ -287,7 +316,7 @@
           "items": {
             "type": "string"
           },
-          "description": "the project's own TargetFramework/TargetFrameworks declarations, ordinal; [] when the project declared none that was evidenced"
+          "description": "the project's own TargetFramework/TargetFrameworks declarations, verbatim, ordinal; [] when the project declared none that was evidenced"
         }
       }
     },
@@ -299,7 +328,8 @@
         "scanGaps",
         "structure",
         "closureKinds",
-        "provableClosure"
+        "closure",
+        "closureCoverage"
       ],
       "properties": {
         "scan": {
@@ -330,11 +360,14 @@
               "deps.json"
             ]
           },
-          "description": "which resolved-closure evidence kinds the repo carries, in this fixed order; [] = no closure evidence, so transitive exposure is unknown for every package"
+          "description": "which closure evidence kinds the repo carries, in this fixed order; [] = no closure evidence"
         },
-        "provableClosure": {
-          "type": "boolean",
-          "description": "true when at least one closure row is usable as proof (checked-in lockfile rows, or deps.json rows under a fresh/fresh-by-build build verdict) — the planner's own gate; false means closure rows are reported but prove nothing in either direction"
+        "closure": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/closureSource"
+          },
+          "description": "one entry per closure source (a lockfile, a built deps.json), ordinal by path"
         },
         "buildFreshness": {
           "enum": [
@@ -344,6 +377,105 @@
             "fresh-by-build"
           ],
           "description": "build-freshness.v0 verdict for the repo; omitted when the fixture records none (conservative: deps.json rows alone are not proof)"
+        },
+        "closureCoverage": {
+          "$ref": "#/$defs/closureCoverage"
+        }
+      }
+    },
+    "closureSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "provable",
+        "frameworks"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "lockfile",
+            "deps.json"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "the lockfile path, or the built manifest path under bin/"
+        },
+        "provable": {
+          "type": "boolean",
+          "description": "usable as proof under the planner's gate: a checked-in lockfile row always is; a deps.json row only under a fresh / fresh-by-build build verdict with a manifest hash"
+        },
+        "projectPath": {
+          "type": "string",
+          "description": "the evidenced project this source is attributed to (the project in the source's directory); omitted when no single evidenced project matches — evidence that cannot be placed makes coverage unknown"
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "the frameworks this source has rows for, normalized to short form (net8.0; .NETCoreApp,Version=v10.0 becomes net10.0), ordinal; [] when its rows carry no framework — a source without a framework cannot complete a project's coverage"
+        }
+      }
+    },
+    "closureCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "projects"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ],
+          "description": "complete: every evidenced project of the repo has provable closure evidence for every framework it declares — the ONLY state in which a negative conclusion (no closure-evidenced path to a package) may be drawn. partial: the inventory is evidenced and at least one project/framework pair lacks provable coverage. unknown: the inventory or a framework is not evidenced, or a closure source cannot be placed. One project's closure never establishes repository-wide absence"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "frameworks",
+              "covered",
+              "status"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "frameworks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "the project's declared frameworks, normalized, ordinal; [] when not evidenced"
+              },
+              "covered": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "the declared frameworks for which a provable closure source is attributed to this project, ordinal"
+              },
+              "status": {
+                "enum": [
+                  "complete",
+                  "partial",
+                  "unknown"
+                ],
+                "description": "complete: frameworks non-empty and every one covered. partial: frameworks non-empty and at least one not covered. unknown: no framework evidenced, or a source attributed to the project carries none"
+              }
+            }
+          },
+          "description": "per evidenced project, ordinal by path; [] when the repo status is unknown because the structure channel is absent"
         }
       }
     },
@@ -377,6 +509,36 @@
         }
       }
     },
+    "packDependencyEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "unresolvedCount",
+        "omittedCount"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "evidenced",
+            "evidenced-empty",
+            "partial",
+            "unknown"
+          ],
+          "description": "evidenced: references to other produced packages were read in full. evidenced-empty: a scanner version that emits the evidence saw none. partial: some was truncated, omitted or unattributed — the counts say how much. unknown: no evidence was carried — read the dependency set as unknown, not empty. ON A PRODUCER ROW THIS IS THE AGGREGATE over the producer's producing PROJECTS, because the evidence describes one project's reference list: per project path the most complete observation among the claims naming that path stands (a CI claim and a project claim for one project describe the same file); ACROSS projects it is conservative: any unknown makes it unknown, else any partial makes it partial, else all-empty is evidenced-empty and otherwise evidenced. A claim naming no project adds no project and no evidence; a producer with no attributed project is unknown. The counts are sums. Every claim keeps its own status in claims[]"
+        },
+        "unresolvedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "project references the scanner could not attribute to a produced package (templated path, outside the repo, target not a produced package)"
+        },
+        "omittedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "evidence rows and list entries the scanner bounded out of the fact; > 0 implies partial"
+        }
+      }
+    },
     "producer": {
       "type": "object",
       "additionalProperties": false,
@@ -389,6 +551,7 @@
         "workflowPaths",
         "identityProvenance",
         "claimSources",
+        "claims",
         "packDependencyEvidence"
       ],
       "properties": {
@@ -418,7 +581,7 @@
         "producedVersion": {
           "type": "string",
           "minLength": 1,
-          "description": "a declared version; omitted when unevidenced (a CI template the scan could not resolve) — never guessed"
+          "description": "a declared version; omitted when unevidenced (a CI template the scan could not resolve) or when the rows for this identity disagree — never guessed"
         },
         "publicationStatus": {
           "enum": [
@@ -433,7 +596,7 @@
           "items": {
             "type": "string"
           },
-          "description": "distinct producing projects over the claims, ordinal. Several producers sharing one path = several packages from one project. [] when no claim names a project"
+          "description": "distinct producing projects over the claims, ordinal. Several producers sharing one path = several packages from one project; several paths here = an ambiguous producer, every path kept"
         },
         "workflowPaths": {
           "type": "array",
@@ -460,35 +623,50 @@
           },
           "description": "how each claim was made: read from the project file; a pack command read from a workflow; an operator-asserted shared workflow (the hints file)"
         },
-        "packDependencyEvidence": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "status",
-            "unresolvedCount",
-            "omittedCount"
-          ],
-          "properties": {
-            "status": {
-              "enum": [
-                "evidenced",
-                "evidenced-empty",
-                "partial",
-                "unknown"
-              ],
-              "description": "evidenced: the producing project's references to other produced packages were read in full; evidenced-empty: a scanner version that emits the evidence saw none; partial: some was truncated or omitted (counts below); unknown: no claim carried the evidence (older scan, CI-only claim) — read the package's pack-dependency set as unknown, not empty"
-            },
-            "unresolvedCount": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "project references the scanner could not attribute to a produced package (templated path, outside the repo, target not a produced package)"
-            },
-            "omittedCount": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "evidence rows the scanner bounded out of the fact; > 0 implies partial"
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "claimProvenance",
+              "packDependencyEvidence"
+            ],
+            "properties": {
+              "claimProvenance": {
+                "enum": [
+                  "ci-defined",
+                  "project-declared"
+                ]
+              },
+              "extractorVersion": {
+                "type": "string"
+              },
+              "projectPath": {
+                "type": "string"
+              },
+              "workflowPath": {
+                "type": "string"
+              },
+              "packageIdProvenance": {
+                "type": "string"
+              },
+              "packageIdSource": {
+                "type": "string"
+              },
+              "packSignals": {
+                "type": "string"
+              },
+              "packDependencyEvidence": {
+                "$ref": "#/$defs/packDependencyEvidence",
+                "description": "this claim alone"
+              }
             }
-          }
+          },
+          "description": "each scan-sourced claim, before fusion, with its own evidence status — an ambiguous producer keeps every claim visible instead of one being picked"
+        },
+        "packDependencyEvidence": {
+          "$ref": "#/$defs/packDependencyEvidence"
         }
       }
     },
@@ -636,11 +814,13 @@
         "relation": {
           "enum": [
             "declared",
-            "resolved",
-            "transitive",
+            "proven-direct",
+            "proven-transitive",
+            "proven-unclassified",
+            "unproven",
             "pack-dependency"
           ],
-          "description": "declared: a reference site (what the source says, no resolution). resolved: a closure row for a direct dependency (what restore/build actually took; directness may be unknown — dependencyRelation). transitive: a closure row reached through another package (the repo has no reference site for it). pack-dependency: a produced package's static dependency on a sibling produced package, read from a project reference between their producing projects — a declaration, unversioned"
+          "description": "declared: a reference site — what the source says, no resolution. proven-direct: a provable closure row for a direct dependency. proven-transitive: a provable closure row reached through another package. proven-unclassified: a provable closure row whose directness the closure did not state — the package is in the closure, and it is NOT thereby direct. unproven: a closure observation that proves nothing in either direction, whatever its stated relation. pack-dependency: a produced package's static dependency, read from a project reference between the two producing projects — directional and unversioned"
         },
         "evidence": {
           "$ref": "#/$defs/edgeEvidence"
@@ -665,28 +845,25 @@
         "dependencyRelation": {
           "enum": [
             "direct",
+            "transitive",
             "unknown"
           ],
-          "description": "resolved edges only: the closure's own relation, verbatim"
+          "description": "closure rows: the closure's own relation, verbatim. On an unproven row it is an observation, not a claim"
         },
         "via": {
           "type": "string",
-          "description": "transitive edges: the direct parent the closure names; omitted when the parent is not evidenced"
+          "description": "closure rows: the direct parent the closure names; omitted when the parent is not evidenced"
         },
         "dependencyNames": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "closure rows: the children this row names, ordinal — enough to rebuild the closure graph inside one (lockfile, framework) group"
+          "description": "closure rows: the children this row names (parent to child), ordinal — enough to rebuild the closure graph inside one (lockfile, framework) group"
         },
         "dependencyNamesOmitted": {
           "const": true,
           "description": "closure rows: the scanner bounded the child list out of the fact — unknown child detail, never evidence of absence"
-        },
-        "provable": {
-          "type": "boolean",
-          "description": "closure rows: usable as proof under the planner's gate (see repos[].coverage.provableClosure)"
         },
         "tfm": {
           "type": "string",
@@ -722,29 +899,79 @@
           "if": {
             "properties": {
               "relation": {
-                "const": "resolved"
+                "enum": [
+                  "proven-direct",
+                  "proven-transitive",
+                  "proven-unclassified",
+                  "unproven"
+                ]
               }
             }
           },
           "then": {
             "required": [
-              "dependencyRelation",
-              "provable"
-            ]
+              "dependencyRelation"
+            ],
+            "properties": {
+              "evidence": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "lockfile",
+                      "deps.json"
+                    ]
+                  }
+                }
+              }
+            }
           }
         },
         {
           "if": {
             "properties": {
               "relation": {
-                "const": "transitive"
+                "const": "proven-transitive"
               }
             }
           },
           "then": {
-            "required": [
-              "provable"
-            ]
+            "properties": {
+              "dependencyRelation": {
+                "const": "transitive"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "relation": {
+                "const": "proven-direct"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dependencyRelation": {
+                "const": "direct"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "relation": {
+                "const": "proven-unclassified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dependencyRelation": {
+                "const": "unknown"
+              }
+            }
           }
         },
         {
@@ -791,7 +1018,7 @@
             "central-package-management",
             "solution"
           ],
-          "description": "repository: every evidenced project of the repo (the weakest boundary). project-reference: one project references another (compile-time coupling between the two). central-package-management: projects evidenced to consume a pin from one props file. solution: a solution file is declared — an inventory fact only"
+          "description": "repository: every evidenced project of the repo (the weakest boundary). project-reference: one project references another (compile-time coupling, from to to). central-package-management: projects evidenced to consume a pin from one props file. solution: a solution file is declared — an inventory fact only. Membership is never a dependency and never a publication obligation"
         },
         "repo": {
           "type": "string"
@@ -857,7 +1084,7 @@
       "properties": {
         "basis": {
           "const": "shared-workflow-definition",
-          "description": "the same workflow definition claims the pack of every member. It is NOT evidence that one run publishes every member, nor that members share a version"
+          "description": "evidence that the same workflow definition claims the pack of every member. It is NOT evidence that one run publishes every member, that members share a version, or that members must publish together"
         },
         "workflowPath": {
           "type": "string"
@@ -908,7 +1135,7 @@
           "items": {
             "$ref": "#/$defs/coordination"
           },
-          "description": "ordinal by group. [] = coordination unknown. There is no value meaning independent: independent publication is never inferred"
+          "description": "evidence groups the producer belongs to, ordinal by group. [] = none evidenced. Membership is never an obligation: no value in this contract means a package must be published together with another, and no value means independent"
         }
       }
     },
@@ -1001,10 +1228,10 @@
           "enum": [
             "structure-absent",
             "solution-membership",
-            "closure-absent",
-            "closure-not-provable",
+            "closure-coverage",
             "scan-coverage",
             "producer-contradiction",
+            "producer-ambiguous",
             "producer-unknown",
             "pack-dependency-unevidenced",
             "pack-dependency-partial"

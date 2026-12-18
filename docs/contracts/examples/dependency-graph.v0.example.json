@@ -4,7 +4,13 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "7b0eed0895abff2f1641bcd4a564cf814205955959a76e1f8578ec868eebca2b"
+    "value": "31310f3fd56c5bb4e38b541ae2b21bd4fc64cc45eb899acec44ccad2b0d523ee"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "41e8dde6f8759c6b225b68610c52f6f425ba3e4f283773847973faa5a020f3fc"
   },
   "generator": "1.0.0",
   "snapshot": {
@@ -49,7 +55,40 @@
         "closureKinds": [
           "lockfile"
         ],
-        "provableClosure": true
+        "closure": [
+          {
+            "kind": "lockfile",
+            "path": "src/Api/packages.lock.json",
+            "provable": true,
+            "projectPath": "src/Api/Api.csproj",
+            "frameworks": [
+              "net8.0"
+            ]
+          }
+        ],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Api/Api.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [
+                "net8.0"
+              ],
+              "status": "complete"
+            },
+            {
+              "path": "src/Worker/Worker.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
       }
     },
     {
@@ -66,6 +105,18 @@
           "tfms": [
             "net8.0",
             "net10.0"
+          ]
+        },
+        {
+          "path": "src/Analyzers.Legacy/Analyzers.Legacy.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Analyzers/Analyzers.csproj",
+          "tfms": [
+            "net8.0"
           ]
         },
         {
@@ -89,7 +140,53 @@
         "scanGaps": 0,
         "structure": "evidenced",
         "closureKinds": [],
-        "provableClosure": false
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Abstractions/Abstractions.csproj",
+              "frameworks": [
+                "net8.0",
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Analyzers.Legacy/Analyzers.Legacy.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Analyzers/Analyzers.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Lib/Lib.csproj",
+              "frameworks": [
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Tools/Tools.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
       }
     }
   ],
@@ -121,8 +218,100 @@
             "build-file",
             "ci-hint-workflow"
           ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/Abstractions/Abstractions.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "MSBuildProjectName",
+              "packSignals": "ci-hint-workflow",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Abstractions/Abstractions.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
           "packDependencyEvidence": {
             "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Core.Analyzers",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "producedVersion": "1.4.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Analyzers.Legacy/Analyzers.Legacy.csproj",
+            "src/Analyzers/Analyzers.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared",
+            "declared-id"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-pack-step"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/Analyzers.Legacy/Analyzers.Legacy.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Analyzers/Analyzers.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
             "unresolvedCount": 0,
             "omittedCount": 0
           }
@@ -156,6 +345,34 @@
             "build-file",
             "ci-pack-step"
           ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/Lib/Lib.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Lib/Lib.csproj",
+              "packageIdProvenance": "interpolated",
+              "packageIdSource": "MSBuildProjectName",
+              "packDependencyEvidence": {
+                "status": "evidenced",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
           "packDependencyEvidence": {
             "status": "evidenced",
             "unresolvedCount": 0,
@@ -185,6 +402,20 @@
           ],
           "claimSources": [
             "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "extractorVersion": "project-file/0.3.0",
+              "projectPath": "src/Tools/Tools.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
           ],
           "packDependencyEvidence": {
             "status": "unknown",
@@ -226,7 +457,7 @@
       "to": {
         "packageId": "Contoso.Core.Lib"
       },
-      "relation": "resolved",
+      "relation": "proven-direct",
       "evidence": {
         "kind": "lockfile",
         "lockfile": "src/Api/packages.lock.json"
@@ -236,7 +467,6 @@
       "dependencyNames": [
         "Contoso.Core.Abstractions"
       ],
-      "provable": true,
       "tfm": "net8.0"
     },
     {
@@ -246,15 +476,15 @@
       "to": {
         "packageId": "Contoso.Core.Abstractions"
       },
-      "relation": "transitive",
+      "relation": "proven-transitive",
       "evidence": {
         "kind": "lockfile",
         "lockfile": "src/Api/packages.lock.json"
       },
       "version": "1.4.0",
+      "dependencyRelation": "transitive",
       "via": "Contoso.Core.Lib",
       "dependencyNames": [],
-      "provable": true,
       "tfm": "net8.0"
     },
     {
@@ -322,7 +552,7 @@
       "to": {
         "packageId": "Newtonsoft.Json"
       },
-      "relation": "resolved",
+      "relation": "proven-direct",
       "evidence": {
         "kind": "lockfile",
         "lockfile": "src/Api/packages.lock.json"
@@ -330,7 +560,6 @@
       "version": "13.0.3",
       "dependencyRelation": "direct",
       "dependencyNames": [],
-      "provable": true,
       "tfm": "net8.0"
     },
     {
@@ -373,6 +602,8 @@
       "repo": "core",
       "projects": [
         "src/Abstractions/Abstractions.csproj",
+        "src/Analyzers.Legacy/Analyzers.Legacy.csproj",
+        "src/Analyzers/Analyzers.csproj",
         "src/Lib/Lib.csproj",
         "src/Tools/Tools.csproj"
       ],
@@ -441,6 +672,21 @@
     },
     {
       "repo": "core",
+      "packageId": "Contoso.Core.Analyzers",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
       "packageId": "Contoso.Core.Lib",
       "status": "published",
       "coordination": [
@@ -466,6 +712,7 @@
       "repo": "core",
       "packages": [
         "Contoso.Core.Abstractions",
+        "Contoso.Core.Analyzers",
         "Contoso.Core.Lib",
         "Contoso.Core.Tools"
       ],
@@ -478,6 +725,7 @@
             "version": "1.4.0",
             "packages": [
               "Contoso.Core.Abstractions",
+              "Contoso.Core.Analyzers",
               "Contoso.Core.Lib"
             ]
           },
@@ -494,19 +742,29 @@
   ],
   "unknowns": [
     {
-      "kind": "closure-absent",
+      "kind": "solution-membership",
       "subject": "core",
-      "detail": "no lockfile or deps.json closure — transitive exposure is unknown for every package this repo consumes"
+      "detail": "1 solution(s) declared (Core.sln); project-to-solution membership is not evidenced by the scanner - the inventory is build-scope information only"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "api",
+      "detail": "closure coverage is partial: 1 of 2 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "core",
+      "detail": "closure coverage is partial: 0 of 5 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.Core.Analyzers",
+      "detail": "1 of 2 producing project(s) carry no pack-dependency evidence (src/Analyzers.Legacy/Analyzers.Legacy.csproj) - the dependency of this package on its siblings is unknown, not none"
     },
     {
       "kind": "pack-dependency-unevidenced",
       "subject": "core/Contoso.Core.Tools",
-      "detail": "no producer claim carries pack-dependency evidence (older scan or CI-only claim) — the package's dependency on its siblings is unknown, not none"
-    },
-    {
-      "kind": "solution-membership",
-      "subject": "core",
-      "detail": "1 solution(s) declared (Core.sln); project-to-solution membership is not evidenced by the scanner — the inventory is build-scope information only"
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
     }
   ]
 }
