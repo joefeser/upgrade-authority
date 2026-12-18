@@ -66,9 +66,9 @@ There are two ways to drive ua, and the choice belongs up front:
   ingest → plan → report. That freshness guarantee is exactly what a **real estate run** wants —
   and the wrong cost for testing, because every invocation re-pays the fetch.
 - **One command at a time.** `ingest` over scans you already have (seconds, offline, explicit
-  sidecars) produces the `fixture` folder; then `plan`, `report`, `registry`, `drift`, `audit`,
-  and `export-campaign` each read only that fixture — instant, re-runnable, in any order. This
-  is the loop for **testing and exploring**: set up once, iterate freely, re-ingest only when a
+  sidecars) produces the `fixture` folder; then `plan`, `report`, `registry`, `graph`, `drift`,
+  `audit`, and `export-campaign` each read only that fixture — instant, re-runnable, in any order.
+  This is the loop for **testing and exploring**: set up once, iterate freely, re-ingest only when a
   sidecar changes, and never re-scan unless you run `scan-estate` again.
 
 The walkthrough below is the one-shot path (it also *creates* the inputs the step-by-step path
@@ -111,6 +111,7 @@ dotnet $ua scan-estate --repos-root C:\repos --out C:\ua-estate `
 # 3) the boundary and the extras (each is optional, each reads the fixture dir; each needs a
 #    truth file YOU provide — ua never fetches):
 dotnet $ua registry C:\ua-estate\fixture                 # internal / external / unknown boundary (no inputs needed; --out <file> writes registry.v1 to a file, stdout without it)
+dotnet $ua graph C:\ua-estate\fixture --out C:\ua-estate\graph.json   # the dependency graph an impact tool reads: typed edges, coverage, unknowns (dependency-graph.v0)
 dotnet $ua drift C:\ua-estate\fixture --feed feed-versions.v1.json     # YOU write/export this: the versions your feed serves
 dotnet $ua audit C:\ua-estate\fixture --advisories advisory-versions.v1.json   # YOU write/export this: operator rows or an OSV/GHSA export
 dotnet $ua export-campaign C:\ua-estate\fixture --out C:\ua-estate\campaign    # per-wave packets + campaign manifest
@@ -330,6 +331,7 @@ cannot reach) / `tfm-unknown` / `unknown-package` (before the estate join).
 | `ua ownership init/update` | Generates and maintains the ownership file (which team owns each repo) from the scan set — the last hand-maintained input. `scan-estate` bootstraps and maintains it for you on first run; the standalone command exists for the piecewise path. |
 | `ua drift` | Outdated discovery: compares the estate's installed versions (lockfile rows + exact pins) against feed truth — a `feed-versions.v1` file or a flat folder feed of `*.nupkg` names — and emits a canonical `drift.v1` report (behind / current / ahead / unclassified / unknown-feed) plus single-change delta candidates (`--emit-deltas`). Never fetches live ("stated, not verified live"); classification shares apply's comparer, so drift can never disagree with the upgrade-only policy. |
 | `ua registry` | The producer registry: assembles every package the estate produces (with provenance — `project-declared` from scan `PackageProduced` facts, `operator-declared` from the sidecar override layer, `ci-defined` from CI-workflow pack definitions) and cross-references everything the estate consumes against it — canonical `registry.v1` output: `internalPackages` / `externalPackages` / `unknownPackages` (consumed but neither produced nor declared — the honest residue, never defaulted) plus `anomalies.producedAndDeclaredExternal` (both at once — surfaced, never silently resolved). No feed lookups: "not-in-registry = not-ours" is stated, not verified live. Supports `--out <file>` / `-o` to write the canonical `registry.v1` JSON to a file instead of stdout. |
+| `ua graph` | The dependency graph: the evidence the planner, registry and drift already read, exported as typed records for an impact tool — `dependencies` (one edge per piece of evidence: `declared`, `proven-direct`, `proven-transitive`, `proven-unclassified`, `unproven`, `pack-dependency` — unknown directness is not direct, an unprovable closure row proves nothing), `buildMembership` (repository / project-reference / central-package-management / solution — unknown where nothing is evidenced), `publication` (operator-declared status plus shared-workflow coordination) and `unknowns`, in separate arrays so one can never be read as another. Read-only: never plans, never mutates; a repo's negative conclusion requires complete closure coverage, anything less is an `unknown`. Two identities per document: `semanticDigest` names the evidence in deterministic semantic order, `digest` + the snapshot block name the raw input bytes. Unknown is a valid answer everywhere — no package is ever inferred independent, coordinated, or unaffected. Contract: [docs/contracts/ua-dependency-graph-v0.md](docs/contracts/ua-dependency-graph-v0.md). `--out <file>` / `-o` writes the canonical `dependency-graph.v0` JSON to a file instead of stdout. |
 `ua plan` | The impact plan: three-state repo classification (affected / not-affected / unknown), waves with statuses and prerequisites, findings (evidenced version disagreements inside a repo). Byte-deterministic; `--out <file>` writes canonical bytes directly (PowerShell 5.1-safe). |
 | `ua report` | Markdown rendering of the plan — waves, gates, evidence, gaps, findings, scan-health notes. `--out <file>` writes canonical bytes directly. |
 | `ua apply` | Derives edit sites from evidence (direct pins, CPM central pins, `VersionOverride`, packages.config), applies the upgrade-only policy (never downgrades), verifies each site against a checkout, emits per-wave unified diffs. |
@@ -337,7 +339,7 @@ cannot reach) / `tfm-unknown` / `unknown-package` (before the estate join).
 | `ua audit` | Advisory worst-status report: joins an operator-provided `advisory-versions.v1` truth file (operator-provided rows, or OSV/GHSA exports) against the estate's installed versions — per (repo, version) classification with worst-status arithmetic (`affected` > `unclassified` > `not-affected`), per-advisory reasons preserved, export gaps rendered `unclassified` with a manual-review note, never fabricated clean. |
 | `ua export-packet` | Emits one wave as a self-describing [HACP](docs/contracts/hacp/README.md) task packet (digest-bound, RFC 8785 canonical) — the seam an external executor/reviewer consumes; ua's own execution of the same wave (`apply`/`push`) remains the reference path. |
 | `ua export-campaign` | The whole plan as a `campaign-manifest.v1` — every wave's packet id + digest, input/plan content hashes over raw bytes, the complete-estate campaign id — the handoff artifact for coordinating outside ua (review tooling, queues, a human process). |
-| `ua selftest` | The full offline deterministic self-check (160 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (31 goldens). |
+| `ua selftest` | The full offline deterministic self-check (227 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (43 fixtures — it also re-derives every dependency-graph golden's key order and both digests, and checks the graph contract's worked example). |
 
 ## Honesty model (the short version)
 
@@ -353,14 +355,14 @@ See [docs/FEATURES.md](docs/FEATURES.md) for the full tour and [docs/COMPARISONS
 - [Features](docs/FEATURES.md) — the complete capability tour, organized by the pipeline
 - [Comparisons](docs/COMPARISONS.md) — us vs the existing tooling landscape
 - [Specs](docs/specs/) — every behavior is specified and reviewed before implementation (`SPEC-000`…`SPEC-025`)
-- [Fixture corpus](fixtures/MANIFEST.md) — 31 golden fixtures, byte-exact, including data from real scans
+- [Fixture corpus](fixtures/MANIFEST.md) — 43 golden fixtures, byte-exact, including data from real scans
 - [Review history](docs/reviews/) — every review round, every finding, every disposition
 
 ## Status
 
-V0 feature-complete: the full chain above is implemented, specified, and pinned by a 160-case deterministic selftest that runs byte-exact on Windows, macOS, and Linux (checkout line endings are pinned by `.gitattributes`; a selftest guard fails loudly on a CRLF checkout). The fixture corpus includes real tracemap scan output for multi-project estates — central package management, version overrides, multi-TFM lockfiles, legacy `packages.config`, CI-workflow producer definitions, and producer/consumer graphs.
+V0 feature-complete: the full chain above is implemented, specified, and pinned by a 227-case deterministic selftest that runs byte-exact on Windows, macOS, and Linux (checkout line endings are pinned by `.gitattributes`; a selftest guard fails loudly on a CRLF checkout). The fixture corpus includes real tracemap scan output for multi-project estates — central package management, version overrides, multi-TFM lockfiles, legacy `packages.config`, CI-workflow producer definitions, and producer/consumer graphs.
 
-Posture: ua is the deterministic **engine** with published contracts (plan/report/registry/drift/audit, HACP task packets, campaign manifests) — coordination, queues, and multi-user operation live outside it (the integration contract for a review/coordination product is at [docs/contracts/ua-wits-integration.md](docs/contracts/ua-wits-integration.md)). Sketches not built: the decision-return contract (consumed receipts authorizing execution), typed gates beyond wave conditions.
+Posture: ua is the deterministic **engine** with published contracts (plan/report/registry/drift/audit, the dependency graph, HACP task packets, campaign manifests) — coordination, queues, and multi-user operation live outside it (the integration contract for a review/coordination product is at [docs/contracts/ua-wits-integration.md](docs/contracts/ua-wits-integration.md)). Sketches not built: the decision-return contract (consumed receipts authorizing execution), typed gates beyond wave conditions.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Features — the complete tour
 
-Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 159-case selftest — including real tracemap scan data for the tricky cases.
+Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 227-case selftest — including real tracemap scan data for the tricky cases.
 
 ## 0. Estate wrapper — `ua scan-estate`
 
@@ -57,6 +57,17 @@ Organized by the pipeline. Every behavior listed here is specified (see `docs/sp
 - **The boundary, visibly** — `internalPackages` (produced, any provenance) / `externalPackages` (declared external and not produced — unconsumed declarations echo verbatim) / `unknownPackages` (consumed, produced nowhere, declared nowhere — the honest residue, never defaulted to external). `anomalies.producedAndDeclaredExternal` surfaces packages that are both — never silently resolved.
 - **Identity & spelling** — case-insensitive NuGet identity with drift's spelling precedence (lockfile > deps.json > declared-pin, ordinal-first within each); null-version lockfile rows still count as consumption (the packageId is the evidence).
 - **A report, not a gate** — exit 0 for any successfully loaded input; unknowns and anomalies are content. Canonical `registry.v1` output with `--out` (SPEC-017 convention).
+
+## 2d. Dependency graph — `ua graph` (deferral-impact evidence)
+
+**What it does:** exports the evidence the planner, registry and drift already read as typed records, so an impact tool calculates direct and transitive deferral impact without parsing prerequisite strings or inferring dependencies from wave order. Contract: [`docs/contracts/ua-dependency-graph-v0.md`](contracts/ua-dependency-graph-v0.md). Read-only — it never plans and never mutates.
+
+- **Typed edges, not strings** — `dependencies[]` carries one edge per piece of evidence, always in the direction consumer → package: `declared` (what a project file says — constraint, source, framework, file + line), `proven-direct` / `proven-transitive` / `proven-unclassified` (a provable closure row; unknown directness is **not** direct), `unproven` (a closure row that proves nothing — a stale build output), `pack-dependency` (a project reference between two produced packages' projects — directional and unversioned, never a mandatory upgrade or co-deferral).
+- **A negative conclusion needs coverage** — one project's closure never stands for the repository: `coverage.closure` lists every closure source with the project it is attributed to and whether it is provable; `coverage.closureCoverage` states per project which of its declared frameworks are covered. A repo reads negative only when that is `complete`; anything less is a `closure-coverage` unknown.
+- **Three relations, three arrays** — `dependencies` (package dependency), `buildMembership` (shared build scope: repository, project-reference, central-package-management, solution — `unknown` where nothing is evidenced) and `publication` (operator-declared status plus shared-workflow coordination). One can never be read as another: a shared repository, solution or workflow definition is scope evidence and never a publication obligation.
+- **Producers without consumers are nodes** — every package the engine knows is a node, produced or not, consumed or not. An ambiguous producer keeps every claim and every producing project and omits the version rather than guessing; pack-dependency evidence aggregates over producing projects conservatively.
+- **Unknown is content** — `unknowns[]` in fixed kinds (`structure-absent`, `solution-membership`, `closure-coverage`, `scan-coverage`, `producer-contradiction`, `producer-ambiguous`, `producer-unknown`, `pack-dependency-unevidenced`, `pack-dependency-partial`). Never inferred: independent publication from an absent dependency, coordinated publication from solution membership, "unaffected" from missing evidence.
+- **Two identities per document** — `semanticDigest` names the evidence in deterministic semantic order (input file order never reaches it); `digest` and the snapshot block name the raw input bytes (reordered bytes are a new document and the same evidence). Canonical `dependency-graph.v0` output with `--out` (SPEC-017 convention).
 
 ## 3. Planning — `ua plan`
 
