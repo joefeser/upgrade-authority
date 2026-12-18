@@ -2,7 +2,9 @@
 
 **Status:** IMPLEMENTED and PINNED 2026-12-18. Proposed at `e1b55df`; amended after Modernization Kit
 coordinator review (two independent reviews; direction supported; the worked example passed independent
-Ajv Draft 2020-12 validation); implemented against the amended text. §19 records what implementation
+Ajv Draft 2020-12 validation); implemented against the amended text; corrected after Modernization Kit
+consumer review #35 (§20 — three corrections before a consumer relies on coverage, two safeguards,
+and a planner follow-up that is tracked there and not fixed here). §19 records what implementation
 added or sharpened beyond the amendment, and names the points the reviewers should confirm (§19.2) —
 none of them relaxes a correction. Nothing in this contract changes the planner, `plan.v1`, `registry.v1`,
 `drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority.
@@ -707,6 +709,9 @@ relaxes a correction:
    where a row was collapsed; `provenance` (the winner) is unchanged, and the validator now rejects
    a claim whose class is missing from `provenances`.
 
+After the consumer review (§20) both independent reviewers accepted points 2–6 as implemented; point
+1 is accepted with a condition, which §7 now states.
+
 ### 19.3 What implementation found
 
 - **A key-order slip in the builder**, caught by the validator rather than by review:
@@ -756,3 +761,80 @@ relaxes a correction:
   and are byte-identical to what this change commits; `delta.json`, `ownership.v0.json`,
   `package-evidence.v0.json` and `repo-frameworks.v0.json` are unchanged from before it, and its
   `plan.json`, `report.md` and `registry.v1` goldens did not move.
+
+## 20. Consumer review #35 — corrections before M8 relies on coverage
+
+Reviewed baseline `66f4501`. Both independent reviewers accepted §19.2 points 2–6 as implemented.
+Point 1 is accepted with a condition: grouping by producing project stands, but contradictory
+project evidence is never discarded, a silent CI observation is distinguished from evidence, and
+package-identity normalization is separate from project-path identity (§7).
+
+### 20.1 What changed
+
+| Finding, reproduced on a fresh disposable copy | Before | Now | Commit |
+|---|---|---|---|
+| **1.** A second project claim for one project, reading `partial` with one unresolved reference (`F-graph-partial-evidence`) | the project read `evidenced-empty` while carrying the partial claim's count | the project reads `partial` with its counts (§7) | `744d5c4` |
+| **1, control.** A CI claim naming the same project, carrying no reference evidence | the complete read stood | unchanged — a silent CI observation never degrades a read | `744d5c4` |
+| **2.** The same duplicate under `src/core/Core.csproj` beside `src/Core/Core.csproj` | both paths were listed while the aggregate, closure attribution and a dependency's target project treated them as one project | a project path is compared exactly everywhere; the off-inventory project reads unknown and keeps its repository off complete (§4). NuGet identity is untouched | `ef170d5` |
+| **3.** `{"repo":"gappy","status":"complete"}` appended to `scanCoverage`, the gaps record left in place | the last record won — `complete` in one order, `gaps` in the other — and `semanticDigest` moved with it | every record is read: the least favorable status, every gap kept, the disagreement named — under the same spelling, a normalized alias or a declared mirror alike (§3, §10) | `8a397b1` |
+| **A.** A digest block's metadata changed, its value untouched | verified | algorithm, canonicalization and domain are checked before the value is trusted (§9) | `d2f4164` |
+| **B.** `producer-ambiguous` told a version conflict from a publication-status conflict only in prose | one reading for both | `dimension` (§10); `releaseUnits[]` stated as an observation and never a fallback (§8) | `ba13c4e` |
+
+The edge-attribution half of finding 2 is reproduced on a disposable copy of
+`F-graph-multi-package`, the fixture that carries a pack-dependency edge.
+
+### 20.2 How each was proven
+
+- **Red first.** All nine cases were written before any fix and run against the unmodified builder:
+  seven failed with the review's observations as their messages, the two controls passed, and every
+  pre-existing case passed. The first attempt at finding 1 was itself caught by its case — it took
+  the best reading among the claims instead of the worst.
+- **Green, one change at a time.** Each commit carries its own cases and was run green alone. Every
+  case checks both input orders and requires the same evidence: one `semanticDigest`, and the same
+  document apart from the raw input hashes.
+- **No committed evidence changed to make a case pass.** Every mutation lives in a disposable copy
+  that its case deletes; no fixture input changed in this round.
+- **The validator re-derives the rules** independently of `ua`: exact project paths and the coverage
+  project set; scan coverage from each fixture's own input records (least favorable, every gap, a
+  named disagreement); digest-block metadata; and `dimension` on `producer-ambiguous` alone, with
+  `producedVersion` omitted for a version-disputed producer. Each new rule was shown to fail on a
+  mutated golden. The schema's conditional on `dimension` was checked with a second validator: the
+  14 goldens and the worked example pass, and all three wrong shapes fail.
+- **Selftest** — `dotnet run --project src/UpgradeAuthority -- selftest`: 236 cases, 0 failures
+  (36 graph cases, the nine of this round among them).
+- **Goldens that moved:** `F-ci` and `F-graph-neg-ambiguous-producer`, each only by the new
+  `dimension` member and the digests that follow it. Every other graph golden is byte-identical
+  apart from the generator.
+- **No new compiler warnings** — 36 unique before this round, 36 after.
+
+### 20.3 The planner follow-up — tracked, not fixed
+
+Two order-sensitivities in the planner came out of this round. Neither is changed here; both belong
+to a planner review.
+
+- **Publication status.** Over a disposable copy of `F-graph-coordinated-release` with the
+  `Contoso.C3` producer row copied and its `publicationStatus` changed from `unpublished` to
+  `published`: the graph reads `unknown`, carries `producer-ambiguous` with
+  `dimension: publication-status`, and has one `semanticDigest` in both row orders. The **plan**
+  switches the `app` wave between `ready` and `conditional` with the row order — the planner's
+  unit-level publication-status map is last-wins.
+- **Scan coverage.** Over the finding-3 input the graph reads `gaps` in both orders. The **plan**
+  and the **report** move with the record order: with the `complete` record last, the repository
+  loses its `scan-coverage` evidence kind, its observed-edge reason, its release-unit note and its
+  `uncertainty.gaps` entry. The planner's coverage dictionary is last-wins too.
+
+In neither case should an ordering establish readiness, or erase a gap, on conflicting evidence.
+
+### 20.4 Residual unknowns, stated
+
+- **Case-distinct project paths on a case-insensitive checkout.** Two spellings that differ only in
+  case most likely denote one file there, but the graph is not told so and does not assume it: they
+  are two projects, and a claim under the second spelling keeps its repository's closure coverage
+  `unknown`. An upstream fact giving each path one canonical spelling would remove this.
+- **A claim with no fused producer row is not a package node.** `packages[].producers[]` is built
+  from the fused producer rows; a claim naming an identity that has none is visible only as a
+  coverage project of its repository. Real ingest adds the fused entry before it adds the claim
+  beside it, so this is reached only by a hand-shaped input.
+- **`dimension` names two conflicts** — version and publication status. A third kind of
+  disagreement needs a third value, never prose.
+

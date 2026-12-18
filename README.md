@@ -339,7 +339,7 @@ cannot reach) / `tfm-unknown` / `unknown-package` (before the estate join).
 | `ua audit` | Advisory worst-status report: joins an operator-provided `advisory-versions.v1` truth file (operator-provided rows, or OSV/GHSA exports) against the estate's installed versions — per (repo, version) classification with worst-status arithmetic (`affected` > `unclassified` > `not-affected`), per-advisory reasons preserved, export gaps rendered `unclassified` with a manual-review note, never fabricated clean. |
 | `ua export-packet` | Emits one wave as a self-describing [HACP](docs/contracts/hacp/README.md) task packet (digest-bound, RFC 8785 canonical) — the seam an external executor/reviewer consumes; ua's own execution of the same wave (`apply`/`push`) remains the reference path. |
 | `ua export-campaign` | The whole plan as a `campaign-manifest.v1` — every wave's packet id + digest, input/plan content hashes over raw bytes, the complete-estate campaign id — the handoff artifact for coordinating outside ua (review tooling, queues, a human process). |
-| `ua selftest` | The full offline deterministic self-check (227 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (43 fixtures — it also re-derives every dependency-graph golden's key order and both digests, and checks the graph contract's worked example). |
+| `ua selftest` | The full offline deterministic self-check (236 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (43 fixtures — it also re-derives every dependency-graph golden's key order and both digests, and checks the graph contract's worked example). |
 
 ## Honesty model (the short version)
 
@@ -360,7 +360,7 @@ See [docs/FEATURES.md](docs/FEATURES.md) for the full tour and [docs/COMPARISONS
 
 ## Status
 
-V0 feature-complete: the full chain above is implemented, specified, and pinned by a 227-case deterministic selftest that runs byte-exact on Windows, macOS, and Linux (checkout line endings are pinned by `.gitattributes`; a selftest guard fails loudly on a CRLF checkout). The fixture corpus includes real tracemap scan output for multi-project estates — central package management, version overrides, multi-TFM lockfiles, legacy `packages.config`, CI-workflow producer definitions, and producer/consumer graphs.
+V0 feature-complete: the full chain above is implemented, specified, and pinned by a 236-case deterministic selftest that runs byte-exact on Windows, macOS, and Linux (checkout line endings are pinned by `.gitattributes`; a selftest guard fails loudly on a CRLF checkout). The fixture corpus includes real tracemap scan output for multi-project estates — central package management, version overrides, multi-TFM lockfiles, legacy `packages.config`, CI-workflow producer definitions, and producer/consumer graphs.
 
 Posture: ua is the deterministic **engine** with published contracts (plan/report/registry/drift/audit, the dependency graph, HACP task packets, campaign manifests) — coordination, queues, and multi-user operation live outside it (the integration contract for a review/coordination product is at [docs/contracts/ua-wits-integration.md](docs/contracts/ua-wits-integration.md)). Sketches not built: the decision-return contract (consumed receipts authorizing execution), typed gates beyond wave conditions.
 
