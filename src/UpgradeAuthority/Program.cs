@@ -382,8 +382,21 @@ public static class Program
                 { Console.Error.WriteLine("error: --never-ff-or-pull and --update-checkouts are contradictory — one never touches the checkout, the other rescues and fast-forwards it in place"); return 1; }
                 return ScanEstate.Run(reposRoot, outDirE, tracemap, scopeOpt, selfOpt, allowStale, excludes.ToArray(), dP, dO, dN, null, updateCheckouts, worktreeMode, GetOpt(args, "--worktree-root"), GetOpt(args, "--trunk"), parallel, buildFlag, indexDepsJson, GetOpt(args, "--archived"), indexCiProducers, GetOpt(args, "--ci-hints"), noFetchFlag, rescanOnlyOpt, neverFfOrPull, alwaysWorktree);
             }
+            if (args.Length >= 2 && args[0] == "graph")
+            {
+                // dependency-graph v0: the read-only evidence export for deferral-impact consumers —
+                // never plans, never mutates; unknowns are content, not failures
+                int? badFlagG = ValueFlagError(args, "--out", "-o");
+                if (badFlagG is not null) { Console.Error.WriteLine($"error: {args[badFlagG.Value]} requires a value"); return 1; }
+                var outFileG = GetOpt(args, "--out") ?? GetOpt(args, "-o");
+                var (canonicalG, rcG) = Graph.Run(args[1]);
+                if (rcG != 0) return rcG;
+                if (outFileG is null) WriteCanonical(() => Console.Write(canonicalG), outWriter);
+                else WriteArtifactFile(outFileG, canonicalG!); // exit 0 means the document is present (Graph.Run's contract)
+                return 0;
+            }
             if (args.Length >= 1 && args[0] == "selftest") return SelfTest(args.Length > 1 ? args[1] : FindRepoRoot("fixtures"));
-                Console.Error.WriteLine("usage: ua plan|report <fixture-dir> [--out <file>] | ua registry <fixture-dir> [--out <file>] | ua drift <fixture-dir> (--feed <file> | --folder-feed <dir>) [--emit-deltas <dir>] [--out <file>] | ua audit <fixture-dir> --advisories <file> [--out <file>] | ua export-packet <fixture-dir> --wave <N> [--out <file>] | ua export-campaign <fixture-dir> --out <dir> | ua scan-estate --repos-root <dir> --out <dir> [--tracemap <dll>] [--self <teamId>] [--scope <file>] [--allow-stale] [--update-checkouts] [--worktree [--worktree-root <dir>]] [--always-worktree] [--never-ff-or-pull] [--trunk <branch>] [--index-deps-json] [--build] [--parallel <N>] [--git-timeout <s>] [--archived <file>] [--index-ci-producers] [--ci-hints <file>] [--exclude <glob>]... [--delta-package <id> --delta-old <v> --delta-new <v>] | ua ingest <tracemap-dir>... --out <fixture-dir> [--scans-root <dir>] [--scope <file>] | ua ownership init|update ... [--scope <file>] | ua update <fixture-dir> --repo <name> --cache <dir> [--repos-root <dir>] [--pegs <file>] [--estate-pegs <file>] [--apply] [--out <file>] | ua upgrade-plan <fixture-dir> --cache <dir> [--pegs <file>] [--estate-pegs <file>] [--out <file>] | ua discover-max (--from-folder <dir> | --join-fixture <fixture-dir>) --out <cache-dir> [--package <id>] | ua apply <fixture-dir> [--repo <path>] [--out <dir>] | ua push <fixture-dir> --base <branch> [--repo <path>] [--out <dir>] [--pr] [--dry-run] | ua selftest [fixtures-root]");
+                Console.Error.WriteLine("usage: ua plan|report <fixture-dir> [--out <file>] | ua registry <fixture-dir> [--out <file>] | ua graph <fixture-dir> [--out <file>] | ua drift <fixture-dir> (--feed <file> | --folder-feed <dir>) [--emit-deltas <dir>] [--out <file>] | ua audit <fixture-dir> --advisories <file> [--out <file>] | ua export-packet <fixture-dir> --wave <N> [--out <file>] | ua export-campaign <fixture-dir> --out <dir> | ua scan-estate --repos-root <dir> --out <dir> [--tracemap <dll>] [--self <teamId>] [--scope <file>] [--allow-stale] [--update-checkouts] [--worktree [--worktree-root <dir>]] [--always-worktree] [--never-ff-or-pull] [--trunk <branch>] [--index-deps-json] [--build] [--parallel <N>] [--git-timeout <s>] [--archived <file>] [--index-ci-producers] [--ci-hints <file>] [--exclude <glob>]... [--delta-package <id> --delta-old <v> --delta-new <v>] | ua ingest <tracemap-dir>... --out <fixture-dir> [--scans-root <dir>] [--scope <file>] | ua ownership init|update ... [--scope <file>] | ua update <fixture-dir> --repo <name> --cache <dir> [--repos-root <dir>] [--pegs <file>] [--estate-pegs <file>] [--apply] [--out <file>] | ua upgrade-plan <fixture-dir> --cache <dir> [--pegs <file>] [--estate-pegs <file>] [--out <file>] | ua discover-max (--from-folder <dir> | --join-fixture <fixture-dir>) --out <cache-dir> [--package <id>] | ua apply <fixture-dir> [--repo <path>] [--out <dir>] | ua push <fixture-dir> --base <branch> [--repo <path>] [--out <dir>] [--pr] [--dry-run] | ua selftest [fixtures-root]");
             return 2;
         }
         catch (UaException ex) { Console.Error.WriteLine(ex.Message); return 3; }
@@ -637,7 +650,49 @@ public static class Program
             if (archivedFile.Repos is null)
                 throw new UaException("malformed input archived.v0.json: repos is null — a file with no entries must not exist at all");
         }
-        return new Engine(pe, ow, px, delta, lockRepos, scopeFile, freshnessFile, hasDelta: File.Exists(deltaPathF), archived: archivedFile);
+        // dependency-graph v0 §13B: optional repo-structure channel (project inventory, per-project
+        // frameworks, solution files). Read by `ua graph` only — no planner rule consults it, so an
+        // absent file changes nothing for plan/apply/registry/drift/audit.
+        RepoStructureFile? structureFile = null;
+        var structureInputPath = Path.Combine(fixtureDir, "input", "repo-structure.v0.json");
+        if (File.Exists(structureInputPath))
+        {
+            RepoStructureFile? parsed;
+            try { parsed = JsonSerializer.Deserialize<RepoStructureFile>(File.ReadAllText(structureInputPath), Json); }
+            catch (JsonException ex) { throw new UaException($"malformed input repo-structure.v0.json: {ex.Message}"); }
+            if (parsed?.SchemaVersion != "repo-structure.v0")
+                throw new UaException($"malformed input repo-structure.v0.json: unsupported schemaVersion '{parsed?.SchemaVersion}' (expected repo-structure.v0)");
+            if (parsed.Repos is null)
+                throw new UaException("malformed input repo-structure.v0.json: repos is null — a file with no entries must not exist at all");
+            if (parsed.Repos.Count == 0)
+                throw new UaException("malformed input repo-structure.v0.json: empty repos[] — a repo with no evidenced project or solution has no entry (ingest writes the file only when a scan holds structure)");
+            var seenStructure = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var sr in parsed.Repos)
+            {
+                if (sr is null)
+                    throw new UaException("malformed input repo-structure.v0.json: null repos[] element — every entry must be an object");
+                if (string.IsNullOrEmpty(sr.Repo))
+                    throw new UaException("malformed input repo-structure.v0.json: repos[] entry with empty repo — identity is required");
+                if (!seenStructure.Add(sr.Repo))
+                    throw new UaException($"malformed input repo-structure.v0.json: duplicate repos[] entry '{sr.Repo}' — one entry per repo");
+                if (sr.Projects is null || sr.Solutions is null)
+                    throw new UaException($"malformed input repo-structure.v0.json: repos[] entry '{sr.Repo}' carries a null projects or solutions collection — use empty arrays or omit the entry");
+                var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var sp in sr.Projects)
+                {
+                    if (sp is null)
+                        throw new UaException($"malformed input repo-structure.v0.json: null projects[] element under '{sr.Repo}' — every entry must be an object");
+                    if (string.IsNullOrEmpty(sp.Path))
+                        throw new UaException($"malformed input repo-structure.v0.json: projects[] entry with empty path under '{sr.Repo}' — a project needs its path");
+                    if (!seenPaths.Add(sp.Path))
+                        throw new UaException($"malformed input repo-structure.v0.json: projects[] entry '{sp.Path}' appears twice under '{sr.Repo}' — one entry per project");
+                    if (sp.Tfms is null)
+                        throw new UaException($"malformed input repo-structure.v0.json: projects[] entry '{sp.Path}' under '{sr.Repo}' carries null tfms — use an empty array when none was evidenced");
+                }
+            }
+            structureFile = parsed;
+        }
+        return new Engine(pe, ow, px, delta, lockRepos, scopeFile, freshnessFile, hasDelta: File.Exists(deltaPathF), archived: archivedFile, structure: structureFile);
     }
 
     // SPEC-007 §7: load-time typed errors — one row per resolution group; v1 rows carry their key fields.
@@ -5154,11 +5209,467 @@ public static class Program
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL feed-path: {ex.Message}"); }
 
+        // dependency-graph v0 — its own method so a red-check can point a harness at the graph cases alone
+        GraphSelfTest(fixturesRoot, m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); });
+
         Console.WriteLine(fail == 0 ? $"SELFTEST PASS ({pass} cases)" : $"SELFTEST FAIL ({fail} failing)");
         return fail == 0 ? 0 : 1;
     }
 
     // deterministically "unsort" arrays (reverse) to simulate shuffled inputs
+    // ---- dependency-graph v0 (docs/contracts/ua-dependency-graph-v0.md §16) ----
+    // Every case reads the graph the way a consumer does — through the EMITTED text, never through the
+    // builder's own structures — so a writer bug cannot hide behind a builder bug, nor the reverse.
+    static void GraphSelfTest(string fixturesRoot, Action<string> ok, Action<string> fail)
+    {
+        void Case(string name, Action body)
+        {
+            try { body(); ok(name); }
+            catch (Exception ex) { fail($"{name}: {ex.Message}"); }
+        }
+        string Dir(string name) => Path.Combine(fixturesRoot, name);
+        string Emit(string dir) => Graph.Write(Graph.Build(LoadEngine(dir), dir));
+        static JsonElement Root(string text) => JsonDocument.Parse(text).RootElement.Clone();
+        static string Val(JsonElement e, string path) => e.GetProperty(path.Split('.')[0]).GetProperty(path[(path.IndexOf('.') + 1)..]).GetString()!;
+        // the document minus the two members raw input bytes legitimately move (§9)
+        static string Neutral(string text)
+        {
+            var node = JsonNode.Parse(text)!;
+            node["digest"]!["value"] = "";
+            node["snapshot"]!["inputSha256"] = new JsonObject();
+            return node.ToJsonString();
+        }
+
+        var graphFixtures = Directory.GetDirectories(fixturesRoot).OrderBy(d => d, StringComparer.Ordinal)
+            .Where(d => File.Exists(Path.Combine(d, "golden", "dependency-graph.v0.json"))).Select(d => Path.GetFileName(d)!).ToList(); // every entry is a real directory: the name is never null
+        var generator = Graph.Generator();
+
+        Case($"dependency-graph-goldens ({graphFixtures.Count} fixtures: bytes with the golden re-anchored to this build's generator; both digests verify from the emitted text; a second build is byte-identical)", () =>
+        {
+            if (graphFixtures.Count != 14) throw new Exception($"expected the graph corpus — 12 synthetic fixtures plus F-registry (the older-fixture shape) and F-ci (real committed scans through ingest) — found {graphFixtures.Count}");
+            foreach (var name in graphFixtures)
+            {
+                var emitted = Emit(Dir(name));
+                if (emitted.Contains('\r')) throw new Exception($"{name}: output contains CR");
+                // a golden names the build that wrote it (its generator carries the assembly's informational
+                // version, commit included) — everything else must be byte-identical under any build
+                var anchored = Graph.Reanchor(File.ReadAllText(Path.Combine(Dir(name), "golden", "dependency-graph.v0.json")), generator);
+                if (anchored != emitted) { Console.WriteLine($"  {name} (golden re-anchored vs emitted):"); DumpDiff(anchored, emitted); throw new Exception($"{name}: emitted graph differs from its golden"); }
+                if (!Graph.VerifyDigests(emitted)) throw new Exception($"{name}: both digests must verify from the emitted text");
+                if (Emit(Dir(name)) != emitted) throw new Exception($"{name}: a second build must be byte-identical");
+            }
+        });
+
+        // §9 / §12: the semantic order is never a function of input file order — every array in every
+        // input reversed (the corpus permutation stand-in) gives the same evidence and another snapshot
+        foreach (var name in graphFixtures)
+            Case($"graph-permutation:{name}", () =>
+            {
+                var baseline = Emit(Dir(name));
+                var scratch = Path.Combine(Path.GetTempPath(), "ua-gperm-" + Guid.NewGuid().ToString("N")[..8]);
+                CopyDir(Path.Combine(Dir(name), "input"), Path.Combine(scratch, "input"));
+                foreach (var f in Directory.GetFiles(Path.Combine(scratch, "input")))
+                    File.WriteAllText(f, CanonicalJson(JsonDocument.Parse(File.ReadAllText(f)).RootElement));
+                var permuted = Emit(scratch);
+                Directory.Delete(scratch, true);
+                if (Val(Root(permuted), "semanticDigest.value") != Val(Root(baseline), "semanticDigest.value")) throw new Exception("semanticDigest must not be a function of input order");
+                if (Neutral(permuted) != Neutral(baseline)) throw new Exception("the evidence must be identical under reordered input records");
+            });
+
+        Case("graph-reordered-bytes (the same evidence as F-graph-multi-package under reordered input BYTES: equal semanticDigest, a different snapshot and a different document digest)", () =>
+        {
+            var a = Root(Emit(Dir("F-graph-multi-package")));
+            var b = Root(Emit(Dir("F-graph-neg-reordered-bytes")));
+            if (Val(a, "semanticDigest.value") != Val(b, "semanticDigest.value")) throw new Exception("reordered source bytes must keep the semanticDigest");
+            if (Val(a, "digest.value") == Val(b, "digest.value")) throw new Exception("reordered source bytes are a new document identity");
+            var shaA = a.GetProperty("snapshot").GetProperty("inputSha256");
+            var shaB = b.GetProperty("snapshot").GetProperty("inputSha256");
+            if (!shaA.EnumerateObject().Any(x => x.Value.GetString() != shaB.GetProperty(x.Name).GetString())) throw new Exception("the raw-byte input hashes must differ");
+        });
+
+        // ---- the §11 reference reader, exactly as the contract states the rules ----
+        static (SortedSet<string> Direct, SortedSet<string> Transitive, SortedSet<string> Unclassified, Dictionary<string, string> Others, Dictionary<string, string> Siblings, string Publication) ReadImpact(JsonElement g, string package)
+        {
+            var ord = StringComparer.Ordinal;
+            var direct = new SortedSet<string>(ord); var transitive = new SortedSet<string>(ord); var unclassified = new SortedSet<string>(ord);
+            var anyEdge = new HashSet<string>(ord);
+            foreach (var e in g.GetProperty("dependencies").EnumerateArray())
+            {
+                var from = e.GetProperty("from");
+                if (from.TryGetProperty("repo", out var fr) && !anyEdge.Contains(fr.GetString()!)) anyEdge.Add(fr.GetString()!);
+                if (!string.Equals(e.GetProperty("to").GetProperty("packageId").GetString(), package, StringComparison.OrdinalIgnoreCase)) continue;
+                var repo = from.GetProperty("repo").GetString()!;
+                switch (e.GetProperty("relation").GetString())
+                {
+                    case "declared": case "proven-direct": direct.Add(repo); break;            // rule 1
+                    case "proven-transitive": transitive.Add(repo); break;                     // rule 2: provable closure only
+                    case "proven-unclassified": unclassified.Add(repo); break;                  // rule 3: exposed, classification unknown — NOT direct
+                    default: break;                                                            // unproven is nothing; pack-dependency is producer-side, never a consumer fact
+                }
+            }
+            var producerRepos = new SortedSet<string>(ord);
+            var siblings = new Dictionary<string, string>(ord);
+            foreach (var p in g.GetProperty("packages").EnumerateArray())
+            {
+                var id = p.GetProperty("packageId").GetString()!;
+                var mine = string.Equals(id, package, StringComparison.OrdinalIgnoreCase);
+                foreach (var pr in p.GetProperty("producers").EnumerateArray())
+                {
+                    var repo = pr.GetProperty("repo").GetString()!;
+                    if (mine) producerRepos.Add(repo);
+                    else siblings[repo + "/" + id] = repo; // filled once the producer's repos are known
+                }
+            }
+            // rule 5: a pack-dependency edge is directional and unversioned and establishes no mandatory
+            // upgrade or co-deferral; shared membership and a shared publication group are not obligations;
+            // no evidence is unknown too — never "unaffected"
+            foreach (var k in siblings.Keys.ToList()) siblings[k] = producerRepos.Contains(siblings[k]) ? "unknown" : null!;
+            foreach (var k in siblings.Where(k => k.Value is null).Select(k => k.Key).ToList()) siblings.Remove(k);
+            var others = new Dictionary<string, string>(ord);
+            foreach (var r in g.GetProperty("repos").EnumerateArray())
+            {
+                var repo = r.GetProperty("repo").GetString()!;
+                if (direct.Contains(repo) || transitive.Contains(repo) || unclassified.Contains(repo) || producerRepos.Contains(repo)) continue;
+                var c = r.GetProperty("coverage"); // rule 4: a negative conclusion needs complete scan AND complete per-project closure coverage
+                others[repo] = c.GetProperty("scan").GetString() == "complete" && c.GetProperty("closureCoverage").GetProperty("status").GetString() == "complete" ? "none-evidenced" : "unknown";
+            }
+            // rule 7: no value in this contract establishes mandatory coordinated publication — the reader
+            // states what it finds, and the corpus asserts it never finds an obligation vocabulary
+            var forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "mandatory", "required", "must", "obligation", "independent", "coordinated-mandatory", "mustPublishTogether" };
+            var publication = "none-evidenced";
+            void Walk(JsonElement e)
+            {
+                if (e.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p2 in e.EnumerateObject()) { if (forbidden.Contains(p2.Name)) publication = "obligation-vocabulary"; Walk(p2.Value); }
+                }
+                else if (e.ValueKind == JsonValueKind.Array) foreach (var x in e.EnumerateArray()) Walk(x);
+                else if (e.ValueKind == JsonValueKind.String && forbidden.Contains(e.GetString()!)) publication = "obligation-vocabulary";
+            }
+            Walk(g.GetProperty("publication"));
+            return (direct, transitive, unclassified, others, siblings, publication);
+        }
+        static JsonElement Package(JsonElement g, string id) => g.GetProperty("packages").EnumerateArray().First(p => string.Equals(p.GetProperty("packageId").GetString(), id, StringComparison.OrdinalIgnoreCase));
+        static JsonElement Producer(JsonElement g, string id) => Package(g, id).GetProperty("producers")[0];
+        static JsonElement RepoRow(JsonElement g, string repo) => g.GetProperty("repos").EnumerateArray().First(r => r.GetProperty("repo").GetString() == repo);
+        static List<string> PackEdges(JsonElement g) => g.GetProperty("dependencies").EnumerateArray().Where(e => e.GetProperty("relation").GetString() == "pack-dependency").Select(e => e.GetProperty("from").GetProperty("packageId").GetString() + "->" + e.GetProperty("to").GetProperty("packageId").GetString()).ToList();
+
+        Case("graph-neg-one-project-closure (one project's lockfile in a two-project repo: closure coverage partial — the planner's unchanged rule says not-affected, the reader says unknown)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-one-project-closure")));
+            var svc = RepoRow(g, "svc").GetProperty("coverage").GetProperty("closureCoverage");
+            if (svc.GetProperty("status").GetString() != "partial") throw new Exception("svc closure coverage must be partial, got " + svc.GetProperty("status").GetString());
+            var perProject = svc.GetProperty("projects").EnumerateArray().ToDictionary(p => p.GetProperty("path").GetString()!, p => p.GetProperty("status").GetString()!);
+            if (perProject["src/Api/Api.csproj"] != "complete" || perProject["src/Worker/Worker.csproj"] != "partial") throw new Exception("Api complete / Worker partial expected: " + string.Join(", ", perProject.Select(k => k.Key + "=" + k.Value)));
+            var impact = ReadImpact(g, "Contoso.Core");
+            if (!impact.Others.TryGetValue("svc", out var verdict) || verdict != "unknown") throw new Exception("a negative conclusion needs complete coverage — svc must read unknown");
+            // the contrast the correction exists for: the planner cannot tell these repos apart
+            var plan = Canonical.Write(LoadEngine(Dir("F-graph-neg-one-project-closure")).BuildPlan());
+            if (!JsonDocument.Parse(plan).RootElement.GetProperty("repos").EnumerateArray().Any(r => r.GetProperty("repo").GetString() == "svc" && r.GetProperty("classification").GetString() == "not-affected"))
+                throw new Exception("the unchanged planner still classifies svc not-affected (the presence of a lockfile suffices there) — this contrast is the fixture's point");
+        });
+
+        Case("graph-neg-unknown-directness (a closure row with unknown directness is proven-unclassified: exposed, not direct)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-unknown-directness")));
+            var edge = g.GetProperty("dependencies").EnumerateArray().Single(e => e.GetProperty("from").GetProperty("repo").GetString() == "svc");
+            if (edge.GetProperty("relation").GetString() != "proven-unclassified" || edge.GetProperty("dependencyRelation").GetString() != "unknown") throw new Exception("unknown directness must be proven-unclassified / unknown");
+            var impact = ReadImpact(g, "Contoso.Core");
+            if (impact.Direct.Contains("svc")) throw new Exception("unknown directness is NOT direct");
+            if (!impact.Unclassified.Contains("svc")) throw new Exception("svc holds the package in its proven closure — exposed, classification unknown");
+        });
+
+        Case("graph-neg-unproven-transitive (a stale transitive row is unproven and supports no ripple claim)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-unproven-transitive")));
+            var rows = g.GetProperty("dependencies").EnumerateArray().Where(e => e.GetProperty("from").GetProperty("repo").GetString() == "svc").ToList();
+            if (rows.Count != 2 || rows.Any(e => e.GetProperty("relation").GetString() != "unproven")) throw new Exception("every stale deps.json row must be unproven: " + string.Join(",", rows.Select(e => e.GetProperty("relation").GetString())));
+            if (rows.Any(e => e.GetProperty("evidence").GetProperty("freshness").GetString() != "stale")) throw new Exception("the upstream freshness placeholder rides verbatim");
+            var impact = ReadImpact(g, "Contoso.Core");
+            if (impact.Transitive.Contains("svc") || impact.Direct.Contains("svc")) throw new Exception("an unproven row supports no claim in either direction");
+            if (impact.Others["svc"] != "unknown") throw new Exception("svc stays unknown");
+        });
+
+        Case("graph-neg-reference-direction (a pack dependency exists in one direction only and establishes no mandatory upgrade or co-deferral)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-reference-direction")));
+            var edges = PackEdges(g);
+            if (edges.Count != 1 || edges[0] != "Contoso.A->Contoso.B") throw new Exception("exactly one directional edge A->B expected: " + string.Join(",", edges));
+            var refs = g.GetProperty("buildMembership").EnumerateArray().Where(m => m.GetProperty("basis").GetString() == "project-reference").ToList();
+            if (refs.Count != 1 || refs[0].GetProperty("from").GetString() != "src/A/A.csproj" || refs[0].GetProperty("to").GetString() != "src/B/B.csproj") throw new Exception("the reference reads from the referencing project to the referenced one");
+            foreach (var (p, sibling) in new[] { ("Contoso.B", "core/Contoso.A"), ("Contoso.A", "core/Contoso.B") })
+            {
+                var impact = ReadImpact(g, p);
+                if (!impact.Siblings.TryGetValue(sibling, out var verdict) || verdict != "unknown") throw new Exception($"deferring {p}: sibling {sibling} must read unknown (with or without an edge between them)");
+            }
+        });
+
+        Case("graph-neg-shared-not-mandatory (a shared repository, solution and workflow definition are evidence groups — never mandatory coordination)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-shared-not-mandatory")));
+            var solution = g.GetProperty("buildMembership").EnumerateArray().Single(m => m.GetProperty("basis").GetString() == "solution");
+            if (solution.GetProperty("membership").GetString() != "unknown" || solution.GetProperty("projects").GetArrayLength() != 0) throw new Exception("solution membership is never inferred");
+            var groups = g.GetProperty("publication").EnumerateArray().ToDictionary(p => p.GetProperty("packageId").GetString()!, p => p.GetProperty("coordination")[0].GetProperty("group").GetString());
+            if (groups["Contoso.X"] != groups["Contoso.Y"] || groups["Contoso.X"] != "core#workflow:.github/workflows/release.yml") throw new Exception("the shared workflow definition is evidenced for both");
+            var impact = ReadImpact(g, "Contoso.X");
+            if (impact.Publication != "none-evidenced") throw new Exception("no evidence in this contract establishes mandatory coordinated publication");
+            if (impact.Siblings["core/Contoso.Y"] != "unknown") throw new Exception("a shared group is scope evidence, not an obligation");
+        });
+
+        Case("graph-neg-ambiguous-producer (two producing projects aggregate to the worst and every claim and project stays visible; two lanes on ONE project do not erase each other; disagreeing rows stay ambiguous)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-ambiguous-producer")));
+            var amb = Producer(g, "Contoso.Amb");
+            if (amb.GetProperty("packDependencyEvidence").GetProperty("status").GetString() != "unknown") throw new Exception("one project without evidence makes the producer unknown");
+            if (!amb.GetProperty("projectPaths").EnumerateArray().Select(x => x.GetString()).ToHashSet().SetEquals(new[] { "src/Legacy/Legacy.csproj", "src/Current/Current.csproj" })) throw new Exception("every producing project stays visible");
+            if (amb.GetProperty("claims").GetArrayLength() != 2) throw new Exception("every claim stays visible");
+            var dual = Producer(g, "Contoso.Dual");
+            if (dual.GetProperty("packDependencyEvidence").GetProperty("status").GetString() != "evidenced-empty") throw new Exception("a CI claim and a project claim for ONE project describe the same file — the complete read stands");
+            if (dual.GetProperty("claims").EnumerateArray().Select(c => c.GetProperty("packDependencyEvidence").GetProperty("status").GetString()).ToHashSet().Count != 2) throw new Exception("each claim keeps its OWN status");
+            if (Producer(g, "Contoso.Clash").TryGetProperty("producedVersion", out _)) throw new Exception("disagreeing rows: producedVersion is omitted, never guessed");
+            if (Producer(g, "Contoso.ScanClash").TryGetProperty("producedVersion", out _)) throw new Exception("a scan contradicting itself across lanes: producedVersion is omitted");
+            if (Producer(g, "Contoso.PubClash").GetProperty("publicationStatus").GetString() != "unknown") throw new Exception("disagreeing publication status reads unknown");
+            var subjects = g.GetProperty("unknowns").EnumerateArray().Where(u => u.GetProperty("kind").GetString() == "producer-ambiguous").Select(u => u.GetProperty("subject").GetString()).ToList();
+            if (subjects.Count != 3) throw new Exception("three ambiguous producers expected: " + string.Join(",", subjects));
+        });
+
+        Case("graph-positive-fixtures (multi-package, multi-solution, independent siblings, coordinated release, partial evidence — the shapes each fixture exists to carry)", () =>
+        {
+            var mp = Root(Emit(Dir("F-graph-multi-package")));
+            var core = Producer(mp, "Contoso.Core"); var compat = Producer(mp, "Contoso.Core.Compat");
+            if (core.GetProperty("projectPaths")[0].GetString() != compat.GetProperty("projectPaths")[0].GetString()) throw new Exception("one project packed under two ids shares one projectPath");
+            var pack = core.GetProperty("packDependencyEvidence");
+            if (pack.GetProperty("status").GetString() != "partial" || pack.GetProperty("unresolvedCount").GetInt32() != 1 || pack.GetProperty("omittedCount").GetInt32() != 2) throw new Exception("an unattributed reference and a truncated list are counted");
+            if (PackEdges(mp).Count != 3) throw new Exception("two line-evidenced pack dependencies and one list-sourced one");
+            if (Producer(mp, "Contoso.Infra").GetProperty("packDependencyEvidence").GetProperty("status").GetString() != "evidenced-empty") throw new Exception("project-file 0.4.2 saw none: evidenced-EMPTY, not unknown");
+
+            var ms = Root(Emit(Dir("F-graph-multi-solution")));
+            if (RepoRow(ms, "plat").GetProperty("solutions").GetArrayLength() != 2) throw new Exception("two solutions declared");
+            if (ms.GetProperty("buildMembership").EnumerateArray().Count(m => m.GetProperty("basis").GetString() == "solution" && m.GetProperty("membership").GetString() == "unknown") != 2) throw new Exception("each solution file is an inventory fact with unknown membership");
+
+            var ib = Root(Emit(Dir("F-graph-independent-siblings")));
+            var v = ib.GetProperty("releaseUnits")[0].GetProperty("versioning");
+            if (v.GetProperty("status").GetString() != "differs" || v.GetProperty("groups").EnumerateArray().Select(x => x.GetProperty("packages").GetArrayLength()).ToList().SequenceEqual(new[] { 8, 2 }) == false) throw new Exception("the F1b shape: eight packages on one major, two on another");
+            if (ib.GetProperty("publication").EnumerateArray().Any(p => p.GetProperty("coordination").GetArrayLength() != 0)) throw new Exception("no coordination is evidenced for an operator-era fixture");
+
+            var cr = Root(Emit(Dir("F-graph-coordinated-release")));
+            var pub = cr.GetProperty("publication").EnumerateArray().ToDictionary(p => p.GetProperty("packageId").GetString()!, p => p);
+            if (pub["Contoso.C3"].GetProperty("status").GetString() != "unpublished") throw new Exception("publication status is operator-declared and rides verbatim");
+            var release = pub["Contoso.C1"].GetProperty("coordination")[0].GetProperty("group").GetString();
+            if (new[] { "Contoso.C1", "Contoso.C2", "Contoso.C3" }.Any(id => pub[id].GetProperty("coordination")[0].GetProperty("group").GetString() != release) || pub["Contoso.C4"].GetProperty("coordination")[0].GetProperty("group").GetString() == release)
+                throw new Exception("three producers share one workflow definition; the fourth is packed by another");
+            if (!pub["Contoso.C2"].GetProperty("coordination")[0].GetProperty("claimSources").EnumerateArray().Any(x => x.GetString() == "ci-hint-workflow")) throw new Exception("the claim source says how the claim was made");
+
+            var pe = Root(Emit(Dir("F-graph-partial-evidence")));
+            if (RepoRow(pe, "multi").GetProperty("coverage").GetProperty("closureCoverage").GetProperty("status").GetString() != "complete") throw new Exception("one lockfile covering both declared frameworks completes the project");
+            if (RepoRow(pe, "stale").GetProperty("coverage").GetProperty("closureCoverage").GetProperty("status").GetString() != "partial") throw new Exception("a stale build manifest is attributed to its project but proves nothing");
+            if (RepoRow(pe, "arch").GetProperty("archived").GetBoolean() != true || RepoRow(pe, "ext").GetProperty("ownership").GetString() != "external") throw new Exception("archived and externally-owned repos ride as the engine reads them");
+            if (RepoRow(pe, "gappy").GetProperty("coverage").GetProperty("scan").GetString() != "gaps") throw new Exception("scan gaps are stated, never erased");
+            var spelled = pe.GetProperty("dependencies").EnumerateArray().Single(e => e.TryGetProperty("siteSpelling", out _));
+            if (spelled.GetProperty("siteSpelling").GetString() != "contoso.core") throw new Exception("a case-variant site spelling is what an edit must match");
+            if (pe.GetProperty("dependencies").EnumerateArray().Count(e => e.GetProperty("to").GetProperty("packageId").GetString() == "Contoso.Orphan") != 0) throw new Exception("a produced-but-unconsumed package has no incoming edge");
+            if (Package(pe, "Contoso.Orphan").GetProperty("producers").GetArrayLength() != 1) throw new Exception("and is still a node with its producer");
+            if (pe.GetProperty("unknowns").EnumerateArray().Any(u => u.GetProperty("kind").GetString() == "producer-unknown" && u.GetProperty("subject").GetString() == "Contoso.Orphan")) throw new Exception("a produced package is never producer-unknown");
+            var impact = ReadImpact(pe, "Contoso.Core");
+            if (!impact.Transitive.Contains("tcon") || impact.Direct.Contains("tcon")) throw new Exception("a transitive-only consumer is exposed with no edit site");
+            if (!impact.Direct.Contains("multi") || !impact.Direct.Contains("arch") || !impact.Direct.Contains("ext") || !impact.Direct.Contains("cpx")) throw new Exception("every observed edge counts — archived, externally owned, central-pin fed");
+            if (impact.Others["closed"] != "none-evidenced" || impact.Others["stale"] != "unknown") throw new Exception("only complete scan AND complete per-project coverage license a negative conclusion — a stale closure does not");
+        });
+
+        // F-ci is the one graph fixture whose inputs come from REAL committed scans through ingest —
+        // what an estate looks like before anyone hand-shapes anything
+        Case("graph-fci-real-scans (real committed scans: a scan contradicting itself across lanes stays ambiguous while registry.v1 keeps fusion's winner; an older CI-lane extractor carries no claim signal)", () =>
+        {
+            var g = Root(Emit(Dir("F-ci")));
+            var core = Producer(g, "Contoso.Core");
+            if (core.GetProperty("repo").GetString() != "both" || core.GetProperty("provenance").GetString() != "ci-defined") throw new Exception("the winning row as fusion recorded it");
+            if (core.TryGetProperty("producedVersion", out _)) throw new Exception("the lanes disagree on version (9.9.9, 1.0.0) — producedVersion is omitted, never guessed");
+            if (core.GetProperty("claims").EnumerateArray().Select(c => c.GetProperty("version").GetString()).ToHashSet().SetEquals(new[] { "9.9.9", "1.0.0" }) == false) throw new Exception("both claims stay visible with their own versions");
+            if (!g.GetProperty("unknowns").EnumerateArray().Any(u => u.GetProperty("kind").GetString() == "producer-ambiguous" && u.GetProperty("subject").GetString() == "both/Contoso.Core")) throw new Exception("the disagreement is named");
+            // the planner's model is unchanged: registry.v1 still carries fusion's single winner
+            var registry = Root(Registry.Run(Dir("F-ci")).canonical!);
+            var row = registry.GetProperty("producers").EnumerateArray().Single(p => p.GetProperty("repo").GetString() == "both");
+            if (row.GetProperty("producedVersion").GetString() != "9.9.9" || row.GetProperty("provenance").GetString() != "ci-defined") throw new Exception("registry.v1 is untouched by the graph's stricter reading");
+            foreach (var p in g.GetProperty("publication").EnumerateArray())
+            {
+                if (p.GetProperty("coordination").GetArrayLength() != 1) throw new Exception("each package is claimed by one workflow definition");
+                if (p.GetProperty("coordination")[0].GetProperty("claimSources").GetArrayLength() != 0) throw new Exception("ci-workflow/0.1.0 carried no signal: HOW the claim was made is not evidenced — an empty list, never a guess");
+            }
+            if (g.GetProperty("packages").EnumerateArray().SelectMany(p => p.GetProperty("producers").EnumerateArray().ToList()).Any(pr => pr.GetProperty("packDependencyEvidence").GetProperty("status").GetString() != "unknown")) throw new Exception("project-file/0.3.0 emits no pack-dependency evidence: unknown, never empty");
+            if (g.GetProperty("repos").EnumerateArray().Any(r => r.GetProperty("coverage").GetProperty("structure").GetString() != "evidenced")) throw new Exception("structure is evidenced through the real path");
+        });
+
+        // the worked example in the contract verifies under ua's OWN JCS writer — a second
+        // implementation beside the node one the fixture validator runs over every golden
+        Case("dependency-graph-example-digests (the contract's worked example: both digests verify under ua's JCS writer)", () =>
+        {
+            var path = Path.GetFullPath(Path.Combine(fixturesRoot, "..", "docs", "contracts", "examples", "dependency-graph.v0.example.json")); // beside the corpus, wherever the binary runs from
+            var text = File.ReadAllText(path);
+            if (!Graph.VerifyDigests(text)) throw new Exception("the committed worked example must verify under ua's own JCS implementation");
+            // canonical form, stated the strong way: re-serializing the parsed example through the house
+            // writer (its own generator, both digests recomputed) reproduces it byte for byte
+            if (Graph.Reanchor(text, Root(text).GetProperty("generator").GetString()!) != text) throw new Exception("the example must already be in the house canonical form");
+        });
+
+        // ---- the real path: synthetic scans in the CURRENT upstream shape, through Ingest.Run ----
+        Case("graph-ingest-real-path (facts.ndjson in the upstream shape through Ingest.Run: claims[], repo-structure.v0.json, lockfile dependencyCount; a malformed claim value drops only its row)", () =>
+        {
+            string Sha64(char ch) => new string(ch, 64);
+            var evidenceRows = "[{\"Line\":7,\"IncludeHash\":\"" + Sha64('a') + "\",\"TargetProjectPath\":\"src/Abstractions/Abstractions.csproj\",\"PackageId\":\"Contoso.Abstractions\",\"PackageIdSource\":\"PackageId\",\"PackageIdProvenance\":\"declared\",\"TargetStartLine\":3,\"TargetEndLine\":3},"
+                + "{\"Line\":9,\"IncludeHash\":\"" + Sha64('b') + "\",\"TargetProjectPath\":null,\"PackageId\":null,\"PackageIdSource\":null,\"PackageIdProvenance\":null,\"TargetStartLine\":null,\"TargetEndLine\":null}]";
+            string Fact(string id, string type, string? projectPath, string file, int line, string extractor, string extractorVersion, Dictionary<string, object?> props) =>
+                JsonSerializer.Serialize(new
+                {
+                    factId = id, scanId = "scan-graph", repo = "ri", commitSha = "c0ffee", projectPath, factType = type,
+                    ruleId = "project.file.v1", evidenceTier = "Tier2Structural", sourceSymbol = (string?)null, targetSymbol = (string?)null, contractElement = (string?)null,
+                    evidence = new { filePath = file, startLine = line, endLine = line, snippetHash = (string?)null, extractorId = extractor, extractorVersion },
+                    properties = props,
+                }, Json);
+            var common = new Dictionary<string, object?> { ["ecosystem"] = "nuget", ["packageManager"] = "nuget" };
+            Dictionary<string, object?> With(params (string K, object? V)[] kv) { var d = new Dictionary<string, object?>(common); foreach (var (k, v) in kv) d[k] = v; return d; }
+            var facts = new List<string>
+            {
+                Fact("f-pj-lib", "ProjectDeclared", "src/Lib/Lib.csproj", "src/Lib/Lib.csproj", 1, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["path"] = "src/Lib/Lib.csproj" }),
+                Fact("f-pj-abs", "ProjectDeclared", "src/Abstractions/Abstractions.csproj", "src/Abstractions/Abstractions.csproj", 1, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["path"] = "src/Abstractions/Abstractions.csproj" }),
+                Fact("f-sln", "SolutionDeclared", null, "RI.sln", 1, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["path"] = "RI.sln" }),
+                Fact("f-tfm-l", "TargetFrameworkDeclared", "src/Lib/Lib.csproj", "src/Lib/Lib.csproj", 3, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["targetFramework"] = "net10.0" }),
+                Fact("f-tfm-a8", "TargetFrameworkDeclared", "src/Abstractions/Abstractions.csproj", "src/Abstractions/Abstractions.csproj", 3, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["targetFramework"] = "net8.0" }),
+                Fact("f-tfm-a10", "TargetFrameworkDeclared", "src/Abstractions/Abstractions.csproj", "src/Abstractions/Abstractions.csproj", 3, "ProjectFileExtractor", "project-file/0.4.2", new Dictionary<string, object?> { ["targetFramework"] = "net10.0" }),
+                Fact("f-ref", "PackageReferenced", "src/Lib/Lib.csproj", "src/Lib/Lib.csproj", 7, "ProjectFileExtractor", "project-file/0.4.2", With(("dependencyGroup", "build-file"), ("manifestKind", "csproj"), ("package", "Newtonsoft.Json"), ("packageName", "Newtonsoft.Json"), ("sourceKind", "build-file"), ("surfaceKind", "package-config"), ("targetFramework", ""), ("version", "13.0.3"))),
+                Fact("f-lock", "PackageReferenced", null, "src/Lib/packages.lock.json", 5, "ProjectFileExtractor", "project-file/0.4.2", With(("dependencyGroup", "lockfile"), ("dependencyRelation", "direct"), ("lockfileHash", Sha64('c')), ("lockfilePath", "src/Lib/packages.lock.json"), ("manifestKind", "packages.lock.json"), ("package", "Contoso.Abstractions"), ("packageName", "Contoso.Abstractions"), ("sourceKind", "lockfile"), ("surfaceKind", "package-config"), ("targetFramework", "net10.0"), ("version", ""), ("resolvedVersion", "1.0.0"), ("dependencyNames", "Newtonsoft.Json"), ("dependencyCount", "1"))),
+                Fact("f-pp-lib", "PackageProduced", "src/Lib/Lib.csproj", "src/Lib/Lib.csproj", 4, "ProjectFileExtractor", "project-file/0.4.2", With(("dependencyGroup", "PackageProduced"), ("manifestKind", "csproj"), ("package", "Contoso.Lib"), ("packageName", "Contoso.Lib"), ("projectPath", "src/Lib/Lib.csproj"), ("sourceKind", "build-file"), ("surfaceKind", "package-config"), ("targetFramework", ""), ("packageIdProvenance", "declared"), ("packDependencyCount", "1"), ("packDependencies", "Contoso.Abstractions"), ("packDependencyUnresolvedCount", "1"), ("packDependencyEvidence", evidenceRows), ("packDependencyEvidenceCount", "2"), ("packDependencyCoverage", "partial"), ("version", "2.0.0"))),
+                Fact("f-pp-abs", "PackageProduced", "src/Abstractions/Abstractions.csproj", "src/Abstractions/Abstractions.csproj", 4, "ProjectFileExtractor", "project-file/0.4.2", With(("dependencyGroup", "PackageProduced"), ("manifestKind", "csproj"), ("package", "Contoso.Abstractions"), ("packageName", "Contoso.Abstractions"), ("projectPath", "src/Abstractions/Abstractions.csproj"), ("sourceKind", "build-file"), ("surfaceKind", "package-config"), ("targetFramework", ""), ("packageIdProvenance", "declared"), ("version", "1.0.0"))),
+                Fact("f-pp-ci", "PackageProduced", "src/Lib/Lib.csproj", ".github/workflows/release.yml", 12, "CiWorkflowExtractor", "ci-workflow/0.4.10", With(("generatorSha256", Sha64('d')), ("boundedInputSha256", Sha64('e')), ("dependencyGroup", "PackageProduced"), ("manifestKind", "github-workflow"), ("package", "Contoso.Lib"), ("packageName", "Contoso.Lib"), ("sourceKind", "ci-workflow"), ("surfaceKind", "package-config"), ("workflowPath", ".github/workflows/release.yml"), ("projectPath", "src/Lib/Lib.csproj"), ("packageIdProvenance", "declared-id"), ("packageIdSource", "PackageId"), ("packSignals", "ci-pack-step"))),
+                Fact("f-pp-bad", "PackageProduced", "src/Bad/Bad.csproj", "src/Bad/Bad.csproj", 4, "ProjectFileExtractor", "project-file/0.4.2", With(("dependencyGroup", "PackageProduced"), ("manifestKind", "csproj"), ("package", "Contoso.Bad"), ("packageName", "Contoso.Bad"), ("projectPath", "src/Bad/Bad.csproj"), ("sourceKind", "build-file"), ("surfaceKind", "package-config"), ("targetFramework", ""), ("version", "1.0.0"), ("packDependencyCount", "many"))),
+            };
+            var scan = Path.Combine(Path.GetTempPath(), "ua-ging-scan-" + Guid.NewGuid().ToString("N")[..8]);
+            var side = Path.Combine(Path.GetTempPath(), "ua-ging-side-" + Guid.NewGuid().ToString("N")[..8]);
+            var ingestOut = Path.Combine(Path.GetTempPath(), "ua-ging-out-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(scan); Directory.CreateDirectory(side);
+            File.WriteAllLines(Path.Combine(scan, "facts.ndjson"), facts);
+            File.WriteAllText(Path.Combine(scan, "scan-manifest.json"), "{\"repoName\":\"ri\",\"remoteUrl\":\"https://example.invalid/org/ri.git\",\"commitSha\":\"c0ffee\",\"buildStatus\":\"Succeeded\",\"analysisLevel\":\"Level1SemanticAnalysis\",\"knownGaps\":[]}");
+            File.WriteAllText(Path.Combine(side, "producer.json"), "{\"schemaVersion\":\"producer-evidence.v0\",\"source\":\"fixture-declared\",\"externalPackages\":[{\"packageId\":\"Newtonsoft.Json\"}],\"producers\":[]}");
+            File.WriteAllText(Path.Combine(side, "ownership.json"), "{\"schemaVersion\":\"ownership.v0\",\"selfTeamId\":\"team-graph\",\"ownerships\":[{\"repo\":\"ri\",\"team\":\"team-graph\"}]}");
+            File.WriteAllText(Path.Combine(side, "delta.json"), "{\"version\":\"package-delta.v1\",\"sourceRepo\":\"https://example.invalid/org/ri.git\",\"sourceCommitSha\":\"0000000000000000000000000000000000000000\",\"changes\":[{\"id\":\"d1\",\"packageName\":\"Contoso.Lib\",\"ecosystem\":\"nuget\",\"changeType\":\"updated\",\"oldVersion\":\"2.0.0\",\"newVersion\":\"2.1.0\"}]}");
+            try
+            {
+                var errPrev = Console.Error;
+                var sw = new System.IO.StringWriter();
+                int rc;
+                try { Console.SetError(sw); rc = Ingest.Run(new[] { scan }, ingestOut, Path.Combine(side, "producer.json"), Path.Combine(side, "ownership.json"), Path.Combine(side, "delta.json")); }
+                finally { Console.SetError(errPrev); }
+                if (rc != 0) throw new Exception($"ingest exited {rc}");
+                var warn = sw.ToString();
+                if (!warn.Contains("skipped producer claim for PackageProduced fact f-pp-bad in example.invalid/org/ri: malformed value for 'packDependencyCount'")) throw new Exception("a malformed claim value is a typed skip naming the fact: " + warn);
+
+                var pe = Root(File.ReadAllText(Path.Combine(ingestOut, "input", "producer-evidence.v0.json")));
+                var claims = pe.GetProperty("claims");
+                if (claims.GetArrayLength() != 3) throw new Exception($"three well-formed claims expected (the malformed one dropped), got {claims.GetArrayLength()}");
+                var libClaims = claims.EnumerateArray().Where(c => c.GetProperty("packageId").GetString() == "Contoso.Lib").ToList();
+                var project = libClaims.Single(c => c.GetProperty("claimProvenance").GetString() == "project-declared");
+                if (project.GetProperty("extractorVersion").GetString() != "project-file/0.4.2" || project.GetProperty("projectPath").GetString() != "src/Lib/Lib.csproj" || project.GetProperty("version").GetString() != "2.0.0") throw new Exception("identity fields ride from the fact");
+                if (project.GetProperty("packDependencies")[0].GetString() != "Contoso.Abstractions") throw new Exception("the joined list is split into an array");
+                if (project.GetProperty("packDependencyUnresolvedCount").GetInt32() != 1 || project.GetProperty("packDependencyEvidenceCount").GetInt32() != 2) throw new Exception("counts parse from the scanner's strings into integers");
+                var rows = project.GetProperty("packDependencyEvidence");
+                if (rows.GetArrayLength() != 2 || rows[0].GetProperty("Line").GetInt32() != 7 || rows[0].GetProperty("TargetProjectPath").GetString() != "src/Abstractions/Abstractions.csproj" || rows[0].GetProperty("PackageIdProvenance").GetString() != "declared" || rows[0].GetProperty("TargetStartLine").GetInt32() != 3) throw new Exception("evidence rows parse out of the JSON string under the scanner's own member names");
+                if (rows[1].GetProperty("Line").GetInt32() != 9 || rows[1].TryGetProperty("PackageId", out _) || rows[1].TryGetProperty("TargetProjectPath", out _)) throw new Exception("an unattributed reference keeps its line and hash and names no package");
+                var ci = libClaims.Single(c => c.GetProperty("claimProvenance").GetString() == "ci-defined");
+                if (ci.GetProperty("workflowPath").GetString() != ".github/workflows/release.yml" || ci.GetProperty("packSignals").GetString() != "ci-pack-step" || ci.TryGetProperty("version", out _)) throw new Exception("the CI claim: workflow path, claim source, no version it did not resolve");
+                if (!pe.GetProperty("producers").EnumerateArray().Any(p => p.GetProperty("packageId").GetString() == "Contoso.Bad")) throw new Exception("the malformed claim's producer ENTRY is unaffected — fusion never read the dropped value");
+
+                var structure = Root(File.ReadAllText(Path.Combine(ingestOut, "input", "repo-structure.v0.json")));
+                var repo = structure.GetProperty("repos")[0];
+                if (repo.GetProperty("repo").GetString() != "example.invalid/org/ri") throw new Exception("structure keys by the same repo identity as every other channel: " + repo.GetProperty("repo").GetString());
+                var projects = repo.GetProperty("projects").EnumerateArray().ToDictionary(p => p.GetProperty("path").GetString()!, p => p.GetProperty("tfms").EnumerateArray().Select(t => t.GetString()!).ToList());
+                if (!projects["src/Abstractions/Abstractions.csproj"].SequenceEqual(new[] { "net10.0", "net8.0" }) || !projects["src/Lib/Lib.csproj"].SequenceEqual(new[] { "net10.0" })) throw new Exception("per-project frameworks, ordinal: " + string.Join(" | ", projects.Select(k => k.Key + "=" + string.Join(",", k.Value))));
+                if (repo.GetProperty("solutions")[0].GetString() != "RI.sln") throw new Exception("the solution inventory rides");
+
+                var lockDoc = Root(File.ReadAllText(Path.Combine(ingestOut, "input", "lockfile-rows.v2.json")));
+                var row = lockDoc.GetProperty("repos")[0].GetProperty("rows")[0];
+                if (row.GetProperty("dependencyCount").GetInt32() != 1 || row.GetProperty("names").GetString() != "Newtonsoft.Json") throw new Exception("the lockfile entry's child count passes through");
+
+                // and the graph over the REAL ingest output — the code that will produce it on an estate
+                var g = Root(Emit(ingestOut));
+                var lib = Producer(g, "Contoso.Lib");
+                if (lib.GetProperty("packDependencyEvidence").GetProperty("status").GetString() != "partial") throw new Exception("one unattributed reference makes the producer partial");
+                if (lib.GetProperty("provenances").EnumerateArray().Select(x => x.GetString()).ToList().SequenceEqual(new[] { "ci-defined", "project-declared" }) == false) throw new Exception("both claim classes recorded");
+                var ri = RepoRow(g, "example.invalid/org/ri");
+                if (ri.GetProperty("coverage").GetProperty("structure").GetString() != "evidenced") throw new Exception("structure evidenced through the real path");
+                var coverageProjects = ri.GetProperty("coverage").GetProperty("closureCoverage").GetProperty("projects").EnumerateArray().ToDictionary(p => p.GetProperty("path").GetString()!, p => p);
+                var libProject = coverageProjects["src/Lib/Lib.csproj"];
+                var abs = coverageProjects["src/Abstractions/Abstractions.csproj"];
+                if (libProject.GetProperty("status").GetString() != "complete" || !libProject.GetProperty("covered").EnumerateArray().Select(x => x.GetString()).ToHashSet().SetEquals(new[] { "net10.0" })) throw new Exception("the project beside the lockfile is covered for the one framework the source has rows for");
+                if (abs.GetProperty("status").GetString() != "partial" || abs.GetProperty("covered").GetArrayLength() != 0 || !abs.GetProperty("frameworks").EnumerateArray().Select(x => x.GetString()).ToHashSet().SetEquals(new[] { "net8.0", "net10.0" })) throw new Exception("its sibling, with no closure source, is partial — one project's closure is not the repository's");
+                if (PackEdges(g).Count != 1) throw new Exception("the line-evidenced reference becomes one pack-dependency edge; the unattributed one becomes none");
+                var impact = ReadImpact(g, "Contoso.Abstractions");
+                if (!impact.Direct.Contains("example.invalid/org/ri")) throw new Exception("the lockfile row reads as a proven direct dependency");
+            }
+            finally { ForceDelete(scan); ForceDelete(side); ForceDelete(ingestOut); }
+        });
+
+        // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
+        // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
+        Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>
+        {
+            var exe = Environment.ProcessPath ?? throw new Exception("ProcessPath unavailable");
+            var fixture = Dir("F-graph-multi-package");
+            string Run(string[] argsx, out int code)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+                foreach (var a in argsx) psi.ArgumentList.Add(a);
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                var so = p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit(30000);
+                code = p.ExitCode;
+                return so;
+            }
+            var outFile = Path.Combine(Path.GetTempPath(), "ua-graph-out-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+            Run(new[] { "graph", fixture, "--out", outFile }, out var codeOut);
+            var stdout = Run(new[] { "graph", fixture }, out var codePlain);
+            if (codeOut != 0 || codePlain != 0) throw new Exception($"graph exited {codePlain}/{codeOut}");
+            if (!File.ReadAllBytes(outFile).SequenceEqual(new System.Text.UTF8Encoding(false).GetBytes(stdout))) throw new Exception("--out file differs from stdout bytes");
+            if (File.ReadAllBytes(outFile).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF })) throw new Exception("--out file has a BOM");
+            File.Delete(outFile);
+            if (Run(new[] { "graph", fixture, "--sanitized" }, out var codeSan) != stdout || codeSan != 0) throw new Exception("--sanitized graph stdout differs from canonical");
+            if (Main(new[] { "graph", fixture, "--out" }) != 1 || Main(new[] { "graph", fixture, "-o" }) != 1) throw new Exception("a bare trailing --out / -o must exit 1");
+            var scratch = Path.Combine(Path.GetTempPath(), "ua-gcli-" + Guid.NewGuid().ToString("N")[..8]);
+            try
+            {
+                CopyDir(fixture, scratch);
+                // an unrecognized file beside the inputs: a read-only report must not fail because a
+                // feed file sits there — it is named, never read, and outside every guarantee
+                var stray = Path.Combine(scratch, "input", "feed-versions.v1.json");
+                File.WriteAllText(stray, "{\"schemaVersion\":\"feed-versions.v1\",\"feed\":{\"source\":\"operator-provided\"},\"packages\":[]}");
+                var (canonical, rc) = Graph.Run(scratch);
+                if (rc != 0 || canonical is null) throw new Exception($"graph must not refuse an unrecognized input (exited {rc})");
+                var g = Root(canonical);
+                if (!g.GetProperty("snapshot").GetProperty("otherInputs").EnumerateArray().Select(x => x.GetString()).ToHashSet().SetEquals(new[] { "feed-versions.v1.json" })) throw new Exception("the stray file is listed under otherInputs");
+                if (g.GetProperty("snapshot").GetProperty("inputSha256").TryGetProperty("feed-versions.v1.json", out _)) throw new Exception("an unrecognized input is never hashed into the snapshot");
+                File.WriteAllText(stray, "{\"schemaVersion\":\"feed-versions.v1\",\"feed\":{\"source\":\"operator-provided\"},\"packages\":[{\"packageId\":\"x\"}]}"); // bytes change …
+                if (Val(Root(Graph.Run(scratch).canonical!), "semanticDigest.value") != Val(g, "semanticDigest.value")) throw new Exception("… and the evidence does not");
+                if (Main(new[] { "export-campaign", scratch, "--out", Path.Combine(Path.GetTempPath(), "ua-gcli-ec-" + Guid.NewGuid().ToString("N")[..8]) }) != 3) throw new Exception("export-campaign REFUSES the same directory — the contrast the contract names (SPEC-025 §3)");
+
+                // a malformed claims[] row: refused by the graph (its one reader), by nothing else
+                var claimsScratch = Path.Combine(Path.GetTempPath(), "ua-gcli2-" + Guid.NewGuid().ToString("N")[..8]);
+                try
+                {
+                    CopyDir(fixture, claimsScratch);
+                    var node = JsonNode.Parse(File.ReadAllText(Path.Combine(claimsScratch, "input", "producer-evidence.v0.json")))!;
+                    node["claims"]![0]!["claimProvenance"] = "operator-declared";
+                    File.WriteAllText(Path.Combine(claimsScratch, "input", "producer-evidence.v0.json"), node.ToJsonString());
+                    var (bad, rcBad) = Graph.Run(claimsScratch);
+                    if (rcBad != 3 || bad is not null) throw new Exception($"an unknown claim class is a typed load error for the graph (exited {rcBad})");
+                    if (Main(new[] { "plan", claimsScratch, "--out", Path.Combine(claimsScratch, "plan.json") }) != 0) throw new Exception("the planner never reads a claim — a plan still loads");
+                }
+                finally { ForceDelete(claimsScratch); }
+
+                var noSuch = Path.Combine(scratch, "input", "producer-evidence.v0.json");
+                File.Delete(noSuch);
+                if (Main(new[] { "graph", scratch }) != 3) throw new Exception("a missing input is a load error: exit 3");
+            }
+            finally { ForceDelete(scratch); }
+        });
+    }
+
     static string CanonicalJson(JsonElement e) => Rewrite(e).ToString();
     static JsonNode Rewrite(JsonElement e)
     {

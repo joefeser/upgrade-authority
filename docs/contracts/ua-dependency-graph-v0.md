@@ -1,15 +1,17 @@
 # ua dependency graph v0 — the contract for deferral-impact consumers
 
-**Status:** AMENDED 2026-12-18 after Modernization Kit coordinator review (two independent
-reviews; direction supported; the worked example passed independent Ajv Draft 2020-12 validation).
-The review's corrections are incorporated below and this text is the pinned contract; `ua graph` is
-implemented against it. Nothing in this contract changes the planner, `plan.v1`, `registry.v1`,
+**Status:** IMPLEMENTED and PINNED 2026-12-18. Proposed at `e1b55df`; amended after Modernization Kit
+coordinator review (two independent reviews; direction supported; the worked example passed independent
+Ajv Draft 2020-12 validation); implemented against the amended text. §19 records what implementation
+added or sharpened beyond the amendment, and names the points the reviewers should confirm (§19.2) —
+none of them relaxes a correction. Nothing in this contract changes the planner, `plan.v1`, `registry.v1`,
 `drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority.
 "Proposal accepted" is not "execution authorized" (`ua-wits-integration.md`).
 **Emits:** upgrade-authority (`ua graph`). **Consumes:** Modernization Kit.
 **Schema:** [`docs/schemas/dependency-graph.schema.v0.json`](../schemas/dependency-graph.schema.v0.json).
 **Worked example:** [`docs/contracts/examples/dependency-graph.v0.example.json`](examples/dependency-graph.v0.example.json)
-— it validates against the schema and both of its digests verify.
+— held to the golden standard by the fixture validator: closed key set, schema key order, and both
+digests verified from its own text by a second JCS implementation.
 
 ## 1. What it answers
 
@@ -118,9 +120,13 @@ One edge per piece of evidence. Edges are never merged.
   evidenced at that site; it does **not** mean every framework. The project's own declarations are
   in `repos[].projects[].tfms`, the repo's union in `repos[].tfms`.
 - **`dependencyNames`** are the children a closure row names, parent to child — enough to rebuild
-  the closure graph inside one (lockfile, framework) group with its direction intact.
-  **`dependencyNamesOmitted: true`**: the scanner bounded the list out of the fact. Unknown child
-  detail, never evidence of absence.
+  the closure graph inside one (lockfile, framework) group with its direction intact. Only a row with
+  **neither** `dependencyNames` nor `dependencyNamesOmitted` says the source listed no children.
+  **`dependencyNamesOmitted: true`** says the child list is not in the evidence: the scanner bounded
+  it out of the fact (a lockfile entry that has children and no list), or the row's source states no
+  child detail at all (a built deps.json manifest; a row carrying neither a list nor a count — an
+  older ingest, a hand-written row). The lockfile entry's child count (§13C) is what tells those
+  apart. Unknown child detail, never evidence of absence.
 - **`via`** is the direct parent the closure names for a transitive row; omitted when the parent is
   not evidenced.
 - **`siteSpelling`** — identity is case-insensitive (SPEC-021); the site's own spelling is emitted
@@ -178,6 +184,8 @@ Laws:
   `shared-workflow-definition` — the same workflow definition claims the pack of every member of
   the group. `claimSources` says how the claim was made: `ci-pack-step` (a pack command read from
   that workflow) or `ci-hint-workflow` (an operator asserted that the shared workflow packs).
+  `[]` is legal and honest: the scan's CI-lane extractor carried no signal — every scan older than
+  ci-workflow 0.4.10. The workflow still claims the pack; only its manner is not evidenced.
 
 Laws:
 
@@ -197,8 +205,11 @@ Laws:
   package is invisible to every consumed-based detector; here it is a node with producers and no
   incoming edge.
 - **`producers[]` has one row per (repo, package) identity.** `provenance` is the winning claim as
-  fusion recorded it; `provenances` lists every class recorded (a versionless shadow claim stays
-  visible). When two repos claim one package, both rows are listed and nothing is chosen.
+  fusion recorded it; `provenances` lists every class that claimed the identity, in the fused rows
+  or in a claim alone (a collapsed producer entry is lossy — the real `F-ci` scans record
+  `Contoso.Core` as CI-defined alone while a project file also declares it — and a versionless
+  shadow claim stays visible). When two repos claim one package, both rows are listed and nothing
+  is chosen.
 - **An ambiguous producer keeps its uncertainty.** `projectPaths` lists every producing project;
   `claims[]` lists every scan claim with its own evidence status; `producedVersion` is omitted when
   the rows for one identity disagree.
@@ -220,6 +231,13 @@ Laws:
 | `partial` | some was truncated, omitted or unattributed — the counts say how much |
 | `unknown` | no evidence was carried: an older scan, a CI-only claim, no project named. Read the dependency set as unknown, not empty |
 
+- **`claims[]` on the producer row** carries each scan claim with its own members: `claimProvenance`,
+  `version` (the claim's own — omitted when it carried none), `extractorVersion`, `projectPath`,
+  `workflowPath`, `packageIdProvenance`, `packageIdSource`, `packSignals`, and its own
+  `packDependencyEvidence`. `producedVersion` is omitted not only when nothing is evidenced but when
+  the fused rows **or the claims** disagree on a version: fusion picking a winner is the planner's
+  business (§8) and `registry.v1` keeps that winner; the graph reports the disagreement as a
+  `producer-ambiguous` unknown instead of a guess.
 - **`identityProvenance`** — the scanner's honesty tiers for the id, verbatim (`declared`,
   `interpolated`, `derived-default`, `declared-id`). A derived default is a weaker claim than a
   declaration and must not be presented as one.
@@ -258,8 +276,13 @@ majors. A `differs` unit is not thereby a set of independently published package
   project and workflow paths, per-claim evidence status. Edges: evidence kind, site path and line,
   commit, lockfile path, upstream deps.json placeholders passed through untouched, extractor
   version on producer-side edges.
-- **`generator`** — the ua assembly version: same inputs and a changed graph builder give a
-  different `digest` and the same `semanticDigest` for the same evidence, nameably.
+- **`generator`** — the ua assembly's informational version, exactly as the campaign manifest
+  carries it (build metadata included where the SDK adds it): same inputs and a changed graph
+  builder give a different `digest` and the same `semanticDigest` for the same evidence, nameably.
+  It is the one build-dependent member, so a committed golden names the build that wrote it. The
+  selftest re-anchors a golden to the build under test and requires everything else byte-identical;
+  the fixture validator verifies each golden's digests from its own text with a second JCS
+  implementation (§16).
 - **Not carried:** the scanner's fact id and rule id do not reach fixture inputs today. Provenance
   is at the level of evidence kind + input file + site + commit. Fact-level traceability is a
   separate, larger change to the consumer-fact contract and is not smuggled in here.
@@ -314,7 +337,8 @@ contract can (§4), and it refuses the negative conclusion there; the planner is
 
 ## 12. Ordering and identity
 
-Semantic order — deterministic, never a function of input file order:
+Semantic order — deterministic, never a function of input file order, and **total**: when two rows
+tie on their key, the row's own canonical text breaks the tie.
 
 - Ordinal: `snapshot.repos`, `snapshot.inputSha256` keys, `otherInputs`, `repos` (by repo),
   `repos[].projects` (by path), `tfms`, `solutions`, `coverage.closure` (by path),
@@ -369,6 +393,7 @@ scan-sourced producer claim, as the scanner emitted it, **before fusion**:
 |---|---|---|
 | `repo`, `packageId` | fact repo key, `packageName` | the identity every producer row uses |
 | `claimProvenance` | `sourceKind` | `ci-workflow` ⇒ `ci-defined`, otherwise `project-declared` |
+| `version` | `version` | the claim's own version; absent when the claim carried none (a CI template the scan could not resolve) |
 | `extractorVersion` | `evidence.extractorVersion` | which scanner version read the claim |
 | `projectPath` | `projectPath` | absent when the claim names no project |
 | `workflowPath` | `workflowPath` | CI lane |
@@ -389,9 +414,14 @@ scan-sourced producer claim, as the scanner emitted it, **before fusion**:
   precedence case. `claims[]` is lossless: nothing is merged, a project packed under several ids
   stays visible, and operator entries are never edited.
 - The planner, registry, drift, audit and the upgrade-plan layer do not read `claims[]`.
-- A malformed value (a non-string where a string is expected, a non-numeric or negative count, an
-  unknown coverage value, evidence that is not an array) is skipped with a warning naming the
-  fact. Never guessed.
+- A claim carrying a malformed value (a non-string where a string is expected, a non-numeric or
+  negative count, an unknown coverage value, evidence that is not an array, a line below 1) is
+  skipped with a warning naming the fact. Never guessed, never half-read: the fused producer entry
+  is unaffected — it was already built — and only the pre-fusion row is dropped. The warning is
+  stderr only, never a coverage gap: no planner rule ever read the value.
+- File order is total: identity, claim class, project, workflow, extractor, version, then the raw
+  repo spelling. Every row survives, so spellings that normalize alike (`R-dup`, `R-dup/`) must not
+  fall back to fact order — the selftest's order-independence case is what caught that.
 
 **B. A new input, `input/repo-structure.v0.json`:**
 
@@ -406,15 +436,42 @@ project, solutions from `SolutionDeclared` facts. Written when a scan carries an
 registered in the manifest's known-input list in the same change (the registration rule). The
 existing `repo-frameworks.v0.json` is untouched — it is the upgrade-plan layer's contract.
 
-**C. Effect on existing material**
+**C. Lockfile rows gain an optional `dependencyCount`** (`lockfile-rows.v1` / `v2` rows; `ua ingest`
+emits it):
 
-- Hand-written fixture inputs are unchanged: no claims, no structure file.
-- Real-ingest fixture inputs regenerate where a selftest pins them by bytes: `F-ci` gains `claims[]`
-  and the structure file. Its planner-visible content does not change, and every golden — plan,
-  report, registry — stays byte-identical.
+```json
+{ "packageId": "Contoso.Core", "type": "direct", "version": "2.0.0", "names": "Contoso.Infra",
+  "lockfile": "src/Api/packages.lock.json", "tfm": "net8.0", "dependencyCount": 1 }
+```
+
+The upstream lockfile entry's child count. Upstream writes it only when above zero, so on a lockfile
+row absent means zero; a deps.json row states no child detail and carries none. It is what lets §4
+tell "no children" from "children were bounded out of the fact" — without it, every leaf row and
+every truncated row looked the same. Pass-through detail only: the planner never reads it, it does
+not join row identity (SPEC-007's `SameRow` is untouched, so loader semantics do not move), and rows
+with no children keep their bytes.
+
+**D. Loading**
+
+- `repo-structure.v0.json` is validated by the shared loader like every other input: a wrong
+  `schemaVersion`, a null or empty `repos[]`, an entry with no repo, a repeated project path, are
+  typed load errors (exit 3).
+- `claims[]` is validated in its one reader, `ua graph` — the registry's precedent for
+  producer-evidence specifics (a bad provenance is refused by `ua registry`, not by every command).
+  A claim that names no identity or carries an unknown claim class is a typed error for the graph;
+  the planner never reads a claim, so a broken row never blocks a plan.
+
+**E. Effect on existing material**
+
+- Hand-written fixture inputs are unchanged: no claims, no structure file, no child count.
+- Real-ingest fixture inputs regenerate where a selftest pins them by bytes. `F-ci` gains `claims[]`
+  (four claims from the committed scans) and `repo-structure.v0.json`; its delta, ownership,
+  package-evidence and repo-frameworks files are byte-identical, and its plan, report and registry
+  goldens stay byte-identical.
 - An older fixture yields `coverage.structure: "absent"`, `closureCoverage.status: "unknown"`,
   `projectPaths: []`, `packDependencyEvidence.status: "unknown"` — never an error, never an
-  empty-looking fact.
+  empty-looking fact. `F-registry` and `F-ci` carry graph goldens for exactly these two states: the
+  older fixture shape, and real committed scans.
 
 ## 14. The upstream contract relied on
 
@@ -431,11 +488,17 @@ ci-workflow 0.4.10, nuget-lockfile 0.1.0, deps-json 0.1.0.
 | `ProjectDeclared`, `TargetFrameworkDeclared` (per project) | `ScanEngine` | present in every committed scan |
 | `SolutionDeclared` (one per solution file in the inventory) | `ScanEngine` | read at project-file 0.4.2 |
 | Lockfile and deps.json closure rows with `dependencyRelation`, `dependencyNames`, frameworks | SPEC-007 / SPEC-019, unchanged | — |
+| A lockfile entry's `dependencyCount` (emitted only when above zero) beside `dependencyNames`, which is omitted when the joined list exceeds its bound | `ScanEngine` lockfile facts, `ProjectFileReader` | read at project-file 0.4.2 |
 
 Bounded upstream, and preserved as such: the dependency list is omitted when its joined form
 exceeds 256 characters; the evidence array is capped at 4096 characters; up to 256 evidence rows
 are retained. In-repo project references resolve only against projects the producer reader itself
-proved to be packages.
+proved to be packages. Two shapes the implementation had to read from source rather than assume:
+**every fact property is a string** (counts included — the evidence array arrives as a JSON string
+inside a string property), and **a produced project with no dependency on another produced package
+emits no pack-dependency property at all** — which is why `evidenced-empty` is derived from the
+extractor version (§7). A project reference whose target is not a produced package counts as
+*unresolved* upstream, so such a producer reads `partial` with the count shown, not `evidenced`.
 
 **Not evidenced upstream, and therefore unknown in v0:** which projects belong to which solution;
 which projects a pack command in a shared workflow actually packs (the hints file carries a
@@ -455,37 +518,60 @@ the deferred rung); a project reference where either end does not produce a pack
 
 ## 16. Fixtures — synthetic, neutral names
 
-Each fixture is hand-written inputs plus a `golden/plan.json` and a
-`golden/dependency-graph.v0.json`, checked for bytes, determinism and input-order invariance. The
-selftest also runs a reference reader that implements §11 over every negative fixture and asserts
-the conservative result.
+Twelve synthetic fixtures, hand-designed inputs under neutral names (`Contoso.*`), each with a
+`golden/plan.json`, a `golden/report.md` and a `golden/dependency-graph.v0.json`; two existing
+fixtures, `F-registry` and `F-ci`, gained a graph golden and nothing else.
 
 Positive:
 
 | Fixture | Covers |
 |---|---|
-| `F-graph-multi-package` | one project packed under two ids (two CI claims, one `projectPath`); sibling projects; pack dependencies with line evidence; an unattributed reference; a truncated list |
-| `F-graph-multi-solution` | two solutions and four projects; membership unknown; nothing inferred from the inventory |
-| `F-graph-independent-siblings` | the F1b shape — eight packages on one major, two on another: `versioning: differs`, no coordination evidenced, and no value meaning independent anywhere |
-| `F-graph-coordinated-release` | three producers share one workflow definition (one `ci-pack-step`, two `ci-hint-workflow`); a fourth is packed by another workflow: coordination evidenced for the group, none for the fourth; one operator-declared `unpublished` |
-| `F-graph-partial-evidence` | a transitive-only consumer; stale deps.json rows; one lockfile across two frameworks; an omitted child list; an unknown producer; a produced-but-unconsumed package; a case-variant site spelling; an archived repo; an externally owned repo; a central-pin fan-out; a repo with scan gaps |
+| `F-graph-multi-package` | one project packed under two ids (one `projectPath` on two producer rows); sibling projects; pack dependencies with line evidence and one carried by the list alone; an unattributed reference; a truncated list (`partial`, 1 unresolved, 2 omitted); `evidenced-empty` from project-file 0.4.2 |
+| `F-graph-multi-solution` | two solutions and four projects; both `solution` rows carry `membership: "unknown"`; nothing is inferred from the inventory |
+| `F-graph-independent-siblings` | the F1b shape — eight packages on one major, two on another: `versioning: differs`, largest group first; claims from project-file 0.3.0 read `unknown`, never empty; no coordination evidenced, and no value meaning independent anywhere in the document |
+| `F-graph-coordinated-release` | three producers share one workflow definition (one `ci-pack-step`, two `ci-hint-workflow`); a fourth is packed by another workflow; one operator-declared `unpublished` |
+| `F-graph-partial-evidence` | a transitive-only consumer; stale deps.json rows; one lockfile across two frameworks; an omitted child list; three unknown producers; a produced-but-unconsumed package; a case-variant site spelling; an archived repo; an externally owned repo; a central-pin fan-out; a repo with scan gaps — and `closed`, the one repo with a complete scan and complete coverage, the only state in which a §11 reader may conclude "no closure-evidenced path" |
 
-Negative — one per review correction:
+Negative — one per review correction. Each is asserted twice: by what the document says, and by a
+reference reader written straight from §11 that must reach the conservative result:
 
 | Fixture | The correction it pins |
 |---|---|
-| `F-graph-neg-one-project-closure` | one project's lockfile in a two-project repo gives `closureCoverage.status: "partial"` — no negative conclusion, where the planner's unchanged rule says not-affected |
-| `F-graph-neg-unknown-directness` | a closure row with unknown directness is `proven-unclassified` and is not a direct consumer |
-| `F-graph-neg-unproven-transitive` | a stale transitive row is `unproven` and supports no ripple claim |
-| `F-graph-neg-reference-direction` | a pack dependency exists in one direction only, and establishes no mandatory upgrade or co-deferral |
-| `F-graph-neg-shared-not-mandatory` | a shared repository, solution and workflow definition yield evidence groups and never mandatory coordination |
-| `F-graph-neg-ambiguous-producer` | two producing projects with different evidence aggregate to the worst and every claim and every project stays visible; two lanes claiming ONE project do not erase each other; disagreeing rows stay ambiguous |
-| `F-graph-neg-reordered-bytes` | the same evidence as `F-graph-multi-package` with reordered input records: equal `semanticDigest`, different `snapshot.inputSha256` and `digest` |
+| `F-graph-neg-one-project-closure` | one project's lockfile in a two-project repo gives `closureCoverage.status: "partial"` — the reader answers *unknown* — while the unchanged planner still classifies that repo `not-affected`. The contrast is the fixture's point. |
+| `F-graph-neg-unknown-directness` | a closure row with unknown directness is `proven-unclassified`: the reader puts the repo under "exposed, classification unknown", never under direct consumers |
+| `F-graph-neg-unproven-transitive` | a stale transitive row is `unproven` and supports no ripple claim in either direction |
+| `F-graph-neg-reference-direction` | exactly one pack-dependency edge, A→B; the reader returns *unknown* for the sibling in both directions — with an edge and without one |
+| `F-graph-neg-shared-not-mandatory` | a shared repository, a solution and a workflow definition yield evidence groups; the reader finds no obligation vocabulary and returns *unknown* for the sibling |
+| `F-graph-neg-ambiguous-producer` | two producing projects aggregate to the worst and every claim and project stays visible; two lanes claiming ONE project do not erase each other; three kinds of disagreement stay ambiguous with the version omitted or the status `unknown` |
+| `F-graph-neg-reordered-bytes` | the same evidence as `F-graph-multi-package` with every array reversed and every object re-keyed: equal `semanticDigest`, different `snapshot.inputSha256` and `digest` |
 
-Plus one real-path case: synthetic scans (`facts.ndjson` + `scan-manifest.json` in the current
-upstream shape) run through `Ingest.Run`, so the claims and structure files are produced by the
-code that will produce them on a real estate — a test that hand-crafts only the input file tests
-the loader, not the ingest.
+How they are checked, and by what:
+
+- **`ua selftest`** — for every graph golden: the emitted document equals the golden with the
+  golden's generator re-anchored to the build under test (§9); both digests verify from the emitted
+  text; a second build is byte-identical. A permutation case for each fixture reverses every array
+  in every input and requires the same evidence and the same `semanticDigest`. A reference reader
+  implements §11 and asserts each negative fixture's conservative result. The real-path case below
+  runs through `Ingest.Run`. A CLI case pins `--out` bytes, `--sanitized` identity, the typed usage
+  and load errors, and `otherInputs` (where `export-campaign` refuses the same directory).
+- **`node tools/validate-fixtures.mjs`** — independently of the C# writer: a strict re-serialization
+  in the schema's key order (an unknown or misplaced member fails the byte comparison), both digests
+  recomputed from each golden's own text by a second JCS implementation, the vocabulary, and the §12
+  order. The same checks run over the worked example.
+- **Red-checks** — each correction was verified the hard way before it was trusted: the builder was
+  mutated to reintroduce the behavior the correction forbids, and the case that pins it had to fail.
+  Seven of seven did.
+
+Two fixtures from real material, neither hand-shaped: `F-ci` (committed `--index-ci-producers`
+scans through ingest — the state of an estate before anyone shapes anything, including a scan that
+contradicts itself across lanes and a CI-lane extractor too old to carry a claim signal) and
+`F-registry` (the older fixture shape: structure absent, coverage unknown).
+
+One real-path selftest case: synthetic scans (`facts.ndjson` + `scan-manifest.json` in the current
+upstream shape, every property a string) run through `Ingest.Run`, so `claims[]`,
+`repo-structure.v0.json` and the lockfile child count are produced by the code that will produce
+them on a real estate — a test that hand-crafts only the input file tests the loader, not the ingest.
+It also carries a deliberately malformed claim value and asserts the typed skip.
 
 ## 17. Out of scope, stated
 
@@ -521,3 +607,100 @@ or co-deferral; shared repository, solution or workflow evidence establishes no 
 coordinated publication; ambiguous producers keep their uncertainty and coverage aggregates
 conservatively; semantic order is distinguished from raw snapshot identity; a negative fixture
 covers each correction (§16).
+
+## 19. Implementation record
+
+### 19.1 What was built
+
+`ua graph <fixture-dir> [--out <file>]` (`src/UpgradeAuthority/Graph.cs`): read-only, never plans,
+never mutates. It reads the engine through read-only views added beside the planner's own state and
+consults the planner's proof gate (`Engine.RowIsProvable`) rather than a second copy of it. No
+planner rule calls anything this change added; `plan.v1`, `registry.v1`, `drift.v1`, `audit.v1`, the
+HACP packet and the campaign manifest are byte-for-byte what they were (the full selftest over every
+pre-existing golden is the evidence).
+
+Ingest gained the three additive inputs of §13. The manifest's known-input list registered
+`repo-structure.v0.json` in the same change — the registration rule's first forward application.
+
+### 19.2 Points the reviewers should confirm
+
+Judgment calls made while implementing, each of which tightens or clarifies and none of which
+relaxes a correction:
+
+1. **Pack-dependency evidence aggregates over producing *projects*, not over claims** (§7). The
+   review asked for a conservative aggregate across producing projects and claims. A literal
+   worst-over-all-claims rule would read `unknown` for every producer claimed by both lanes, because
+   the CI lane never carries that evidence. Since the evidence describes one project's reference
+   list, claims naming the same project path are treated as one observation and only different
+   projects degrade each other. `claims[]` keeps every claim's own status, so a reader that wants
+   the strictest reading can compute it.
+2. **A version disagreement between *claims* makes the producer ambiguous too**, not only a
+   disagreement between fused rows. Fusion's winner is still what `registry.v1` and the planner use;
+   the graph omits `producedVersion` and names the disagreement. The real `F-ci` scans contain
+   exactly this shape (`both/Contoso.Core`: 9.9.9 and 1.0.0).
+3. **`dependencyNamesOmitted` covers more than truncation**: it states "the child list is not in the
+   evidence", which is also true of every deps.json row and of any row carrying neither a list nor
+   a count. Carrying the lockfile entry's child count (§13C) is what makes the distinction possible
+   at all.
+4. **`coordination.claimSources` may be empty.** The schema required at least one entry; scans older
+   than ci-workflow 0.4.10 carry no signal, which would have made the real estate's coordination rows
+   inexpressible. `[]` now reads "the workflow claims the pack; how the claim was made is not
+   evidenced".
+5. **The generator carries build metadata**, as the campaign manifest's does. It is the only
+   build-dependent member; `semanticDigest` never depends on the build.
+6. **`provenances` is the union of the fused rows and the claims.** Fusion collapses `both/Contoso.Core`
+   in the real `F-ci` scans to one CI-defined row; the project file's own claim survives only in
+   `claims[]`. Listing only the fused classes made that row read CI-only while its `projectPaths`
+   came from a project claim. With real ingest output the union differs from the fused classes only
+   where a row was collapsed; `provenance` (the winner) is unchanged, and the validator now rejects
+   a claim whose class is missing from `provenances`.
+
+### 19.3 What implementation found
+
+- **A key-order slip in the builder**, caught by the validator rather than by review:
+  `project-reference` membership rows emitted `from`/`to` before `projects`. Fixed; the worked
+  example carried the same slip and two framework lists in natural instead of ordinal order, and was
+  regenerated with the §12 order applied by code. It is now held to the golden standard.
+- **Ingest output that depended on fact order.** With every claim row surviving (nothing is deduped
+  away, as the fused entries are), two repos whose spellings normalize alike tied under the sort key
+  and fell back to input order. The pre-existing order-independence case caught it; the claim order
+  is now total, and every graph array ends its sort on the row's own canonical text.
+- **A pre-existing order-sensitivity in the planner, reported, not fixed here.** For two producer
+  rows of one identity carrying conflicting `publicationStatus`, `plan.v1`'s unit
+  `publicationStatus` map is last-wins on input order (`Engine` constructor, `_pubStatus`). No
+  fixture had reached it. The ambiguous-producer fixture keeps that disagreement in a repo its plan
+  never schedules, so no golden pins an order-dependent plan; the fix is a planner change and
+  belongs to its own review.
+- **A validator vocabulary gap**: `actionType: "archived-excluded"` has been the planner's value for
+  an archived repo since October and was missing from `tools/validate-fixtures.mjs`; the first
+  fixture with an archived affected repo surfaced it.
+- **A provenance list that under-reported** (§19.2 point 6): `provenances` was read off the fused
+  rows alone, so a package whose collapsed row was CI-only read as having no project claim while
+  its `projectPaths` came from one. Found while writing the fixture manifest; fixed, and the
+  validator now rejects the shape.
+
+### 19.4 Evidence at pinning (2026-12-18)
+
+- **Selftest** — `dotnet run --project src/UpgradeAuthority -- selftest`: 227 cases, 0 failures.
+  43 order-independence cases (one per fixture: every input array reversed, the plan must not
+  move) and 27 graph cases: the 14 graph goldens byte-exact with the golden re-anchored to the
+  current build's generator, both digests verified from the emitted text, a second build identical;
+  14 graph permutations (equal `semanticDigest`, identical evidence); the seven negative fixtures
+  read back through the §11 reference reader; the real-scan cases; the worked example; the ingest
+  path over facts in the upstream shape; and the command line itself in a child process.
+- **Validator** — `node tools/validate-fixtures.mjs`: 43 fixtures plus the worked example. Each
+  graph golden is re-serialized in the schema's key order and compared byte for byte, both digests
+  are recomputed under the validator's own JCS implementation, and the vocabulary, the §12 order,
+  the coverage rules and the aggregate/unknown consistency are re-derived independently of `ua`.
+- **Red checks** — each of the seven corrections was broken in the builder in turn (one project's
+  closure read as complete; unknown directness emitted as direct; stale rows read as provable; a
+  dependency edge reversed; a `mandatory` member emitted; the pack aggregate read as the best
+  claim; the semantic digest covering the snapshot): 7 of 7 were rejected by a test or by the
+  validator, with the mutated source confirmed compiled and the tests confirmed green again
+  afterwards. Two earlier mutations had not compiled and were discarded as invalid.
+- **No new compiler warnings** — the unique warning set of the project is 36 before this change and
+  36 after.
+- **Real material** — `F-ci`'s six inputs were regenerated by `ua ingest` from the committed scans
+  and are byte-identical to what this change commits; `delta.json`, `ownership.v0.json`,
+  `package-evidence.v0.json` and `repo-frameworks.v0.json` are unchanged from before it, and its
+  `plan.json`, `report.md` and `registry.v1` goldens did not move.

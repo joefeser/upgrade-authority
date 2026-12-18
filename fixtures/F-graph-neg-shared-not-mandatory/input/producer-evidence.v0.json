@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "core", "packageId": "Contoso.X", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.X", "provenance": "ci-defined"},
+    {"repo": "core", "packageId": "Contoso.Y", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Y", "provenance": "ci-defined"}
+  ],
+  "claims": [
+    {"repo": "core", "packageId": "Contoso.X", "claimProvenance": "ci-defined", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/X/X.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"},
+    {"repo": "core", "packageId": "Contoso.X", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/X/X.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Y", "claimProvenance": "ci-defined", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/Y/Y.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"},
+    {"repo": "core", "packageId": "Contoso.Y", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/Y/Y.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"}
+  ]
+}

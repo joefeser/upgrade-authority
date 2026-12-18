@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "package-evidence.v0",
+  "source": "fixture-declared",
+  "facts": [
+    {"repo": "arch", "packageId": "Contoso.Core", "declaredConstraint": "2.9.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "5555555555555555555555555555555555555555", "path": "src/Legacy/Legacy.csproj", "line": 4},
+    {"repo": "ext", "packageId": "Contoso.Core", "declaredConstraint": "2.9.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "5555555555555555555555555555555555555555", "path": "src/Vendor/Vendor.csproj", "line": 4},
+    {"repo": "cpx", "packageId": "contoso.core", "declaredConstraint": "", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "5555555555555555555555555555555555555555", "path": "src/A/A.csproj", "line": 6},
+    {"repo": "cpx", "packageId": "Contoso.Core", "declaredConstraint": "", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "5555555555555555555555555555555555555555", "path": "src/B/B.csproj", "line": 6},
+    {"repo": "cpx", "packageId": "Contoso.Core", "declaredConstraint": "2.9.0", "format": "cpm", "constraintSource": "Directory.Packages.props", "commitSha": "5555555555555555555555555555555555555555", "path": "Directory.Packages.props", "line": 2, "projects": ["src/A/A.csproj", "src/B/B.csproj"]},
+    {"repo": "gappy", "packageId": "Contoso.Core", "declaredConstraint": "2.9.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "5555555555555555555555555555555555555555", "path": "src/G/G.csproj", "line": 3}
+  ],
+  "scanCoverage": [
+    {"repo": "core", "status": "complete"},
+    {"repo": "tcon", "status": "complete"},
+    {"repo": "stale", "status": "complete"},
+    {"repo": "multi", "status": "complete"},
+    {"repo": "arch", "status": "complete"},
+    {"repo": "cpx", "status": "complete"},
+    {"repo": "gappy", "status": "gaps", "gaps": ["packages-lock-group-unsupported: src/G/packages.lock.json target-framework group is unsupported"]},
+    {"repo": "ext", "status": "complete"},
+    {"repo": "closed", "status": "complete"}
+  ]
+}

@@ -1,0 +1,444 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "e868a012d2d59280d07a048859688d764dc21fef1e78387892284922aadd29b7"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "dc77cd56d980fd63514f6b57a5e295c119e9daa3b8b566595690ab72f604e4d0"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "both",
+      "pure-ci",
+      "vers"
+    ],
+    "inputSha256": {
+      "delta.json": "88ba8e30650dfafe722b107cc53fe4c942ec0315d0344c58dc6b3ef3789940e7",
+      "ownership.v0.json": "d05a1277aef24fdf4da278d7a78fc66ba355f4eca875aa462080f92431d6a7fb",
+      "package-evidence.v0.json": "2dfda00cd2bac9a04e089854705e9ceb411ef87e204bb091d89dc441a46c173e",
+      "producer-evidence.v0.json": "3cd24a3701d74e1943060ad5f9078faf8dcc443c47d1ee3e00c2e19bb3ef0b0f",
+      "repo-frameworks.v0.json": "60313bca486e8a5667ffead4084bffd4711dc2db99bb31863e5ef7674a13e81e",
+      "repo-structure.v0.json": "9c5b083ff703b0b59f3fa53afec659169667e256b36c5b10cf09b6608cbc97ab"
+    }
+  },
+  "repos": [
+    {
+      "repo": "both",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net10.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Core.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Core.csproj",
+              "frameworks": [
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "pure-ci",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net10.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Sample.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Sample.csproj",
+              "frameworks": [
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "vers",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net10.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Sample.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "gaps",
+        "scanGaps": 2,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Sample.csproj",
+              "frameworks": [
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Core",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "both",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Core.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/pack.yml"
+          ],
+          "identityProvenance": [],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "9.9.9",
+              "extractorVersion": "ci-workflow/0.1.0",
+              "projectPath": "src/Core.csproj",
+              "workflowPath": ".github/workflows/pack.yml",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.3.0",
+              "projectPath": "src/Core.csproj",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Sample",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "pure-ci",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined"
+          ],
+          "producedVersion": "0.1.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Sample.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/pack.yml"
+          ],
+          "identityProvenance": [],
+          "claimSources": [],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "0.1.0",
+              "extractorVersion": "ci-workflow/0.1.0",
+              "projectPath": "src/Sample.csproj",
+              "workflowPath": ".github/workflows/pack.yml",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Templated",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "vers",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined"
+          ],
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Sample.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/pack.yml"
+          ],
+          "identityProvenance": [],
+          "claimSources": [],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.1.0",
+              "projectPath": "src/Sample.csproj",
+              "workflowPath": ".github/workflows/pack.yml",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "both",
+      "projects": [
+        "src/Core.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "pure-ci",
+      "projects": [
+        "src/Sample.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "vers",
+      "projects": [
+        "src/Sample.csproj"
+      ],
+      "membership": "evidenced"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "both",
+      "packageId": "Contoso.Core",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/pack.yml",
+          "group": "both#workflow:.github/workflows/pack.yml",
+          "claimSources": []
+        }
+      ]
+    },
+    {
+      "repo": "pure-ci",
+      "packageId": "Contoso.Sample",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/pack.yml",
+          "group": "pure-ci#workflow:.github/workflows/pack.yml",
+          "claimSources": []
+        }
+      ]
+    },
+    {
+      "repo": "vers",
+      "packageId": "Contoso.Templated",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/pack.yml",
+          "group": "vers#workflow:.github/workflows/pack.yml",
+          "claimSources": []
+        }
+      ]
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "both",
+      "packages": [
+        "Contoso.Core"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": [
+          {
+            "major": "9",
+            "version": "9.9.9",
+            "packages": [
+              "Contoso.Core"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "pure-ci",
+      "packages": [
+        "Contoso.Sample"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": [
+          {
+            "major": "0",
+            "version": "0.1.0",
+            "packages": [
+              "Contoso.Sample"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "vers",
+      "packages": [
+        "Contoso.Templated"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": []
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-coverage",
+      "subject": "both",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "pure-ci",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "vers",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "scan-coverage",
+      "subject": "vers",
+      "detail": "scan coverage records 2 package-relevant gap(s) - an observed edge still counts, an absent one proves nothing"
+    },
+    {
+      "kind": "producer-ambiguous",
+      "subject": "both/Contoso.Core",
+      "detail": "the rows for this producer disagree on version (1.0.0, 9.9.9) - producedVersion is omitted, never guessed"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "both/Contoso.Core",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "pure-ci/Contoso.Sample",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "vers/Contoso.Templated",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    }
+  ]
+}

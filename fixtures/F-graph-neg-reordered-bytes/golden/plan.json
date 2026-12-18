@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.Core",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "2.0.0",
+    "newVersion": "2.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.Core (delta target); release unit core = Contoso.Core..Contoso.Text (one unit, assumption flagged)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "api",
+      "classification": "affected",
+      "reasons": [
+        "direct reference to Contoso.Core (src/Api/Api.csproj)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.Core",
+            "Contoso.Core.Compat",
+            "Contoso.Infra",
+            "Contoso.Text"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "ASSUMPTION FLAGGED: versioning evidence differs within this unit (Contoso.Infra = 1.x; Contoso.Core = independent 2.0.0 line; Contoso.Text = independent 3.2.0 line) — single-unit grouping is an assumption, not evidenced shared release",
+            "changing the unit later is a deliberate golden-file change"
+          ]
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "ready",
+      "prerequisites": [
+        "core publishes Contoso.Core >= 2.1.0 (stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "api",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": [
+      {
+        "subject": "core release coupling",
+        "detail": "Contoso.Core carry independent 2.0.0 versioning; Contoso.Text carry independent 3.2.0 versioning; per-package shared-release semantics unevidenced in V0 inputs (see wave 1 notes)"
+      }
+    ]
+  }
+}

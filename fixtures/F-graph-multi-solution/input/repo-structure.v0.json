@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {"repo": "plat", "solutions": ["Plat.sln", "Plat.Tests.sln"], "projects": [{"path": "src/A/A.csproj", "tfms": ["net8.0"]}, {"path": "src/B/B.csproj", "tfms": ["net8.0"]}, {"path": "src/C/C.csproj", "tfms": ["net10.0"]}, {"path": "tests/Plat.Tests/Plat.Tests.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "app", "solutions": [], "projects": [{"path": "src/App/App.csproj", "tfms": ["net8.0"]}]}
+  ]
+}

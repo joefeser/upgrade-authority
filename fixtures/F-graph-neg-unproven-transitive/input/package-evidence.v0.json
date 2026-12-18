@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "package-evidence.v0",
+  "source": "fixture-declared",
+  "facts": [],
+  "scanCoverage": [
+    {"repo": "svc", "status": "complete"},
+    {"repo": "core", "status": "complete"}
+  ]
+}

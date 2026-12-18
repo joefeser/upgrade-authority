@@ -576,7 +576,7 @@
               "project-declared"
             ]
           },
-          "description": "every provenance class recorded for this producer identity (winner plus any versionless shadow claim)"
+          "description": "every provenance class that claimed this producer identity, fixed order — in the fused producer rows or in a claim alone (a collapsed producer entry is lossy); the winner and any shadow claim stay visible"
         },
         "producedVersion": {
           "type": "string",
@@ -638,6 +638,11 @@
                   "ci-defined",
                   "project-declared"
                 ]
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "description": "this claim's own version; omitted when the claim carried none (a CI template the scan could not resolve). Fusion's winner is producer.producedVersion; every claim stays visible beside it"
               },
               "extractorVersion": {
                 "type": "string"
@@ -863,7 +868,7 @@
         },
         "dependencyNamesOmitted": {
           "const": true,
-          "description": "closure rows: the scanner bounded the child list out of the fact — unknown child detail, never evidence of absence"
+          "description": "closure rows: the child list is NOT in the evidence — the scanner bounded it out of the fact (a lockfile entry whose child count is above zero with no list), or the row's source states no child detail at all (a built deps.json manifest; a row carrying neither a list nor a count). Unknown child detail, never evidence of absence. Only a row with neither this member nor dependencyNames states that the source listed no children"
         },
         "tfm": {
           "type": "string",
@@ -1095,14 +1100,13 @@
         },
         "claimSources": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "enum": [
               "ci-pack-step",
               "ci-hint-workflow"
             ]
           },
-          "description": "ci-pack-step: a pack command read from that workflow; ci-hint-workflow: an operator asserted that the shared workflow packs"
+          "description": "ci-pack-step: a pack command read from that workflow; ci-hint-workflow: an operator asserted that the shared workflow packs. [] = HOW the claim was made is not evidenced — the scan's CI-lane extractor carried no signal (every scan older than ci-workflow 0.4.10). The workflow still claims the pack; only its manner is unknown"
         }
       }
     },

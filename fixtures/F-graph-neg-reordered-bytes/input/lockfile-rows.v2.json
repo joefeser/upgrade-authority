@@ -1,0 +1,40 @@
+{
+    "repos" : [
+        {
+            "repo" : "api",
+            "rows" : [
+                {
+                    "dependencyCount" : 1,
+                    "lockfile" : "src/Api/packages.lock.json",
+                    "names" : "Contoso.Infra",
+                    "packageId" : "Contoso.Text",
+                    "tfm" : "net8.0",
+                    "type" : "transitive",
+                    "version" : "3.2.0",
+                    "via" : "Contoso.Core"
+                },
+                {
+                    "dependencyCount" : 0,
+                    "lockfile" : "src/Api/packages.lock.json",
+                    "names" : null,
+                    "packageId" : "Contoso.Infra",
+                    "tfm" : "net8.0",
+                    "type" : "transitive",
+                    "version" : "1.4.0",
+                    "via" : "Contoso.Core"
+                },
+                {
+                    "dependencyCount" : 1,
+                    "lockfile" : "src/Api/packages.lock.json",
+                    "names" : "Contoso.Infra",
+                    "packageId" : "Contoso.Core",
+                    "tfm" : "net8.0",
+                    "type" : "direct",
+                    "version" : "2.0.0"
+                }
+            ]
+        }
+    ],
+    "schemaVersion" : "lockfile-rows.v2"
+}
+

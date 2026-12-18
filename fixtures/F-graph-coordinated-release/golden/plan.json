@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.C1",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "1.0.0",
+    "newVersion": "1.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.C1 (delta target); release unit core = Contoso.C1..Contoso.C4 (one unit, assumption flagged)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "app",
+      "classification": "affected",
+      "reasons": [
+        "direct references to Contoso.C1 and Contoso.C2 and Contoso.C3; the delta targets Contoso.C1"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.C1",
+            "Contoso.C2",
+            "Contoso.C3",
+            "Contoso.C4"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "current publication state cited from producer-evidence.v0 (fixture-declared)"
+          ],
+          "publicationStatus": {
+            "Contoso.C3": "unpublished"
+          }
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "conditional",
+      "condition": "awaiting publication of Contoso.C3: producer-evidence.v0 declares Contoso.C3 publicationStatus = unpublished — app's wave can never be 'ready' while the sidecar says unpublished",
+      "prerequisites": [
+        "core publishes Contoso.C3 (cite: producer-evidence.v0 Contoso.C3 publicationStatus = unpublished; stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "app",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": [
+      {
+        "subject": "core release coupling",
+        "detail": "Contoso.C4 carry independent 2.0.0 versioning; per-package shared-release semantics unevidenced in V0 inputs (see wave 1 notes)"
+      }
+    ]
+  }
+}

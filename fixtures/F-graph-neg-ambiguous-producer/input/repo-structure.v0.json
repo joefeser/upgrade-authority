@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {"repo": "core", "solutions": [], "projects": [{"path": "src/Legacy/Legacy.csproj", "tfms": ["net8.0"]}, {"path": "src/Current/Current.csproj", "tfms": ["net8.0"]}, {"path": "src/Dual/Dual.csproj", "tfms": ["net8.0"]}, {"path": "src/Clash/Clash.csproj", "tfms": ["net8.0"]}, {"path": "src/ScanClash/ScanClash.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "app", "solutions": [], "projects": [{"path": "src/App/App.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "other", "solutions": [], "projects": [{"path": "src/PubClash/PubClash.csproj", "tfms": ["net8.0"]}]}
+  ]
+}

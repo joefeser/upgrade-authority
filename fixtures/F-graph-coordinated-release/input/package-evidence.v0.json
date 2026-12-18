@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "package-evidence.v0",
+  "source": "fixture-declared",
+  "facts": [
+    {"repo": "app", "packageId": "Contoso.C1", "declaredConstraint": "1.0.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "4444444444444444444444444444444444444444", "path": "src/App/App.csproj", "line": 3},
+    {"repo": "app", "packageId": "Contoso.C2", "declaredConstraint": "1.0.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "4444444444444444444444444444444444444444", "path": "src/App/App.csproj", "line": 4},
+    {"repo": "app", "packageId": "Contoso.C3", "declaredConstraint": "1.0.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "4444444444444444444444444444444444444444", "path": "src/App/App.csproj", "line": 5}
+  ],
+  "scanCoverage": [
+    {"repo": "core", "status": "complete"},
+    {"repo": "app", "status": "complete"}
+  ]
+}

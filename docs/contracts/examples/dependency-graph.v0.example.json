@@ -4,13 +4,13 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "31310f3fd56c5bb4e38b541ae2b21bd4fc64cc45eb899acec44ccad2b0d523ee"
+    "value": "06b2a962a60ad6ce4e7203e2e0c1c74ab02ee1697e2e79ba4a2ed284fb5bb293"
   },
   "semanticDigest": {
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0/semantic",
-    "value": "41e8dde6f8759c6b225b68610c52f6f425ba3e4f283773847973faa5a020f3fc"
+    "value": "6e2650b0cb1a9f110987ef64c3737aa410291eca79c659e1263368bec836e32b"
   },
   "generator": "1.0.0",
   "snapshot": {
@@ -53,9 +53,19 @@
         "scanGaps": 0,
         "structure": "evidenced",
         "closureKinds": [
-          "lockfile"
+          "lockfile",
+          "deps.json"
         ],
         "closure": [
+          {
+            "kind": "deps.json",
+            "path": "src/Api/bin/Release/net8.0/Api.deps.json",
+            "provable": false,
+            "projectPath": "src/Api/Api.csproj",
+            "frameworks": [
+              "net8.0"
+            ]
+          },
           {
             "kind": "lockfile",
             "path": "src/Api/packages.lock.json",
@@ -66,6 +76,7 @@
             ]
           }
         ],
+        "buildFreshness": "stale",
         "closureCoverage": {
           "status": "partial",
           "projects": [
@@ -96,15 +107,15 @@
       "ownership": "self",
       "archived": false,
       "tfms": [
-        "net8.0",
-        "net10.0"
+        "net10.0",
+        "net8.0"
       ],
       "projects": [
         {
           "path": "src/Abstractions/Abstractions.csproj",
           "tfms": [
-            "net8.0",
-            "net10.0"
+            "net10.0",
+            "net8.0"
           ]
         },
         {
@@ -147,8 +158,8 @@
             {
               "path": "src/Abstractions/Abstractions.csproj",
               "frameworks": [
-                "net8.0",
-                "net10.0"
+                "net10.0",
+                "net8.0"
               ],
               "covered": [],
               "status": "partial"
@@ -429,26 +440,51 @@
       "packageId": "Newtonsoft.Json",
       "boundary": "external",
       "producers": []
+    },
+    {
+      "packageId": "Serilog",
+      "boundary": "unknown",
+      "producers": []
     }
   ],
   "dependencies": [
     {
       "from": {
-        "repo": "api",
-        "projectPath": "src/Api/Api.csproj"
+        "repo": "api"
       },
       "to": {
-        "packageId": "Contoso.Core.Lib"
+        "packageId": "Contoso.Core.Abstractions"
       },
-      "relation": "declared",
+      "relation": "proven-transitive",
       "evidence": {
-        "kind": "package-reference",
-        "path": "src/Api/Api.csproj",
-        "line": 12,
-        "commitSha": "1111111111111111111111111111111111111111"
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
       },
-      "declaredConstraint": "1.3.0",
-      "constraintSource": "Project"
+      "version": "1.4.0",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Core.Lib",
+      "dependencyNames": [],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Abstractions"
+      },
+      "relation": "unproven",
+      "evidence": {
+        "kind": "deps.json",
+        "lockfile": "src/Api/bin/Release/net8.0/Api.deps.json",
+        "manifestSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "buildCommitSha": "unknown",
+        "freshness": "stale"
+      },
+      "version": "1.4.0",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Core.Lib",
+      "dependencyNamesOmitted": true
     },
     {
       "from": {
@@ -471,24 +507,6 @@
     },
     {
       "from": {
-        "repo": "api"
-      },
-      "to": {
-        "packageId": "Contoso.Core.Abstractions"
-      },
-      "relation": "proven-transitive",
-      "evidence": {
-        "kind": "lockfile",
-        "lockfile": "src/Api/packages.lock.json"
-      },
-      "version": "1.4.0",
-      "dependencyRelation": "transitive",
-      "via": "Contoso.Core.Lib",
-      "dependencyNames": [],
-      "tfm": "net8.0"
-    },
-    {
-      "from": {
         "repo": "api",
         "projects": [
           "src/Api/Api.csproj",
@@ -507,6 +525,58 @@
       },
       "declaredConstraint": "13.0.3",
       "constraintSource": "Directory.Packages.props"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "13.0.3",
+      "dependencyRelation": "direct",
+      "dependencyNames": [],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Serilog"
+      },
+      "relation": "proven-unclassified",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "2.12.0",
+      "dependencyRelation": "unknown",
+      "dependencyNames": [],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "api",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Lib"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 12,
+        "commitSha": "1111111111111111111111111111111111111111"
+      },
+      "declaredConstraint": "1.3.0",
+      "constraintSource": "Project"
     },
     {
       "from": {
@@ -544,23 +614,6 @@
       "declaredConstraint": "",
       "constraintSource": "Project",
       "siteSpelling": "newtonsoft.json"
-    },
-    {
-      "from": {
-        "repo": "api"
-      },
-      "to": {
-        "packageId": "Newtonsoft.Json"
-      },
-      "relation": "proven-direct",
-      "evidence": {
-        "kind": "lockfile",
-        "lockfile": "src/Api/packages.lock.json"
-      },
-      "version": "13.0.3",
-      "dependencyRelation": "direct",
-      "dependencyNames": [],
-      "tfm": "net8.0"
     },
     {
       "from": {
@@ -612,12 +665,12 @@
     {
       "basis": "project-reference",
       "repo": "core",
+      "projects": [
+        "src/Lib/Lib.csproj",
+        "src/Abstractions/Abstractions.csproj"
+      ],
       "from": "src/Lib/Lib.csproj",
       "to": "src/Abstractions/Abstractions.csproj",
-      "projects": [
-        "src/Abstractions/Abstractions.csproj",
-        "src/Lib/Lib.csproj"
-      ],
       "membership": "evidenced",
       "evidence": {
         "kind": "project-reference",
@@ -633,11 +686,11 @@
     {
       "basis": "central-package-management",
       "repo": "api",
-      "path": "Directory.Packages.props",
       "projects": [
         "src/Api/Api.csproj",
         "src/Worker/Worker.csproj"
       ],
+      "path": "Directory.Packages.props",
       "membership": "evidenced",
       "evidence": {
         "kind": "central-pin",
@@ -649,8 +702,8 @@
     {
       "basis": "solution",
       "repo": "core",
-      "path": "Core.sln",
       "projects": [],
+      "path": "Core.sln",
       "membership": "unknown"
     }
   ],
@@ -755,6 +808,11 @@
       "kind": "closure-coverage",
       "subject": "core",
       "detail": "closure coverage is partial: 0 of 5 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "producer-unknown",
+      "subject": "Serilog",
+      "detail": "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"
     },
     {
       "kind": "pack-dependency-unevidenced",

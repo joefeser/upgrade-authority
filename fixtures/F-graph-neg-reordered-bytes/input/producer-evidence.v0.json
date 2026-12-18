@@ -1,0 +1,131 @@
+{
+    "claims" : [
+        {
+            "claimProvenance" : "project-declared",
+            "extractorVersion" : "project-file/0.4.2",
+            "packDependencies" : [
+                "Contoso.Infra"
+            ],
+            "packDependencyCount" : 1,
+            "packageId" : "Contoso.Text",
+            "packageIdProvenance" : "interpolated",
+            "packageIdSource" : "MSBuildProjectName",
+            "projectPath" : "src/Text/Text.csproj",
+            "repo" : "core",
+            "version" : "3.2.0"
+        },
+        {
+            "claimProvenance" : "project-declared",
+            "extractorVersion" : "project-file/0.4.2",
+            "packageId" : "Contoso.Infra",
+            "packageIdProvenance" : "declared",
+            "packageIdSource" : "PackageId",
+            "projectPath" : "src/Infra/Infra.csproj",
+            "repo" : "core",
+            "version" : "1.4.0"
+        },
+        {
+            "claimProvenance" : "ci-defined",
+            "extractorVersion" : "ci-workflow/0.4.10",
+            "packSignals" : "ci-pack-step",
+            "packageId" : "Contoso.Core.Compat",
+            "packageIdProvenance" : "declared-id",
+            "packageIdSource" : "PackageId",
+            "projectPath" : "src/Core/Core.csproj",
+            "repo" : "core",
+            "workflowPath" : ".github/workflows/release.yml"
+        },
+        {
+            "claimProvenance" : "project-declared",
+            "extractorVersion" : "project-file/0.4.2",
+            "packDependenciesOmittedCount" : 2,
+            "packDependenciesTruncated" : true,
+            "packDependencyCount" : 2,
+            "packDependencyCoverage" : "partial",
+            "packDependencyEvidence" : [
+                {
+                    "IncludeHash" : "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "Line" : 9,
+                    "PackageId" : null,
+                    "PackageIdProvenance" : null,
+                    "PackageIdSource" : null,
+                    "TargetEndLine" : null,
+                    "TargetProjectPath" : null,
+                    "TargetStartLine" : null
+                },
+                {
+                    "IncludeHash" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "Line" : 8,
+                    "PackageId" : "Contoso.Text",
+                    "PackageIdProvenance" : "interpolated",
+                    "PackageIdSource" : "MSBuildProjectName",
+                    "TargetEndLine" : 3,
+                    "TargetProjectPath" : "src/Text/Text.csproj",
+                    "TargetStartLine" : 3
+                },
+                {
+                    "IncludeHash" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "Line" : 7,
+                    "PackageId" : "Contoso.Infra",
+                    "PackageIdProvenance" : "declared",
+                    "PackageIdSource" : "PackageId",
+                    "TargetEndLine" : 5,
+                    "TargetProjectPath" : "src/Infra/Infra.csproj",
+                    "TargetStartLine" : 4
+                }
+            ],
+            "packDependencyEvidenceCount" : 3,
+            "packDependencyUnresolvedCount" : 1,
+            "packageId" : "Contoso.Core",
+            "packageIdProvenance" : "declared",
+            "packageIdSource" : "PackageId",
+            "projectPath" : "src/Core/Core.csproj",
+            "repo" : "core",
+            "version" : "2.0.0"
+        },
+        {
+            "claimProvenance" : "ci-defined",
+            "extractorVersion" : "ci-workflow/0.4.10",
+            "packSignals" : "ci-pack-step",
+            "packageId" : "Contoso.Core",
+            "packageIdProvenance" : "declared-id",
+            "packageIdSource" : "PackageId",
+            "projectPath" : "src/Core/Core.csproj",
+            "repo" : "core",
+            "workflowPath" : ".github/workflows/release.yml"
+        }
+    ],
+    "producers" : [
+        {
+            "packageId" : "Contoso.Text",
+            "producedVersion" : "3.2.0",
+            "provenance" : "project-declared",
+            "repo" : "core"
+        },
+        {
+            "packageId" : "Contoso.Infra",
+            "producedVersion" : "1.4.0",
+            "provenance" : "project-declared",
+            "repo" : "core"
+        },
+        {
+            "packageId" : "Contoso.Core.Compat",
+            "provenance" : "ci-defined",
+            "repo" : "core"
+        },
+        {
+            "packageId" : "Contoso.Core",
+            "provenance" : "ci-defined",
+            "repo" : "core"
+        },
+        {
+            "packageId" : "Contoso.Core",
+            "producedVersion" : "2.0.0",
+            "provenance" : "project-declared",
+            "repo" : "core"
+        }
+    ],
+    "schemaVersion" : "producer-evidence.v0",
+    "source" : "fixture-declared"
+}
+

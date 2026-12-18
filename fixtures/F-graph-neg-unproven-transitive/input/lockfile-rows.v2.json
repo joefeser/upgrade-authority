@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "lockfile-rows.v2",
+  "repos": [
+    {"repo": "svc", "rows": [{"packageId": "Contoso.Bus", "type": "direct", "version": "1.0.0", "names": "Contoso.Core", "lockfile": "src/Old/bin/Release/net8.0/Old.deps.json", "tfm": ".NETCoreApp,Version=v8.0", "provenance": {"manifestSha256": "5555555555555555555555555555555555555555555555555555555555555555", "freshness": "stale", "buildCommitSha": "unknown"}}, {"packageId": "Contoso.Core", "type": "transitive", "version": "1.0.0", "via": "Contoso.Bus", "names": null, "lockfile": "src/Old/bin/Release/net8.0/Old.deps.json", "tfm": ".NETCoreApp,Version=v8.0", "provenance": {"manifestSha256": "5555555555555555555555555555555555555555555555555555555555555555", "freshness": "stale", "buildCommitSha": "unknown"}}]}
+  ]
+}

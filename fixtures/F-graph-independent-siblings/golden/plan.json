@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.Sib.P1",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "1.0.0",
+    "newVersion": "1.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.Sib.P1 (delta target); release unit core = Contoso.Sib.P1..Contoso.Sib.P10 (one unit, assumption flagged)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "app",
+      "classification": "affected",
+      "reasons": [
+        "direct reference to Contoso.Sib.P1 (src/App/App.csproj)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.Sib.P1",
+            "Contoso.Sib.P2",
+            "Contoso.Sib.P3",
+            "Contoso.Sib.P4",
+            "Contoso.Sib.P5",
+            "Contoso.Sib.P6",
+            "Contoso.Sib.P7",
+            "Contoso.Sib.P8",
+            "Contoso.Sib.P9",
+            "Contoso.Sib.P10"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "ASSUMPTION FLAGGED: versioning evidence differs within this unit (Contoso.Sib.P1..Contoso.Sib.P8 = 1.x; Contoso.Sib.P9,Contoso.Sib.P10 = independent 2.5.1 line) — single-unit grouping is an assumption, not evidenced shared release",
+            "changing the unit later is a deliberate golden-file change"
+          ]
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "ready",
+      "prerequisites": [
+        "core publishes Contoso.Sib.P1 >= 1.1.0 (stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "app",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": [
+      {
+        "subject": "core release coupling",
+        "detail": "Contoso.Sib.P9/Contoso.Sib.P10 carry independent 2.5.1 versioning; per-package shared-release semantics unevidenced in V0 inputs (see wave 1 notes)"
+      }
+    ]
+  }
+}

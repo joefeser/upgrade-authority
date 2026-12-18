@@ -1,0 +1,8 @@
+{
+  "version": "package-delta.v1",
+  "sourceRepo": "https://example.invalid/graph/contoso.sib.p1.git",
+  "sourceCommitSha": "3333333333333333333333333333333333333333",
+  "changes": [
+    {"id": "delta-contoso.sib.p1", "packageName": "Contoso.Sib.P1", "ecosystem": "nuget", "changeType": "updated", "oldVersion": "1.0.0", "newVersion": "1.1.0"}
+  ]
+}

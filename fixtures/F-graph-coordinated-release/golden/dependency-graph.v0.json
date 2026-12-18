@@ -1,0 +1,547 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "eae71f5aecdf7c0702bfbb9236b6f94d45f631f702fd56e3dc858376ce7ff9f7"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "a9abc279731df1d8a91baa25a229731a0b86f95b71dc0ff54c2805509d0c2dd0"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "app",
+      "core"
+    ],
+    "inputSha256": {
+      "delta.json": "5cb71fad174ef4acebf54f3b196142938f30cca765f2670f0fe2327f12eb56cf",
+      "ownership.v0.json": "4ecce807137c198266a4724cc9fe823d2dd76f64398edaa48617e8bfa12b245a",
+      "package-evidence.v0.json": "5a405b11e8e6ceb34a10e5f8a6a737b91e8af034a2f401f5c4b81ba20bbda19f",
+      "producer-evidence.v0.json": "56b7eb97f0a0d9e6d4786b96686333e9dc2de64abdc6cc6f4a945f38e8c975e6",
+      "repo-structure.v0.json": "cd3c606ccacc363199d0a0ce125831a6a0ac79664d1c6ba869f8a7af8ad9bba5"
+    }
+  },
+  "repos": [
+    {
+      "repo": "app",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/App/App.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/App/App.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "core",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/C1/C1.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/C2/C2.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/C3/C3.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/C4/C4.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/C1/C1.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/C2/C2.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/C3/C3.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/C4/C4.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.C1",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/C1/C1.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared-id"
+          ],
+          "claimSources": [
+            "ci-pack-step"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "1.0.0",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/C1/C1.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.C2",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared-id"
+          ],
+          "claimSources": [
+            "ci-hint-workflow"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "1.0.0",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "MSBuildProjectName",
+              "packSignals": "ci-hint-workflow",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.C3",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "operator-declared",
+          "provenances": [
+            "operator-declared",
+            "ci-defined"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unpublished",
+          "projectPaths": [],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared-id"
+          ],
+          "claimSources": [
+            "ci-hint-workflow"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "1.0.0",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "MSBuildProjectName",
+              "packSignals": "ci-hint-workflow",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.C4",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined"
+          ],
+          "producedVersion": "2.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/C4/C4.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/tools.yml"
+          ],
+          "identityProvenance": [
+            "declared-id"
+          ],
+          "claimSources": [
+            "ci-pack-step"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "2.0.0",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/C4/C4.csproj",
+              "workflowPath": ".github/workflows/tools.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.C1"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 3,
+        "commitSha": "4444444444444444444444444444444444444444"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.C2"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 4,
+        "commitSha": "4444444444444444444444444444444444444444"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.C3"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 5,
+        "commitSha": "4444444444444444444444444444444444444444"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "app",
+      "projects": [
+        "src/App/App.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "core",
+      "projects": [
+        "src/C1/C1.csproj",
+        "src/C2/C2.csproj",
+        "src/C3/C3.csproj",
+        "src/C4/C4.csproj"
+      ],
+      "membership": "evidenced"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "core",
+      "packageId": "Contoso.C1",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.C2",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-hint-workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.C3",
+      "status": "unpublished",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-hint-workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.C4",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/tools.yml",
+          "group": "core#workflow:.github/workflows/tools.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "core",
+      "packages": [
+        "Contoso.C1",
+        "Contoso.C2",
+        "Contoso.C3",
+        "Contoso.C4"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "differs",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.C1",
+              "Contoso.C2",
+              "Contoso.C3"
+            ]
+          },
+          {
+            "major": "2",
+            "version": "2.0.0",
+            "packages": [
+              "Contoso.C4"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-coverage",
+      "subject": "app",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "core",
+      "detail": "closure coverage is partial: 0 of 4 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.C1",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.C2",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.C3",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.C4",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    }
+  ]
+}

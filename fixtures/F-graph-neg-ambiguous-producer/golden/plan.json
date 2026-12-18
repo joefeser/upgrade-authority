@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.Amb",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "1.0.0",
+    "newVersion": "1.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.Amb (delta target); release unit core = Contoso.Amb..Contoso.ScanClash (one unit, assumption flagged)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "app",
+      "classification": "affected",
+      "reasons": [
+        "direct reference to Contoso.Amb (src/App/App.csproj)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "other",
+      "classification": "unknown",
+      "reasons": [
+        "classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence"
+      ],
+      "ownership": "self",
+      "actionType": "unknown",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.Amb",
+            "Contoso.Clash",
+            "Contoso.Dual",
+            "Contoso.ScanClash"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "ASSUMPTION FLAGGED: versioning evidence differs within this unit (Contoso.Amb..Contoso.Dual = 1.x; Contoso.Clash = independent 2.0.0 line; Contoso.ScanClash = independent 9.9.9 line) — single-unit grouping is an assumption, not evidenced shared release",
+            "changing the unit later is a deliberate golden-file change"
+          ]
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "ready",
+      "prerequisites": [
+        "core publishes Contoso.Amb >= 1.1.0 (stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "app",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": [
+      {
+        "subject": "core release coupling",
+        "detail": "Contoso.Clash carry independent 2.0.0 versioning; Contoso.ScanClash carry independent 9.9.9 versioning; per-package shared-release semantics unevidenced in V0 inputs (see wave 1 notes)"
+      }
+    ]
+  }
+}

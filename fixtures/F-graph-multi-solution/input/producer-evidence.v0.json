@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "plat", "packageId": "Contoso.Plat.A", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "plat", "packageId": "Contoso.Plat.B", "producedVersion": "1.0.0", "provenance": "project-declared"}
+  ],
+  "claims": [
+    {"repo": "plat", "packageId": "Contoso.Plat.A", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/A/A.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "plat", "packageId": "Contoso.Plat.B", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/B/B.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId", "packDependencyCount": 1, "packDependencies": ["Contoso.Plat.A"], "packDependencyEvidence": [{"Line": 5, "IncludeHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "TargetProjectPath": "src/A/A.csproj", "PackageId": "Contoso.Plat.A", "PackageIdSource": "PackageId", "PackageIdProvenance": "declared", "TargetStartLine": 3, "TargetEndLine": 3}], "packDependencyEvidenceCount": 1}
+  ]
+}

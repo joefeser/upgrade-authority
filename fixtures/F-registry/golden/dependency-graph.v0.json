@@ -1,0 +1,640 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "9777c1a57c67ac3dc1b124e70cb5c7ab99e9033d63db6c393f1900eacb0a1f88"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "d2b54cdf0053fcc3f899629f07cb7fb3cb892d4e576a2c6d119a128e70dc014d"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "billing",
+      "corelib",
+      "shipping",
+      "svc"
+    ],
+    "inputSha256": {
+      "delta.json": "e14d836e8e75a474195a8638511fa68cfc026ac2c9fdfc68bbabb0353d613bfc",
+      "lockfile-rows.v2.json": "394f240b617be5fd111dd9666a2267c6119390913c2cc099b9ce9ad706cf129c",
+      "ownership.v0.json": "bbf6937afe89b2a2b246bf5ddec9c6aad34be088dbf38b42d8f5b33e4637d10d",
+      "package-evidence.v0.json": "500d664ccb6f55bb819a96d148987d0b930a2103575dd5f969e1f41f6e5155bd",
+      "producer-evidence.v0.json": "a541764e6415662a872e6e030ed4a7fc1cc8b88c4c2e1f29d11856a9dc8e7b37"
+    }
+  },
+  "repos": [
+    {
+      "repo": "billing",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [],
+      "projects": [],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "absent",
+        "closureKinds": [
+          "lockfile"
+        ],
+        "closure": [
+          {
+            "kind": "lockfile",
+            "path": "src/Api/packages.lock.json",
+            "provable": true,
+            "frameworks": [
+              "net8.0"
+            ]
+          }
+        ],
+        "closureCoverage": {
+          "status": "unknown",
+          "projects": []
+        }
+      }
+    },
+    {
+      "repo": "corelib",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [],
+      "projects": [],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "absent",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "unknown",
+          "projects": []
+        }
+      }
+    },
+    {
+      "repo": "shipping",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [],
+      "projects": [],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "absent",
+        "closureKinds": [
+          "lockfile"
+        ],
+        "closure": [
+          {
+            "kind": "lockfile",
+            "path": "src/Worker/packages.lock.json",
+            "provable": true,
+            "frameworks": [
+              "net8.0"
+            ]
+          }
+        ],
+        "closureCoverage": {
+          "status": "unknown",
+          "projects": []
+        }
+      }
+    },
+    {
+      "repo": "svc",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [],
+      "projects": [],
+      "solutions": [],
+      "coverage": {
+        "scan": "gaps",
+        "scanGaps": 4,
+        "structure": "absent",
+        "closureKinds": [
+          "lockfile"
+        ],
+        "closure": [
+          {
+            "kind": "lockfile",
+            "path": "src/Api/packages.lock.json",
+            "provable": true,
+            "frameworks": [
+              "net8.0"
+            ]
+          },
+          {
+            "kind": "lockfile",
+            "path": "src/Worker/packages.lock.json",
+            "provable": true,
+            "frameworks": [
+              "net8.0"
+            ]
+          }
+        ],
+        "closureCoverage": {
+          "status": "unknown",
+          "projects": []
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Core",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "corelib",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [],
+          "workflowPaths": [],
+          "identityProvenance": [],
+          "claimSources": [],
+          "claims": [],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Payments",
+      "boundary": "unknown",
+      "producers": []
+    },
+    {
+      "packageId": "Newtonsoft.Json",
+      "boundary": "external",
+      "producers": []
+    },
+    {
+      "packageId": "Serilog",
+      "boundary": "unknown",
+      "producers": []
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "billing"
+      },
+      "to": {
+        "packageId": "Contoso.Payments"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "1.0.0",
+      "dependencyRelation": "direct",
+      "dependencyNames": [
+        "Newtonsoft.Json"
+      ],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "billing"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "proven-transitive",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "13.0.3",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Payments",
+      "dependencyNamesOmitted": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "billing",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Payments"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 7,
+        "commitSha": "5e1358d4dd17770f2d96b6faad675cb02ffc487c"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "corelib",
+        "projectPath": "src/Core.csproj"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Core.csproj",
+        "line": 7,
+        "commitSha": "6f0ad72f2c27a93081af9ea5b7a1483354d8565c"
+      },
+      "declaredConstraint": "13.0.1",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "shipping"
+      },
+      "to": {
+        "packageId": "Contoso.Payments"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Worker/packages.lock.json"
+      },
+      "version": "2.0.0",
+      "dependencyRelation": "direct",
+      "dependencyNames": [
+        "Newtonsoft.Json"
+      ],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "shipping"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "proven-transitive",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Worker/packages.lock.json"
+      },
+      "version": "12.0.3",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Payments",
+      "dependencyNamesOmitted": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "shipping",
+        "projectPath": "src/Worker/Worker.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Payments"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Worker/Worker.csproj",
+        "line": 7,
+        "commitSha": "cc05747ca4cdc2f2cdd38699cf6e0585d485c516"
+      },
+      "declaredConstraint": "2.0.0",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "svc",
+        "projects": [
+          "src/Api/Api.csproj",
+          "src/Worker/Worker.csproj"
+        ]
+      },
+      "to": {
+        "packageId": "Contoso.Core"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "central-pin",
+        "path": "Directory.Packages.props",
+        "line": 2,
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Directory.Packages.props"
+    },
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Contoso.Core"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "1.0.0",
+      "dependencyRelation": "direct",
+      "dependencyNames": [
+        "Newtonsoft.Json"
+      ],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Contoso.Core"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Worker/packages.lock.json"
+      },
+      "version": "0.9.0",
+      "dependencyRelation": "direct",
+      "dependencyNames": [
+        "Newtonsoft.Json"
+      ],
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "proven-transitive",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "13.0.1",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Core",
+      "dependencyNamesOmitted": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "proven-transitive",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Worker/packages.lock.json"
+      },
+      "version": "12.0.3",
+      "dependencyRelation": "transitive",
+      "via": "Contoso.Core",
+      "dependencyNamesOmitted": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "svc",
+        "projects": [
+          "src/Api/Api.csproj"
+        ]
+      },
+      "to": {
+        "packageId": "Serilog"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "central-pin",
+        "path": "Directory.Packages.props",
+        "line": 2,
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      },
+      "declaredConstraint": "3.1.1",
+      "constraintSource": "Directory.Packages.props"
+    },
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Serilog"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "3.1.1",
+      "dependencyRelation": "direct",
+      "dependencyNamesOmitted": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "svc",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Core"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 2,
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      },
+      "declaredConstraint": "",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "svc",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Serilog"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 2,
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      },
+      "declaredConstraint": "",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "svc",
+        "projectPath": "src/Worker/Worker.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Core"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "version-override",
+        "path": "src/Worker/Worker.csproj",
+        "line": 2,
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      },
+      "declaredConstraint": "0.9.0",
+      "constraintSource": "VersionOverride"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "billing",
+      "projects": [],
+      "membership": "unknown"
+    },
+    {
+      "basis": "repository",
+      "repo": "corelib",
+      "projects": [],
+      "membership": "unknown"
+    },
+    {
+      "basis": "repository",
+      "repo": "shipping",
+      "projects": [],
+      "membership": "unknown"
+    },
+    {
+      "basis": "repository",
+      "repo": "svc",
+      "projects": [],
+      "membership": "unknown"
+    },
+    {
+      "basis": "central-package-management",
+      "repo": "svc",
+      "projects": [
+        "src/Api/Api.csproj",
+        "src/Worker/Worker.csproj"
+      ],
+      "path": "Directory.Packages.props",
+      "membership": "evidenced",
+      "evidence": {
+        "kind": "central-pin",
+        "path": "Directory.Packages.props",
+        "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1"
+      }
+    }
+  ],
+  "publication": [
+    {
+      "repo": "corelib",
+      "packageId": "Contoso.Core",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "corelib",
+      "packages": [
+        "Contoso.Core"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.Core"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "structure-absent",
+      "subject": "billing",
+      "detail": "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"
+    },
+    {
+      "kind": "structure-absent",
+      "subject": "corelib",
+      "detail": "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"
+    },
+    {
+      "kind": "structure-absent",
+      "subject": "shipping",
+      "detail": "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"
+    },
+    {
+      "kind": "structure-absent",
+      "subject": "svc",
+      "detail": "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "billing",
+      "detail": "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "corelib",
+      "detail": "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "shipping",
+      "detail": "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "svc",
+      "detail": "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "scan-coverage",
+      "subject": "svc",
+      "detail": "scan coverage records 4 package-relevant gap(s) - an observed edge still counts, an absent one proves nothing"
+    },
+    {
+      "kind": "producer-unknown",
+      "subject": "Contoso.Payments",
+      "detail": "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"
+    },
+    {
+      "kind": "producer-unknown",
+      "subject": "Serilog",
+      "detail": "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "corelib/Contoso.Core",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    }
+  ]
+}

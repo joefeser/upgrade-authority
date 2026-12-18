@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "ownership.v0",
+  "selfTeamId": "team-graph",
+  "ownerships": [
+    {"repo": "svc", "team": "team-graph"},
+    {"repo": "core", "team": "team-graph"}
+  ]
+}

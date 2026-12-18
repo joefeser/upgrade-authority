@@ -1,0 +1,15 @@
+{
+    "ownerships" : [
+        {
+            "repo" : "api",
+            "team" : "team-graph"
+        },
+        {
+            "repo" : "core",
+            "team" : "team-graph"
+        }
+    ],
+    "schemaVersion" : "ownership.v0",
+    "selfTeamId" : "team-graph"
+}
+

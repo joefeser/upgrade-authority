@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.A",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "1.0.0",
+    "newVersion": "1.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.A (delta target) via producer-evidence.v0; release unit core = Contoso.A..Contoso.B"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "app",
+      "classification": "affected",
+      "reasons": [
+        "direct references to Contoso.A and Contoso.B; the delta targets Contoso.A"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.A",
+            "Contoso.B"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "shared compilation observed; shared-release NOT evidenced (no publication/versioning evidence per package)"
+          ]
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "ready",
+      "prerequisites": [
+        "core publishes Contoso.A >= 1.1.0 (stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "app",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": []
+  }
+}

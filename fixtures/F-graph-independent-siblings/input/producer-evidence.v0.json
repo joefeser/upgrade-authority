@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "core", "packageId": "Contoso.Sib.P1", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P2", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P3", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P4", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P5", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P6", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P7", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P8", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P9", "producedVersion": "2.5.1", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Sib.P10", "producedVersion": "2.5.1", "provenance": "project-declared"}
+  ],
+  "claims": [
+    {"repo": "core", "packageId": "Contoso.Sib.P1", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P1/P1.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P2", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P2/P2.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P3", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P3/P3.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P4", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P4/P4.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P5", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P5/P5.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P6", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P6/P6.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P7", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P7/P7.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P8", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P8/P8.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P9", "claimProvenance": "project-declared", "version": "2.5.1", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P9/P9.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Sib.P10", "claimProvenance": "project-declared", "version": "2.5.1", "extractorVersion": "project-file/0.3.0", "projectPath": "src/P10/P10.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"}
+  ]
+}

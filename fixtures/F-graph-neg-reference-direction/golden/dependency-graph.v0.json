@@ -1,0 +1,364 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "7effe375402654114a464373100759d76648fbcce3b7bbee47135ea2a977b15c"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "d8918311dac035ae0246dd01f2a85880a2e8ae9b8f1a72be3dda7a6cd11e3c5c"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "app",
+      "core"
+    ],
+    "inputSha256": {
+      "delta.json": "ebe1433c2a495b825cc84f81988feb10c82dfafff346758048b72f6e59195119",
+      "ownership.v0.json": "4ecce807137c198266a4724cc9fe823d2dd76f64398edaa48617e8bfa12b245a",
+      "package-evidence.v0.json": "19fb5bdf36c55bd31f58b349aa6edf23bc43eaef7dd59323320980cde94317e4",
+      "producer-evidence.v0.json": "08c6ab6569312f7bda631be1a8243f9e767e34d7df8af979abdedbc9df166469",
+      "repo-structure.v0.json": "30388223e78031d5e9d74ad3fc603a48fb742500b710cd7be9ecbbfe825841d8"
+    }
+  },
+  "repos": [
+    {
+      "repo": "app",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/App/App.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/App/App.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "core",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/A/A.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/B/B.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/A/A.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/B/B.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.A",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/A/A.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "declared"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/A/A.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.B",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/B/B.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "interpolated"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/B/B.csproj",
+              "packageIdProvenance": "interpolated",
+              "packageIdSource": "MSBuildProjectName",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.A"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 3,
+        "commitSha": "9999999999999999999999999999999999999999"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.B"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 4,
+        "commitSha": "9999999999999999999999999999999999999999"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "core",
+        "packageId": "Contoso.A",
+        "projectPath": "src/A/A.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.B",
+        "repo": "core",
+        "projectPath": "src/B/B.csproj"
+      },
+      "relation": "pack-dependency",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/A/A.csproj",
+        "line": 6,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "targetProjectPath": "src/B/B.csproj",
+        "targetStartLine": 3,
+        "targetEndLine": 3
+      },
+      "targetPackageIdProvenance": "interpolated"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "app",
+      "projects": [
+        "src/App/App.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "core",
+      "projects": [
+        "src/A/A.csproj",
+        "src/B/B.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "project-reference",
+      "repo": "core",
+      "projects": [
+        "src/A/A.csproj",
+        "src/B/B.csproj"
+      ],
+      "from": "src/A/A.csproj",
+      "to": "src/B/B.csproj",
+      "membership": "evidenced",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/A/A.csproj",
+        "line": 6,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "targetProjectPath": "src/B/B.csproj",
+        "targetStartLine": 3,
+        "targetEndLine": 3
+      }
+    }
+  ],
+  "publication": [
+    {
+      "repo": "core",
+      "packageId": "Contoso.A",
+      "status": "unknown",
+      "coordination": []
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.B",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "core",
+      "packages": [
+        "Contoso.A",
+        "Contoso.B"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "uniform",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.A",
+              "Contoso.B"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-coverage",
+      "subject": "app",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "core",
+      "detail": "closure coverage is partial: 0 of 2 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    }
+  ]
+}

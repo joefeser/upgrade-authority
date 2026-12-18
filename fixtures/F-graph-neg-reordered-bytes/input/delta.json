@@ -1,0 +1,16 @@
+{
+    "changes" : [
+        {
+            "changeType" : "updated",
+            "ecosystem" : "nuget",
+            "id" : "delta-contoso.core",
+            "newVersion" : "2.1.0",
+            "oldVersion" : "2.0.0",
+            "packageName" : "Contoso.Core"
+        }
+    ],
+    "sourceCommitSha" : "1111111111111111111111111111111111111111",
+    "sourceRepo" : "https://example.invalid/graph/contoso.core.git",
+    "version" : "package-delta.v1"
+}
+

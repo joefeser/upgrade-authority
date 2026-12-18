@@ -7,12 +7,16 @@
 // JSON-Schema validation and input→golden execution land with SPEC-005.
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { toCanonicalText } from "./canonicalize-goldens.mjs";
 import { templateMatches, findingTemplateMatches } from "./templates.mjs";
 
 const classifications = new Set(["affected", "not-affected", "unknown"]);
 const ownerships = new Set(["self", "external", "unknown"]);
-const actions = new Set(["executable", "external-request-await", "none", "unknown"]);
+// archived-excluded: the planner's own value for an archived repo (Planner.cs — an archived remote
+// can never take the PR, so no wave work is scheduled). It existed since 2026-10-22 without a
+// fixture that reached this validator; F-graph-partial-evidence is the first.
+const actions = new Set(["executable", "external-request-await", "none", "unknown", "archived-excluded"]);
 const statuses = new Set(["ready", "provisional", "conditional"]);
 const basis = new Set(["assumed-same-repo", "evidenced"]);
 const pubs = new Set(["published", "unpublished", "unknown"]);
@@ -21,6 +25,7 @@ const rungs = new Set(["receipt", "manifest", "evaluated", "declared", "fixture-
 const root = new URL("..", import.meta.url).pathname;
 const fixturesDir = join(root, "fixtures");
 let fails = 0;
+const sortObjKeys = o => Object.fromEntries(Object.keys(o).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, o[k]]));
 
 // SPEC-018: drift.v1 canonical bytes (mirrors Drift.Write's fixed key order — the C# writer owns the shape).
 // ord is STRICT: unknown keys are dropped from the rendering, so a golden carrying an out-of-shape
@@ -37,6 +42,171 @@ function toDriftCanonicalText(d) {
     return p;
   });
   return JSON.stringify(d, null, 2) + "\n";
+}
+
+// dependency-graph.v0 — the structural contract, checked INDEPENDENTLY of the C# writer:
+// (a) closed key set + fixed key order via strict re-serialization in schema order (an unknown or
+//     out-of-order member drops out of the rendering and fails the byte comparison, never passes
+//     silently — the registry.v1 precedent); (b) both digests recomputed from the document's OWN
+//     text with this file's JCS implementation (the second implementation beside ua's, so a document
+//     verifies under any build, whatever build wrote it); (c) the vocabulary and the §12 semantic order.
+// Applied to every golden AND to the contract's worked example.
+function graphErrors(graphText, name) {
+  const errs = [];
+  try {
+        const g = JSON.parse(graphText);
+        const ord = (o, keys) => { const r = {}; for (const k of keys) if (k in o) r[k] = o[k]; return r; };
+        // strict: each row is rebuilt from the schema's own key list, so a member the schema does not
+        // name (or names elsewhere) drops out of the rendering and fails the byte comparison
+        const ev = e => ord(e, ["kind", "path", "line", "endLine", "lockfile", "commitSha", "manifestSha256", "buildCommitSha", "freshness", "extractorVersion", "includeHash", "targetProjectPath", "targetStartLine", "targetEndLine"]);
+        const pde = x => ord(x, ["status", "unresolvedCount", "omittedCount"]);
+        const claimRow = c => ord({ ...c, packDependencyEvidence: pde(c.packDependencyEvidence ?? {}) }, ["claimProvenance", "version", "extractorVersion", "projectPath", "workflowPath", "packageIdProvenance", "packageIdSource", "packSignals", "packDependencyEvidence"]);
+        const producerRow = pr => ord({ ...pr, claims: (pr.claims ?? []).map(claimRow), packDependencyEvidence: pde(pr.packDependencyEvidence ?? {}) }, ["repo", "provenance", "provenances", "producedVersion", "publicationStatus", "projectPaths", "workflowPaths", "identityProvenance", "claimSources", "claims", "packDependencyEvidence"]);
+        const coverageRow = c => ord({ ...c, closure: (c.closure ?? []).map(x => ord(x, ["kind", "path", "provable", "projectPath", "frameworks"])), closureCoverage: ord({ ...(c.closureCoverage ?? {}), projects: ((c.closureCoverage ?? {}).projects ?? []).map(x => ord(x, ["path", "frameworks", "covered", "status"])) }, ["status", "projects"]) }, ["scan", "scanGaps", "structure", "closureKinds", "closure", "buildFreshness", "closureCoverage"]);
+        const repoRow = r => ord({ ...r, projects: (r.projects ?? []).map(x => ord(x, ["path", "tfms"])), coverage: r.coverage === undefined ? undefined : coverageRow(r.coverage) }, ["repo", "ownership", "archived", "tfms", "projects", "solutions", "coverage"]);
+        const depRow = e => ord({ ...e, from: ord(e.from ?? {}, ["repo", "packageId", "projectPath", "projects"]), to: ord(e.to ?? {}, ["packageId", "repo", "projectPath"]), evidence: ev(e.evidence ?? {}) }, ["from", "to", "relation", "evidence", "declaredConstraint", "constraintSource", "version", "dependencyRelation", "via", "dependencyNames", "dependencyNamesOmitted", "tfm", "siteSpelling", "targetPackageIdProvenance"]);
+        const memberRow = m => ord({ ...m, evidence: m.evidence === undefined ? undefined : ev(m.evidence) }, ["basis", "repo", "projects", "from", "to", "path", "membership", "evidence"]);
+        const pubRow = p2 => ord({ ...p2, coordination: (p2.coordination ?? []).map(c => ord(c, ["basis", "workflowPath", "group", "claimSources"])) }, ["repo", "packageId", "status", "coordination"]);
+        const unitRow = u => ord({ ...u, versioning: ord({ ...(u.versioning ?? {}), groups: ((u.versioning ?? {}).groups ?? []).map(x => ord(x, ["major", "version", "packages"])) }, ["status", "groups"]) }, ["repo", "packages", "basis", "versioning"]);
+        const canon = {
+          schemaVersion: g.schemaVersion,
+          digest: ord(g.digest ?? {}, ["algorithm", "canonicalization", "digestDomain", "value"]),
+          semanticDigest: ord(g.semanticDigest ?? {}, ["algorithm", "canonicalization", "digestDomain", "value"]),
+          generator: g.generator,
+          snapshot: ord({ ...(g.snapshot ?? {}), inputSha256: sortObjKeys((g.snapshot ?? {}).inputSha256 ?? {}) }, ["repos", "inputSha256", "otherInputs"]),
+          scope: g.scope === undefined ? undefined : ord(g.scope, ["mode", "includedCount", "outOfScope"]),
+          repos: (g.repos ?? []).map(repoRow),
+          packages: (g.packages ?? []).map(p2 => ord({ ...p2, producers: (p2.producers ?? []).map(producerRow) }, ["packageId", "boundary", "producers"])),
+          dependencies: (g.dependencies ?? []).map(depRow),
+          buildMembership: (g.buildMembership ?? []).map(memberRow),
+          publication: (g.publication ?? []).map(pubRow),
+          releaseUnits: (g.releaseUnits ?? []).map(unitRow),
+          unknowns: (g.unknowns ?? []).map(u => ord(u, ["kind", "subject", "detail"])),
+        };
+        if (graphText !== JSON.stringify(canon, null, 2) + "\n") errs.push("graph non-canonical serialization bytes (closed key set, schema key order)");
+        // (b) both digests, from this file's own JCS implementation
+        const sortJ = v => Array.isArray(v) ? v.map(sortJ) : v !== null && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortJ(v[k])])) : v;
+        const sha256 = s => createHash("sha256").update(s, "utf8").digest("hex");
+        const { digest, semanticDigest, ...record } = g;
+        const semanticKeys = ["scope", "repos", "packages", "dependencies", "buildMembership", "publication", "releaseUnits", "unknowns"];
+        const semanticRecord = Object.fromEntries(semanticKeys.filter(k => k in record).map(k => [k, record[k]]));
+        if (sha256(JSON.stringify(sortJ({ domain: "io.ua.dependency-graph.v0", record }))) !== g.digest?.value) errs.push("graph digest does not verify (independent JCS)");
+        if (sha256(JSON.stringify(sortJ({ domain: "io.ua.dependency-graph.v0/semantic", record: semanticRecord }))) !== g.semanticDigest?.value) errs.push("graph semanticDigest does not verify (independent JCS)");
+        if (g.schemaVersion !== "dependency-graph.v0" || g.digest?.digestDomain !== "io.ua.dependency-graph.v0" || g.semanticDigest?.digestDomain !== "io.ua.dependency-graph.v0/semantic") errs.push("graph identity");
+        if (typeof g.generator !== "string" || !g.generator) errs.push("graph generator");
+        // (c) vocabulary and the §12 semantic order
+        const oCmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+        const sortedOrd = a => JSON.stringify(a) === JSON.stringify([...a].sort(oCmp));
+        const inSet = (s, set, what) => { if (!set.includes(s)) errs.push("graph " + what + " " + s); };
+        const sortedBy = (a, cmp) => { const b = [...a].sort(cmp); return a.length === b.length && a.every((x, i) => x === b[i]); };
+        const repoNames = (g.repos ?? []).map(r => r.repo);
+        if (!sortedOrd(repoNames) || new Set(repoNames).size !== repoNames.length) errs.push("graph repos not ordinal-unique by repo");
+        if (JSON.stringify(g.snapshot?.repos) !== JSON.stringify(repoNames)) errs.push("graph snapshot.repos must equal repos[].repo");
+        if (!sortedOrd(Object.keys(g.snapshot?.inputSha256 ?? {})) || Object.keys(g.snapshot?.inputSha256 ?? {}).length === 0) errs.push("graph snapshot.inputSha256 keys");
+        if (g.snapshot?.otherInputs !== undefined && (!sortedOrd(g.snapshot.otherInputs) || g.snapshot.otherInputs.length === 0)) errs.push("graph snapshot.otherInputs order/shape");
+        if (g.scope !== undefined && !["include", "exclude"].includes(g.scope.mode)) errs.push("graph scope mode");
+        const repoOf = Object.fromEntries((g.repos ?? []).map(r => [r.repo, r]));
+        for (const r of g.repos ?? []) {
+          inSet(r.ownership, ["self", "external", "unknown"], "ownership"); inSet(r.coverage?.scan, ["complete", "gaps", "none"], "scan"); inSet(r.coverage?.structure, ["evidenced", "absent"], "structure");
+          inSet(r.coverage?.closureCoverage?.status, ["complete", "partial", "unknown"], "closureCoverage.status");
+          if (!sortedOrd(r.tfms) || !sortedOrd(r.solutions)) errs.push("graph repo tfms/solutions order " + r.repo);
+          if (!sortedBy(r.projects ?? [], (a, b) => oCmp(a.path, b.path))) errs.push("graph repo projects order " + r.repo);
+          if (!sortedBy(r.coverage?.closure ?? [], (a, b) => oCmp(a.path, b.path))) errs.push("graph closure order " + r.repo);
+          if (r.coverage?.closureKinds && JSON.stringify(r.coverage.closureKinds) !== JSON.stringify(["lockfile", "deps.json"].filter(k => r.coverage.closureKinds.includes(k)))) errs.push("graph closureKinds fixed order " + r.repo);
+          for (const c of r.coverage?.closure ?? []) { inSet(c.kind, ["lockfile", "deps.json"], "closure kind"); if (!sortedOrd(c.frameworks)) errs.push("graph closure frameworks order"); if (typeof c.provable !== "boolean") errs.push("graph closure provable"); }
+          if (r.coverage?.buildFreshness !== undefined) inSet(r.coverage.buildFreshness, ["fresh", "stale", "none", "fresh-by-build"], "buildFreshness");
+          for (const x of r.coverage?.closureCoverage?.projects ?? []) { inSet(x.status, ["complete", "partial", "unknown"], "closureCoverage project status"); if (!sortedOrd(x.frameworks) || !sortedOrd(x.covered)) errs.push("graph closureCoverage project order"); if (x.covered.some(f => !x.frameworks.includes(f))) errs.push("graph covered ⊄ frameworks " + x.path); if (x.status === "complete" && (x.frameworks.length === 0 || x.covered.length !== x.frameworks.length)) errs.push("graph complete project without every framework covered " + x.path); }
+          // a negative conclusion needs complete scan AND complete closure coverage: never one without the evidence
+          if (r.coverage?.closureCoverage?.status === "complete" && (r.coverage.structure !== "evidenced" || (r.projects ?? []).length === 0 || (r.coverage.closure ?? []).some(c => c.projectPath === undefined))) errs.push("graph complete coverage over an unplaced source " + r.repo);
+          if (r.coverage?.closureCoverage?.status !== "complete" && !(g.unknowns ?? []).some(u => u.kind === "closure-coverage" && u.subject === r.repo)) errs.push("graph a repo without complete coverage must carry a closure-coverage unknown " + r.repo);
+          if (r.coverage?.structure === "absent" && !(g.unknowns ?? []).some(u => u.kind === "structure-absent" && u.subject === r.repo)) errs.push("graph structure-absent repo must carry its unknown " + r.repo);
+          if ((r.solutions ?? []).length > 0 && !(g.unknowns ?? []).some(u => u.kind === "solution-membership" && u.subject === r.repo)) errs.push("graph a repo with solutions must carry the membership unknown " + r.repo);
+        }
+        const ids = (g.packages ?? []).map(p2 => p2.packageId);
+        if (!sortedOrd(ids) || new Set(ids.map(x => x.toLowerCase())).size !== ids.length) errs.push("graph packages not ordinal-unique per identity");
+        for (const p2 of g.packages ?? []) {
+          inSet(p2.boundary, ["internal", "external", "unknown"], "boundary");
+          const producerRepos = (p2.producers ?? []).map(pr => pr.repo);
+          if (!sortedOrd(producerRepos) || new Set(producerRepos).size !== producerRepos.length) errs.push("graph producers not ordinal-unique by repo " + p2.packageId);
+          if (p2.boundary === "internal" && producerRepos.length === 0) errs.push("graph internal package without a producer " + p2.packageId);
+          if (p2.boundary === "external" && producerRepos.length !== 0) errs.push("graph external package with a producer " + p2.packageId);
+          for (const pr of p2.producers ?? []) {
+            inSet(pr.provenance, ["operator-declared", "ci-defined", "project-declared"], "producer provenance"); inSet(pr.publicationStatus, ["published", "unpublished", "unknown"], "publicationStatus");
+            if (!pr.provenances.includes(pr.provenance) || JSON.stringify(pr.provenances) !== JSON.stringify(["operator-declared", "ci-defined", "project-declared"].filter(x => pr.provenances.includes(x)))) errs.push("graph provenances fixed order " + p2.packageId);
+            if (JSON.stringify(pr.claimSources) !== JSON.stringify(["build-file", "ci-pack-step", "ci-hint-workflow"].filter(x => pr.claimSources.includes(x)))) errs.push("graph claimSources fixed order " + p2.packageId);
+            for (const k of ["projectPaths", "workflowPaths", "identityProvenance"]) if (!sortedOrd(pr[k])) errs.push("graph producer " + k + " order " + p2.packageId);
+            for (const c of pr.claims ?? []) {
+              inSet(c.claimProvenance, ["ci-defined", "project-declared"], "claim provenance");
+              // provenances is the union of the fused rows and the claims — a collapsed producer entry must not hide a class that a claim still names
+              if (!pr.provenances.includes(c.claimProvenance)) errs.push("graph a claim's class must be listed in provenances " + p2.packageId);
+              inSet(c.packDependencyEvidence?.status, ["evidenced", "evidenced-empty", "partial", "unknown"], "claim packDependencyEvidence");
+            }
+            inSet(pr.packDependencyEvidence?.status, ["evidenced", "evidenced-empty", "partial", "unknown"], "producer packDependencyEvidence");
+            // the aggregate is the worst over producing PROJECTS: it can never be more complete than the best claim allows, and with no attributed project it is unknown
+            const attributed = [...new Set((pr.claims ?? []).filter(c => c.projectPath !== undefined).map(c => c.projectPath))];
+            if (attributed.length === 0 && pr.packDependencyEvidence.status !== "unknown") errs.push("graph a producer with no attributed project reads unknown " + p2.packageId);
+            if (pr.packDependencyEvidence.status === "evidenced" && !(pr.claims ?? []).some(c => c.packDependencyEvidence.status === "evidenced")) errs.push("graph evidenced without an evidenced claim " + p2.packageId);
+            if (pr.packDependencyEvidence.status === "partial" && !(pr.claims ?? []).some(c => c.packDependencyEvidence.status === "partial")) errs.push("graph partial without a partial claim " + p2.packageId);
+            if (attributed.length > 0 && (pr.claims ?? []).filter(c => c.projectPath !== undefined).length > 0 && pr.packDependencyEvidence.status === "unknown" && attributed.every(path => (pr.claims ?? []).some(c => c.projectPath === path && c.packDependencyEvidence.status !== "unknown"))) errs.push("graph unknown aggregate over projects that all carry evidence " + p2.packageId);
+          }
+        }
+        const relations = ["declared", "proven-direct", "proven-transitive", "proven-unclassified", "unproven", "pack-dependency"];
+        const kinds = ["package-reference", "central-pin", "version-override", "packages.config", "lockfile", "deps.json", "project-reference"];
+        const edgeKey = e => [e.from?.repo, e.from?.packageId ?? "", e.from?.projectPath ?? "", e.to?.packageId, relations.indexOf(e.relation), kinds.indexOf(e.evidence?.kind), e.evidence?.path ?? "", e.evidence?.lockfile ?? "", e.tfm ?? "", e.evidence?.line ?? 0, e.via ?? "", e.version ?? ""];
+        const keyCmp = (a, b) => { for (let i = 0; i < a.length; i++) { const c = oCmp(String(a[i]), String(b[i])); if (c !== 0) return c; } return 0; };
+        const edgeKeys = (g.dependencies ?? []).map(edgeKey);
+        const sortedKeys = [...edgeKeys].sort(keyCmp);
+        if (!sortedKeys.every((k, i) => keyCmp(k, edgeKeys[i]) === 0)) errs.push("graph dependencies not in the §12 semantic order");
+        for (const e of g.dependencies ?? []) {
+          inSet(e.relation, relations, "relation"); inSet(e.evidence?.kind, kinds, "evidence kind");
+          if (e.relation === "declared") { if (typeof e.declaredConstraint !== "string" || !["Project", "Directory.Packages.props", "VersionOverride", "packages.config"].includes(e.constraintSource)) errs.push("graph declared edge shape"); if (["lockfile", "deps.json", "project-reference"].includes(e.evidence.kind)) errs.push("graph declared edge over closure/producer evidence"); }
+          if (["proven-direct", "proven-transitive", "proven-unclassified", "unproven"].includes(e.relation) && !["lockfile", "deps.json"].includes(e.evidence.kind)) errs.push("graph closure relation over non-closure evidence");
+          if (e.relation === "proven-direct" && e.dependencyRelation !== "direct") errs.push("graph proven-direct must state direct");
+          if (e.relation === "proven-transitive" && e.dependencyRelation !== "transitive") errs.push("graph proven-transitive must state transitive");
+          if (e.relation === "proven-unclassified" && e.dependencyRelation !== "unknown") errs.push("graph proven-unclassified must state unknown directness");
+          if (e.relation === "unproven" && typeof e.dependencyRelation !== "string") errs.push("graph unproven row carries its stated relation as an observation");
+          if (e.relation === "pack-dependency" && (e.from?.packageId === undefined || e.evidence?.kind !== "project-reference")) errs.push("graph pack-dependency shape");
+          if (e.relation === "pack-dependency" && e.version !== undefined) errs.push("graph a pack dependency is unversioned");
+          if (e.dependencyNamesOmitted !== undefined && (e.dependencyNamesOmitted !== true || e.dependencyNames !== undefined)) errs.push("graph dependencyNamesOmitted shape");
+          if (e.siteSpelling !== undefined && e.siteSpelling === e.to.packageId) errs.push("graph siteSpelling only when it differs");
+        }
+        const bases = ["repository", "project-reference", "central-package-management", "solution"];
+        const mBases = (g.buildMembership ?? []).map(m => bases.indexOf(m.basis));
+        if (!sortedOrd(mBases)) errs.push("graph buildMembership not by basis order");
+        for (const m of g.buildMembership ?? []) {
+          inSet(m.membership, ["evidenced", "unknown"], "membership");
+          if (m.basis !== "project-reference" && !sortedOrd(m.projects ?? [])) errs.push("graph membership projects order"); // project-reference is [from, to] by contract — direction, not ordinal
+          if (m.basis === "solution" && m.membership !== "unknown") errs.push("graph solution membership is never inferred");
+          if (m.basis === "solution" && !repoOf[m.repo]?.solutions?.includes(m.path)) errs.push("graph solution row names an undeclared file " + m.path);
+          if (m.basis === "repository" && JSON.stringify(m.projects) !== JSON.stringify((repoOf[m.repo]?.projects ?? []).map(x => x.path))) errs.push("graph repository membership must equal the evidenced inventory " + m.repo);
+          if (m.basis === "project-reference" && JSON.stringify(m.projects) !== JSON.stringify([m.from, m.to])) errs.push("graph project-reference projects must be [from, to]");
+        }
+        const pubIds = (g.publication ?? []).map(p2 => p2.repo + "/" + p2.packageId);
+        if (!sortedOrd(pubIds) || new Set(pubIds).size !== pubIds.length) errs.push("graph publication not ordinal-unique by (repo, package)");
+        const forbidden = new Set(["mandatory", "required", "must", "obligation", "independent", "mustPublishTogether"]);
+        const walkPub = v => { if (Array.isArray(v)) v.forEach(walkPub); else if (v !== null && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (forbidden.has(k.toLowerCase())) errs.push("graph publication carries an obligation/independence vocabulary: " + k); walkPub(x); } else if (typeof v === "string" && forbidden.has(v.toLowerCase())) errs.push("graph publication value states an obligation/independence: " + v); };
+        walkPub(g.publication);
+        for (const p2 of g.publication ?? []) { inSet(p2.status, ["published", "unpublished", "unknown"], "publication status"); const groups = (p2.coordination ?? []).map(c => c.group); if (!sortedOrd(groups)) errs.push("graph coordination order"); for (const c of p2.coordination ?? []) { if (c.basis !== "shared-workflow-definition") errs.push("graph coordination basis"); if (c.group !== p2.repo + "#workflow:" + c.workflowPath) errs.push("graph coordination group id"); if (JSON.stringify(c.claimSources) !== JSON.stringify(["ci-pack-step", "ci-hint-workflow"].filter(x => c.claimSources.includes(x)))) errs.push("graph coordination claimSources"); } } // [] is legal: the scan carried no signal for how the claim was made
+        const unitRepos = (g.releaseUnits ?? []).map(u => u.repo);
+        if (!sortedOrd(unitRepos)) errs.push("graph releaseUnits order");
+        for (const u of g.releaseUnits ?? []) { if (u.basis !== "assumed-same-repo") errs.push("graph releaseUnit basis (the planner's model, unchanged)"); inSet(u.versioning?.status, ["unevidenced", "uniform", "differs"], "versioning status"); const majors = u.versioning.groups.map(x => x.major); if (u.versioning.status === "differs" !== (majors.length > 1)) errs.push("graph versioning status vs groups " + u.repo); const sizes = u.versioning.groups.map(x => x.packages.length); if (!sortedOrd(sizes.map(x => -x))) errs.push("graph versioning groups largest first " + u.repo); }
+        const unknownKinds = ["structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial"];
+        const uk = (g.unknowns ?? []).map(u => [unknownKinds.indexOf(u.kind), u.subject, u.detail]);
+        if (uk.some(x => x[0] < 0)) errs.push("graph unknown kind outside the vocabulary");
+        const ukSorted = [...uk].sort((a, b) => keyCmp(a.map(String), b.map(String)));
+        if (!ukSorted.every((k, i) => keyCmp(k.map(String), uk[i].map(String)) === 0)) errs.push("graph unknowns order");
+        for (const u of g.unknowns ?? []) if (typeof u.subject !== "string" || typeof u.detail !== "string" || !u.detail) errs.push("graph unknown shape");
+        for (const p2 of g.packages ?? []) if (p2.boundary === "unknown" && (g.dependencies ?? []).some(e => e.to.packageId === p2.packageId) && !(g.unknowns ?? []).some(u => u.kind === "producer-unknown" && u.subject === p2.packageId)) errs.push("graph an unknown-boundary package reached by an edge must carry producer-unknown " + p2.packageId);
+        for (const pr of (g.packages ?? []).flatMap(p2 => p2.producers)) { const subject = pr.repo + "/" + (g.packages.find(p2 => p2.producers.includes(pr))?.packageId); if (pr.packDependencyEvidence.status === "unknown" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-unevidenced" && u.subject === subject)) errs.push("graph unknown pack evidence must carry its unknown " + subject); if (pr.packDependencyEvidence.status === "partial" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-partial" && u.subject === subject)) errs.push("graph partial pack evidence must carry its unknown " + subject); }
+                if (name === "F-graph-neg-reordered-bytes") {
+          const a = JSON.parse(readFileSync(join(fixturesDir, "F-graph-multi-package", "golden", "dependency-graph.v0.json"), "utf8"));
+          if (a.semanticDigest.value !== g.semanticDigest.value) errs.push("graph reordered input bytes must keep the semanticDigest of F-graph-multi-package");
+          if (a.digest.value === g.digest.value) errs.push("graph reordered input bytes are a new document identity");
+          const shaA = a.snapshot.inputSha256, shaB = g.snapshot.inputSha256;
+          if (Object.keys(shaA).every(k => shaA[k] === shaB[k])) errs.push("graph reordered input bytes must change the raw input hashes");
+        }
+  } catch (e) { errs.push("dependency-graph.v0: " + (e instanceof Error ? e.message : String(e))); }
+  return errs;
 }
 
 const dirs = readdirSync(fixturesDir).filter(d => statSync(join(fixturesDir, d)).isDirectory());
@@ -339,8 +509,19 @@ for (const d of dirs) {
       } catch { errs.push("registry.v1 parse"); }
     }
   }
+  // dependency-graph.v0 goldens (see graphErrors above)
+  {
+    const graphPath = join(fixturesDir, d, "golden", "dependency-graph.v0.json");
+    if (existsSync(graphPath)) for (const e of graphErrors(readFileSync(graphPath, "utf8"), d)) errs.push(e);
+  }
   if (errs.length) { console.log(`FAIL ${d}: ${errs.join("; ")}`); fails++; }
   else console.log(`ok   ${d}`);
+}
+{ // the contract's worked example (docs/contracts/examples/) is a dependency-graph.v0 document: same checks
+  const examplePath = join(root, "docs", "contracts", "examples", "dependency-graph.v0.example.json");
+  const exampleErrs = graphErrors(readFileSync(examplePath, "utf8"), "example");
+  if (exampleErrs.length) { console.log(`FAIL dependency-graph example: ${exampleErrs.join("; ")}`); fails++; }
+  else console.log("ok   dependency-graph.v0.example.json (closed key set, schema key order, both digests verify)");
 }
 console.log(fails === 0
   ? `ALL GOLDENS PASS STRUCTURAL + TEMPLATE + CANONICAL-BYTE CHECKS (${dirs.length})`

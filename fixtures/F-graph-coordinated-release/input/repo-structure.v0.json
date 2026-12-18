@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {"repo": "core", "solutions": [], "projects": [{"path": "src/C1/C1.csproj", "tfms": ["net8.0"]}, {"path": "src/C2/C2.csproj", "tfms": ["net8.0"]}, {"path": "src/C3/C3.csproj", "tfms": ["net8.0"]}, {"path": "src/C4/C4.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "app", "solutions": [], "projects": [{"path": "src/App/App.csproj", "tfms": ["net8.0"]}]}
+  ]
+}

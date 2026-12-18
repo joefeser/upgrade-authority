@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "package-evidence.v0",
+  "source": "fixture-declared",
+  "facts": [
+    {"repo": "app", "packageId": "Contoso.Sib.P1", "declaredConstraint": "1.0.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "3333333333333333333333333333333333333333", "path": "src/App/App.csproj", "line": 3}
+  ],
+  "scanCoverage": [
+    {"repo": "core", "status": "complete"},
+    {"repo": "app", "status": "complete"}
+  ]
+}

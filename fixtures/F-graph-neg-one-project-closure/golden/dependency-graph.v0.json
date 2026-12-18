@@ -1,0 +1,269 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "5248238e9cdf9fbfa07ae3473ff2e62c82153fc85e21a3f38cb22319eddaf08e"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "604d54c281c121796202299def0a22ded4d1158614e37fbd94f3be31e0172f13"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "core",
+      "svc"
+    ],
+    "inputSha256": {
+      "delta.json": "49852200321a11e96ef4c65137d176d3ca515ec4c1c84e9111410adf67a0465b",
+      "lockfile-rows.v2.json": "bb7831fabcc5581dfd00a3f8088ad20cb17efb50c51af44ebcbed7bebd4acfc0",
+      "ownership.v0.json": "f7fb66cd978723e48888474075a0bbc6598764c294bf7513f64f3c3678a6fe27",
+      "package-evidence.v0.json": "bebfbd147f0c137f31fc662888ca8ec39e2df0c1ea093f18a82b933096fe9652",
+      "producer-evidence.v0.json": "8389aa998aec52ffe502b550266df6dbf242e18f4e31affd7fd8811708e7b987",
+      "repo-structure.v0.json": "add3f0201cf22a687a9a17328fe4caf20557773b03bee5dc991758d2e365b346"
+    }
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Core/Core.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Core/Core.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "svc",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Api/Api.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Worker/Worker.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [
+          "lockfile"
+        ],
+        "closure": [
+          {
+            "kind": "lockfile",
+            "path": "src/Api/packages.lock.json",
+            "provable": true,
+            "projectPath": "src/Api/Api.csproj",
+            "frameworks": [
+              "net8.0"
+            ]
+          }
+        ],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Api/Api.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [
+                "net8.0"
+              ],
+              "status": "complete"
+            },
+            {
+              "path": "src/Worker/Worker.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Bus",
+      "boundary": "unknown",
+      "producers": []
+    },
+    {
+      "packageId": "Contoso.Core",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Core/Core.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "declared"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Core/Core.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "svc"
+      },
+      "to": {
+        "packageId": "Contoso.Bus"
+      },
+      "relation": "proven-direct",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "1.0.0",
+      "dependencyRelation": "direct",
+      "tfm": "net8.0"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "core",
+      "projects": [
+        "src/Core/Core.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "svc",
+      "projects": [
+        "src/Api/Api.csproj",
+        "src/Worker/Worker.csproj"
+      ],
+      "membership": "evidenced"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "core",
+      "packageId": "Contoso.Core",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "core",
+      "packages": [
+        "Contoso.Core"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.Core"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-coverage",
+      "subject": "core",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "svc",
+      "detail": "closure coverage is partial: 1 of 2 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "producer-unknown",
+      "subject": "Contoso.Bus",
+      "detail": "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"
+    }
+  ]
+}

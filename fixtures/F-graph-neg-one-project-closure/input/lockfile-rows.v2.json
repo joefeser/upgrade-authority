@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "lockfile-rows.v2",
+  "repos": [
+    {"repo": "svc", "rows": [{"packageId": "Contoso.Bus", "type": "direct", "version": "1.0.0", "names": "", "lockfile": "src/Api/packages.lock.json", "tfm": "net8.0", "dependencyCount": 0}]}
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "core", "packageId": "Contoso.Amb", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Amb", "provenance": "ci-defined"},
+    {"repo": "core", "packageId": "Contoso.Dual", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Dual", "provenance": "ci-defined"},
+    {"repo": "core", "packageId": "Contoso.Clash", "producedVersion": "1.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.Clash", "producedVersion": "2.0.0", "provenance": "project-declared"},
+    {"repo": "core", "packageId": "Contoso.ScanClash", "producedVersion": "9.9.9", "provenance": "ci-defined"},
+    {"repo": "other", "packageId": "Contoso.PubClash", "producedVersion": "1.0.0", "publicationStatus": "published", "provenance": "operator-declared"},
+    {"repo": "other", "packageId": "Contoso.PubClash", "producedVersion": "1.0.0", "publicationStatus": "unpublished", "provenance": "operator-declared"}
+  ],
+  "claims": [
+    {"repo": "core", "packageId": "Contoso.Amb", "claimProvenance": "ci-defined", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/Legacy/Legacy.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "MSBuildProjectName", "packSignals": "ci-hint-workflow"},
+    {"repo": "core", "packageId": "Contoso.Amb", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/Current/Current.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.Dual", "claimProvenance": "ci-defined", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/Dual/Dual.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"},
+    {"repo": "core", "packageId": "Contoso.Dual", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/Dual/Dual.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"},
+    {"repo": "core", "packageId": "Contoso.ScanClash", "claimProvenance": "ci-defined", "version": "9.9.9", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/ScanClash/ScanClash.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"},
+    {"repo": "core", "packageId": "Contoso.ScanClash", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/ScanClash/ScanClash.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"}
+  ]
+}

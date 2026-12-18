@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "core", "packageId": "Contoso.C1", "producedVersion": "1.0.0", "provenance": "ci-defined"},
+    {"repo": "core", "packageId": "Contoso.C2", "producedVersion": "1.0.0", "provenance": "ci-defined"},
+    {"repo": "core", "packageId": "Contoso.C3", "producedVersion": "1.0.0", "publicationStatus": "unpublished", "provenance": "operator-declared"},
+    {"repo": "core", "packageId": "Contoso.C4", "producedVersion": "2.0.0", "provenance": "ci-defined"}
+  ],
+  "claims": [
+    {"repo": "core", "packageId": "Contoso.C1", "claimProvenance": "ci-defined", "version": "1.0.0", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/C1/C1.csproj", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"},
+    {"repo": "core", "packageId": "Contoso.C2", "claimProvenance": "ci-defined", "version": "1.0.0", "extractorVersion": "ci-workflow/0.4.10", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "MSBuildProjectName", "packSignals": "ci-hint-workflow"},
+    {"repo": "core", "packageId": "Contoso.C3", "claimProvenance": "ci-defined", "version": "1.0.0", "extractorVersion": "ci-workflow/0.4.10", "workflowPath": ".github/workflows/release.yml", "packageIdProvenance": "declared-id", "packageIdSource": "MSBuildProjectName", "packSignals": "ci-hint-workflow"},
+    {"repo": "core", "packageId": "Contoso.C4", "claimProvenance": "ci-defined", "version": "2.0.0", "extractorVersion": "ci-workflow/0.4.10", "projectPath": "src/C4/C4.csproj", "workflowPath": ".github/workflows/tools.yml", "packageIdProvenance": "declared-id", "packageIdSource": "PackageId", "packSignals": "ci-pack-step"}
+  ]
+}

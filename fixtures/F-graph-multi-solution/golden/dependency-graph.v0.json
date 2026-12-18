@@ -1,0 +1,398 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "bb94fb858c36bc95fc547c90ed2ea20f17c475a5fb4e16a5bad12e8f15a5dade"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "007df0b907a2a9ce9e508b79628e40672f22d14f26200b3a075c27fcaa1ddd56"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "app",
+      "plat"
+    ],
+    "inputSha256": {
+      "delta.json": "6427158fc57358448798921173802c4cc65a6c704db60cab476683d4581dee4e",
+      "ownership.v0.json": "e417db3de52d83698ca9b6be087be419f2eb13d8705c31ce5a1b820a13b163f1",
+      "package-evidence.v0.json": "2ebc35b1273ff06d87f95e96240cb2dd1c891fd252d9b51c15ba6b23a03f11e9",
+      "producer-evidence.v0.json": "379f773796d339e52ef605de400c940001744564572c81eebf37da6c5733fda6",
+      "repo-structure.v0.json": "1bb3f487cdf466209210e133ec0a09065dc62147f420e80700cd299b90630f73"
+    }
+  },
+  "repos": [
+    {
+      "repo": "app",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/App/App.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/App/App.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "plat",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net10.0",
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/A/A.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/B/B.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/C/C.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        },
+        {
+          "path": "tests/Plat.Tests/Plat.Tests.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [
+        "Plat.Tests.sln",
+        "Plat.sln"
+      ],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/A/A.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/B/B.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/C/C.csproj",
+              "frameworks": [
+                "net10.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "tests/Plat.Tests/Plat.Tests.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Plat.A",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "plat",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/A/A.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "declared"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/A/A.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Plat.B",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "plat",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/B/B.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "declared"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/B/B.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Plat.A"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 3,
+        "commitSha": "2222222222222222222222222222222222222222"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "plat",
+        "packageId": "Contoso.Plat.B",
+        "projectPath": "src/B/B.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Plat.A",
+        "repo": "plat",
+        "projectPath": "src/A/A.csproj"
+      },
+      "relation": "pack-dependency",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/B/B.csproj",
+        "line": 5,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "targetProjectPath": "src/A/A.csproj",
+        "targetStartLine": 3,
+        "targetEndLine": 3
+      },
+      "targetPackageIdProvenance": "declared"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "app",
+      "projects": [
+        "src/App/App.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "plat",
+      "projects": [
+        "src/A/A.csproj",
+        "src/B/B.csproj",
+        "src/C/C.csproj",
+        "tests/Plat.Tests/Plat.Tests.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "project-reference",
+      "repo": "plat",
+      "projects": [
+        "src/B/B.csproj",
+        "src/A/A.csproj"
+      ],
+      "from": "src/B/B.csproj",
+      "to": "src/A/A.csproj",
+      "membership": "evidenced",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/B/B.csproj",
+        "line": 5,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "targetProjectPath": "src/A/A.csproj",
+        "targetStartLine": 3,
+        "targetEndLine": 3
+      }
+    },
+    {
+      "basis": "solution",
+      "repo": "plat",
+      "projects": [],
+      "path": "Plat.Tests.sln",
+      "membership": "unknown"
+    },
+    {
+      "basis": "solution",
+      "repo": "plat",
+      "projects": [],
+      "path": "Plat.sln",
+      "membership": "unknown"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "plat",
+      "packageId": "Contoso.Plat.A",
+      "status": "unknown",
+      "coordination": []
+    },
+    {
+      "repo": "plat",
+      "packageId": "Contoso.Plat.B",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "plat",
+      "packages": [
+        "Contoso.Plat.A",
+        "Contoso.Plat.B"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "uniform",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.Plat.A",
+              "Contoso.Plat.B"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "solution-membership",
+      "subject": "plat",
+      "detail": "2 solution(s) declared (Plat.Tests.sln, Plat.sln); project-to-solution membership is not evidenced by the scanner - the inventory is build-scope information only"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "app",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "plat",
+      "detail": "closure coverage is partial: 0 of 4 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    }
+  ]
+}

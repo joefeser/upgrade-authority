@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "producer-evidence.v0",
+  "source": "fixture-declared",
+  "producers": [
+    {"repo": "core", "packageId": "Contoso.Core", "producedVersion": "1.0.0", "provenance": "project-declared"}
+  ],
+  "claims": [
+    {"repo": "core", "packageId": "Contoso.Core", "claimProvenance": "project-declared", "version": "1.0.0", "extractorVersion": "project-file/0.4.2", "projectPath": "src/Core/Core.csproj", "packageIdProvenance": "declared", "packageIdSource": "PackageId"}
+  ]
+}

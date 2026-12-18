@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {"repo": "core", "solutions": [], "projects": [{"path": "src/Core/Core.csproj", "tfms": ["net8.0"]}, {"path": "src/Orphan/Orphan.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "tcon", "solutions": [], "projects": [{"path": "src/Site/Site.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "stale", "solutions": [], "projects": [{"path": "src/Old/Old.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "multi", "solutions": [], "projects": [{"path": "src/Lib/Lib.csproj", "tfms": ["net8.0", "net10.0"]}]},
+    {"repo": "arch", "solutions": [], "projects": [{"path": "src/Legacy/Legacy.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "ext", "solutions": [], "projects": [{"path": "src/Vendor/Vendor.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "cpx", "solutions": [], "projects": [{"path": "src/A/A.csproj", "tfms": ["net8.0"]}, {"path": "src/B/B.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "gappy", "solutions": [], "projects": [{"path": "src/G/G.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "closed", "solutions": [], "projects": [{"path": "src/Closed/Closed.csproj", "tfms": ["net8.0"]}]}
+  ]
+}

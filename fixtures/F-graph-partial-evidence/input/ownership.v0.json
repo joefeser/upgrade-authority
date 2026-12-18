@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "ownership.v0",
+  "selfTeamId": "team-graph",
+  "ownerships": [
+    {"repo": "core", "team": "team-graph"},
+    {"repo": "tcon", "team": "team-graph"},
+    {"repo": "stale", "team": "team-graph"},
+    {"repo": "multi", "team": "team-graph"},
+    {"repo": "arch", "team": "team-graph"},
+    {"repo": "cpx", "team": "team-graph"},
+    {"repo": "gappy", "team": "team-graph"},
+    {"repo": "ext", "team": "team-other"},
+    {"repo": "closed", "team": "team-graph"}
+  ]
+}

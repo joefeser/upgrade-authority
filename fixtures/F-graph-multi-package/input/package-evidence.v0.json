@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "package-evidence.v0",
+  "source": "fixture-declared",
+  "facts": [
+    {"repo": "api", "packageId": "Contoso.Core", "declaredConstraint": "2.0.0", "format": "packagereference", "constraintSource": "Project", "tfm": "net8.0", "commitSha": "1111111111111111111111111111111111111111", "path": "src/Api/Api.csproj", "line": 4}
+  ],
+  "scanCoverage": [
+    {"repo": "core", "status": "complete"},
+    {"repo": "api", "status": "complete"}
+  ]
+}

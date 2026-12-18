@@ -1,0 +1,660 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "3df29b385b9bc22cbc3a2cb0acaf0a47521af5bc203ae415353dc2b39cb079f0"
+  },
+  "semanticDigest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0/semantic",
+    "value": "cd7ebda6a81c518232d7839e3d57d5b7bc63b3607f58c21794a0e3d21e3334e1"
+  },
+  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "snapshot": {
+    "repos": [
+      "app",
+      "core",
+      "other"
+    ],
+    "inputSha256": {
+      "delta.json": "89aa088c85caf60f9f6a83d6e032515947d250ca2052235ea8048b227f22cb4b",
+      "ownership.v0.json": "5587df044a05851e5d86dd60640fc2fb0e43340b5e41509ed1c1fa6d9d324d12",
+      "package-evidence.v0.json": "ca369a3c4e7a90f2132fba22005bbd6632775c3237581edaf6669c42efd5c749",
+      "producer-evidence.v0.json": "f58b169caae7a7ffa35e93c2380a64bdbb2145b09272bee8cd3ac6df07a626db",
+      "repo-structure.v0.json": "46aaaa8748267e2f3e494cc86a962ad168bdffac9da61611e6e178b8b6ae6a12"
+    }
+  },
+  "repos": [
+    {
+      "repo": "app",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/App/App.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/App/App.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "core",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Clash/Clash.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Current/Current.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Dual/Dual.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Legacy/Legacy.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/ScanClash/ScanClash.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/Clash/Clash.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Current/Current.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Dual/Dual.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/Legacy/Legacy.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            },
+            {
+              "path": "src/ScanClash/ScanClash.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "repo": "other",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/PubClash/PubClash.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "closure": [],
+        "closureCoverage": {
+          "status": "partial",
+          "projects": [
+            {
+              "path": "src/PubClash/PubClash.csproj",
+              "frameworks": [
+                "net8.0"
+              ],
+              "covered": [],
+              "status": "partial"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Amb",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Current/Current.csproj",
+            "src/Legacy/Legacy.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared",
+            "declared-id"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-hint-workflow"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/Legacy/Legacy.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "MSBuildProjectName",
+              "packSignals": "ci-hint-workflow",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Current/Current.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Clash",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "publicationStatus": "unknown",
+          "projectPaths": [],
+          "workflowPaths": [],
+          "identityProvenance": [],
+          "claimSources": [],
+          "claims": [],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Dual",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Dual/Dual.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared",
+            "declared-id"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-pack-step"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/Dual/Dual.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/Dual/Dual.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.PubClash",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "other",
+          "provenance": "operator-declared",
+          "provenances": [
+            "operator-declared"
+          ],
+          "producedVersion": "1.0.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [],
+          "workflowPaths": [],
+          "identityProvenance": [],
+          "claimSources": [],
+          "claims": [],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.ScanClash",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/ScanClash/ScanClash.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared",
+            "declared-id"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-pack-step"
+          ],
+          "claims": [
+            {
+              "claimProvenance": "ci-defined",
+              "version": "9.9.9",
+              "extractorVersion": "ci-workflow/0.4.10",
+              "projectPath": "src/ScanClash/ScanClash.csproj",
+              "workflowPath": ".github/workflows/release.yml",
+              "packageIdProvenance": "declared-id",
+              "packageIdSource": "PackageId",
+              "packSignals": "ci-pack-step",
+              "packDependencyEvidence": {
+                "status": "unknown",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            },
+            {
+              "claimProvenance": "project-declared",
+              "version": "1.0.0",
+              "extractorVersion": "project-file/0.4.2",
+              "projectPath": "src/ScanClash/ScanClash.csproj",
+              "packageIdProvenance": "declared",
+              "packageIdSource": "PackageId",
+              "packDependencyEvidence": {
+                "status": "evidenced-empty",
+                "unresolvedCount": 0,
+                "omittedCount": 0
+              }
+            }
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "app",
+        "projectPath": "src/App/App.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Amb"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/App/App.csproj",
+        "line": 3,
+        "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "declaredConstraint": "1.0.0",
+      "constraintSource": "Project",
+      "tfm": "net8.0"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "app",
+      "projects": [
+        "src/App/App.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "core",
+      "projects": [
+        "src/Clash/Clash.csproj",
+        "src/Current/Current.csproj",
+        "src/Dual/Dual.csproj",
+        "src/Legacy/Legacy.csproj",
+        "src/ScanClash/ScanClash.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "other",
+      "projects": [
+        "src/PubClash/PubClash.csproj"
+      ],
+      "membership": "evidenced"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "core",
+      "packageId": "Contoso.Amb",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-hint-workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.Clash",
+      "status": "unknown",
+      "coordination": []
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.Dual",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.ScanClash",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "other",
+      "packageId": "Contoso.PubClash",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "core",
+      "packages": [
+        "Contoso.Amb",
+        "Contoso.Clash",
+        "Contoso.Dual",
+        "Contoso.ScanClash"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "differs",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.Amb",
+              "Contoso.Clash",
+              "Contoso.Dual"
+            ]
+          },
+          {
+            "major": "2",
+            "version": "2.0.0",
+            "packages": [
+              "Contoso.Clash"
+            ]
+          },
+          {
+            "major": "9",
+            "version": "9.9.9",
+            "packages": [
+              "Contoso.ScanClash"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "repo": "other",
+      "packages": [
+        "Contoso.PubClash"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "unevidenced",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.0.0",
+            "packages": [
+              "Contoso.PubClash",
+              "Contoso.PubClash"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-coverage",
+      "subject": "app",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "core",
+      "detail": "closure coverage is partial: 0 of 5 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "closure-coverage",
+      "subject": "other",
+      "detail": "closure coverage is partial: 0 of 1 evidenced project(s) have provable closure evidence for every framework they declare - no negative conclusion may be drawn for this repo"
+    },
+    {
+      "kind": "producer-ambiguous",
+      "subject": "core/Contoso.Clash",
+      "detail": "the rows for this producer disagree on version (1.0.0, 2.0.0) - producedVersion is omitted, never guessed"
+    },
+    {
+      "kind": "producer-ambiguous",
+      "subject": "core/Contoso.ScanClash",
+      "detail": "the rows for this producer disagree on version (1.0.0, 9.9.9) - producedVersion is omitted, never guessed"
+    },
+    {
+      "kind": "producer-ambiguous",
+      "subject": "other/Contoso.PubClash",
+      "detail": "the rows for this producer disagree on publication status (published, unpublished) - status reads unknown, never guessed"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.Amb",
+      "detail": "1 producing project(s) carry no pack-dependency evidence (src/Legacy/Legacy.csproj) - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.Clash",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "other/Contoso.PubClash",
+      "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    }
+  ]
+}

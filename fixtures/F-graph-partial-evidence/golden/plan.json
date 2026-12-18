@@ -1,0 +1,242 @@
+{
+  "schemaVersion": "plan.v1",
+  "delta": {
+    "packageName": "Contoso.Core",
+    "ecosystem": "nuget",
+    "changeType": "updated",
+    "oldVersion": "3.0.0",
+    "newVersion": "3.1.0"
+  },
+  "repos": [
+    {
+      "repo": "core",
+      "classification": "affected",
+      "reasons": [
+        "produces Contoso.Core (delta target); release unit core = Contoso.Core..Contoso.Orphan (one unit, assumption flagged)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "fixture-declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "tcon",
+      "classification": "affected",
+      "reasons": [
+        "transitive path tcon -> Contoso.Bus -> Contoso.Core reconstructed from tcon's own lockfile (Contoso.Bus direct; Contoso.Core transitive via Contoso.Bus)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0",
+        "lockfile-rows.v2"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "cpx",
+      "classification": "affected",
+      "reasons": [
+        "central package management: single pin edit in Directory.Packages.props fans out to A.csproj + B.csproj"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "ext",
+      "classification": "affected",
+      "reasons": [
+        "direct reference to Contoso.Core (src/Vendor/Vendor.csproj)",
+        "ownership.v0 declares ext = team-other (external to team-graph): rendered as coordination, NOT executable work for our team"
+      ],
+      "ownership": "external",
+      "actionType": "external-request-await",
+      "evidenceKinds": [
+        "package-evidence.v0",
+        "ownership.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "gappy",
+      "classification": "affected",
+      "reasons": [
+        "OBSERVED direct reference to Contoso.Core (src/G/G.csproj) — an observed reference is positive evidence of affected-ness; coverage gaps qualify HOW MUCH work is uncertain, they do not erase the observed edge"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0",
+        "scan-coverage"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "multi",
+      "classification": "affected",
+      "reasons": [
+        "direct reference to Contoso.Core (same release unit as the delta target — unit-level republish affects Contoso.Core consumers)"
+      ],
+      "ownership": "self",
+      "actionType": "executable",
+      "evidenceKinds": [
+        "package-evidence.v0",
+        "producer-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "arch",
+      "classification": "affected",
+      "reasons": [
+        "ARCHIVED (operator annotation archived.v0) — this remote cannot take PRs, so no wave work is scheduled; classification and evidence are unchanged; the pin edit is an operator decision (restore, fork, or leave pinned)",
+        "direct reference to Contoso.Core (src/Legacy/Legacy.csproj)"
+      ],
+      "ownership": "self",
+      "actionType": "archived-excluded",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "stale",
+      "classification": "unknown",
+      "reasons": [
+        "build evidence stale: deps.json closure predates the current commit — neither exposure nor safety can be proven from it",
+        "classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence"
+      ],
+      "ownership": "self",
+      "actionType": "unknown",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      }
+    },
+    {
+      "repo": "closed",
+      "classification": "not-affected",
+      "reasons": [
+        "positive evidence: complete scan coverage AND closed's own lockfile closure (Newtonsoft.Json direct, no Contoso.Core row) — transitive exposure ruled out by lockfile evidence, not by absence-of-match"
+      ],
+      "ownership": "self",
+      "actionType": "none",
+      "evidenceKinds": [
+        "package-evidence.v0",
+        "lockfile-rows.v2",
+        "scan-coverage"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 2
+      }
+    }
+  ],
+  "waves": [
+    {
+      "index": 1,
+      "status": "ready",
+      "prerequisites": [],
+      "releaseUnits": [
+        {
+          "repo": "core",
+          "packages": [
+            "Contoso.Core",
+            "Contoso.Orphan"
+          ],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "ASSUMPTION FLAGGED: versioning evidence differs within this unit (Contoso.Orphan = 1.x; Contoso.Core = independent 3.0.0 line) — single-unit grouping is an assumption, not evidenced shared release",
+            "changing the unit later is a deliberate golden-file change"
+          ]
+        },
+        {
+          "repo": "tcon",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "status": "ready",
+      "prerequisites": [
+        "core publishes Contoso.Core >= 3.1.0 (stated, not verified live)"
+      ],
+      "releaseUnits": [
+        {
+          "repo": "cpx",
+          "packages": [],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "edit sites: Directory.Packages.props (central, fans out to A.csproj/B.csproj)"
+          ]
+        },
+        {
+          "repo": "ext",
+          "packages": [],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "external — request/await"
+          ]
+        },
+        {
+          "repo": "gappy",
+          "packages": [],
+          "basis": "assumed-same-repo",
+          "notes": [
+            "scheduled on the observed edge; unscanned area may surface additional work — tracked as a gap, not a blocker"
+          ]
+        },
+        {
+          "repo": "multi",
+          "packages": [],
+          "basis": "assumed-same-repo"
+        }
+      ]
+    }
+  ],
+  "uncertainty": {
+    "contradictions": [],
+    "gaps": [
+      {
+        "subject": "core release coupling",
+        "detail": "Contoso.Core carry independent 3.0.0 versioning; per-package shared-release semantics unevidenced in V0 inputs (see wave 1 notes)"
+      },
+      {
+        "subject": "gappy coverage",
+        "detail": "scan gaps on packages-lock-group-unsupported: src/G/packages.lock.json target-framework group is unsupported — gappy still affected (observed edge) and scheduled; additional edges/work in the unscanned area remain unknown"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {"repo": "svc", "solutions": [], "projects": [{"path": "src/Old/Old.csproj", "tfms": ["net8.0"]}]},
+    {"repo": "core", "solutions": [], "projects": [{"path": "src/Core/Core.csproj", "tfms": ["net8.0"]}]}
+  ]
+}
