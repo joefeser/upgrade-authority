@@ -5690,6 +5690,66 @@ public static class Program
                 SameEvidence(a, b);
             });
         });
+
+        // 2 — a project path is compared EXACTLY: a spelling that differs only in case is another
+        // path everywhere (the aggregate, closure coverage, edge attribution). NuGet identity alone
+        // stays case-insensitive.
+        Case("graph-review-2-case-distinct-project-paths (src/core/Core.csproj beside src/Core/Core.csproj stays a second project in the aggregate and in closure coverage; the package id still folds onto one identity; both orders)", () =>
+        {
+            void DuplicateLower(JsonObject pe)
+            {
+                var claims = (JsonArray)pe["claims"]!;
+                var lower = claims.First(c => c!["packageId"]!.GetValue<string>() == "Contoso.Core" && c!["claimProvenance"]!.GetValue<string>() == "project-declared")!.DeepClone().AsObject();
+                lower["projectPath"] = "src/core/Core.csproj";      // the case-distinct path
+                lower["packageId"] = "contoso.core";                // … while the package id still folds onto ONE identity
+                lower["extractorVersion"] = "project-file/0.3.0";   // an older extractor: this claim is SILENT on references
+                claims.Add(lower);
+            }
+            BothOrders("F-graph-partial-evidence", f => DuplicateLower(f("producer-evidence.v0.json")), "producer-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    if (g.GetProperty("packages").EnumerateArray().Count(p => string.Equals(p.GetProperty("packageId").GetString(), "contoso.core", StringComparison.OrdinalIgnoreCase)) != 1 || Package(g, "Contoso.Core").GetProperty("producers").GetArrayLength() != 1)
+                        throw new Exception("case-insensitive NuGet identity is NOT changed: one node, one producer row");
+                    var core = Producer(g, "Contoso.Core");
+                    var paths = core.GetProperty("projectPaths").EnumerateArray().Select(x => x.GetString()).ToList();
+                    if (core.GetProperty("claims").GetArrayLength() != 2 || !paths.SequenceEqual(new[] { "src/Core/Core.csproj", "src/core/Core.csproj" })) throw new Exception("both claims and both case-distinct paths stay visible: " + string.Join(",", paths));
+                    var pack = core.GetProperty("packDependencyEvidence");
+                    if (pack.GetProperty("status").GetString() != "unknown") throw new Exception($"a case-distinct path is its own project: the silent one leaves the producer unknown, never hidden inside the complete one — got {pack.GetProperty("status").GetString()}");
+                    if (!Unknown(g, "pack-dependency-unevidenced", "core/Contoso.Core").GetProperty("detail").GetString()!.Contains("src/core/Core.csproj")) throw new Exception("the unknown names the case-distinct project");
+                    var cc = RepoRow(g, "core").GetProperty("coverage").GetProperty("closureCoverage");
+                    var rows = cc.GetProperty("projects").EnumerateArray().ToDictionary(p => p.GetProperty("path").GetString()!, p => p.GetProperty("status").GetString()!);
+                    if (cc.GetProperty("status").GetString() != "unknown" || rows["src/core/Core.csproj"] != "unknown" || rows["src/Core/Core.csproj"] != "partial" || rows["src/Orphan/Orphan.csproj"] != "partial")
+                        throw new Exception("a producing project the inventory does not list is a project with unknown coverage: " + cc.GetProperty("status").GetString() + " " + string.Join(", ", rows.Select(k => k.Key + "=" + k.Value)));
+                    if (!Unknown(g, "closure-coverage", "core").GetProperty("detail").GetString()!.Contains("src/core/Core.csproj")) throw new Exception("the coverage unknown names it");
+                }
+                SameEvidence(a, b);
+            });
+        });
+
+        Case("graph-review-2-edge-attribution-exact (a dependency's target project is stated only when exactly one producing project is named — a case-distinct second path leaves it unstated, never one of them by input order; both orders)", () =>
+        {
+            void DuplicateLower(JsonObject pe)
+            {
+                var claims = (JsonArray)pe["claims"]!;
+                var lower = claims.First(c => c!["packageId"]!.GetValue<string>() == "Contoso.Infra" && c!["claimProvenance"]!.GetValue<string>() == "project-declared")!.DeepClone().AsObject();
+                lower["projectPath"] = "src/infra/Infra.csproj";
+                claims.Add(lower);
+            }
+            BothOrders("F-graph-multi-package", f => DuplicateLower(f("producer-evidence.v0.json")), "producer-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    var producer = Producer(g, "Contoso.Infra");
+                    if (!producer.GetProperty("projectPaths").EnumerateArray().Select(x => x.GetString()).SequenceEqual(new[] { "src/Infra/Infra.csproj", "src/infra/Infra.csproj" })) throw new Exception("both case-distinct paths stay visible");
+                    // the list-sourced edge Text -> Infra names no target project of its own: it may take one only from an unambiguous producer
+                    var unstated = g.GetProperty("dependencies").EnumerateArray().Where(e => e.GetProperty("relation").GetString() == "pack-dependency" && e.GetProperty("to").GetProperty("packageId").GetString() == "Contoso.Infra" && !e.GetProperty("evidence").TryGetProperty("targetProjectPath", out _)).ToList();
+                    if (unstated.Count == 0) throw new Exception("the list-sourced pack dependency must exist");
+                    if (unstated.Any(e => e.GetProperty("to").TryGetProperty("projectPath", out var tp) && tp.GetString() == "src/infra/Infra.csproj")) throw new Exception("a target project picked by input order is exactly what must not happen");
+                }
+                SameEvidence(a, b);
+            });
+        });
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>

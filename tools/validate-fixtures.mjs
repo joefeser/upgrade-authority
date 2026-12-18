@@ -121,6 +121,16 @@ function graphErrors(graphText, name) {
           if (r.coverage?.closureCoverage?.status !== "complete" && !(g.unknowns ?? []).some(u => u.kind === "closure-coverage" && u.subject === r.repo)) errs.push("graph a repo without complete coverage must carry a closure-coverage unknown " + r.repo);
           if (r.coverage?.structure === "absent" && !(g.unknowns ?? []).some(u => u.kind === "structure-absent" && u.subject === r.repo)) errs.push("graph structure-absent repo must carry its unknown " + r.repo);
           if ((r.solutions ?? []).length > 0 && !(g.unknowns ?? []).some(u => u.kind === "solution-membership" && u.subject === r.repo)) errs.push("graph a repo with solutions must carry the membership unknown " + r.repo);
+          // a project path is compared EXACTLY: every project a producer claim names is a coverage project of its repository —
+          // the inventory's, or an off-inventory row that reads unknown with no framework (which keeps the repository off complete)
+          if (r.coverage?.structure === "evidenced") {
+            const inventory = (r.projects ?? []).map(x => x.path);
+            const covProjects = r.coverage?.closureCoverage?.projects ?? [];
+            if (!sortedBy(covProjects, (a, b) => oCmp(a.path, b.path))) errs.push("graph closureCoverage projects not ordinal by path " + r.repo);
+            for (const x of covProjects) if (!inventory.includes(x.path) && (x.status !== "unknown" || x.frameworks.length !== 0 || x.covered.length !== 0)) errs.push("graph an off-inventory coverage project reads unknown with no framework " + r.repo + " " + x.path);
+            const named = (g.packages ?? []).flatMap(p2 => (p2.producers ?? []).filter(pr => pr.repo === r.repo).flatMap(pr => pr.projectPaths ?? []));
+            for (const pth of named) if (!covProjects.some(x => x.path === pth)) errs.push("graph a producing project must be a coverage project of its repository " + r.repo + " " + pth);
+          }
         }
         const ids = (g.packages ?? []).map(p2 => p2.packageId);
         if (!sortedOrd(ids) || new Set(ids.map(x => x.toLowerCase())).size !== ids.length) errs.push("graph packages not ordinal-unique per identity");

@@ -511,6 +511,14 @@ public static class Graph
         return t;
     }
 
+    // THE producing projects of one producer identity, as the document lists and counts them
+    // everywhere: the distinct project paths its claims name, normalized and compared EXACTLY.
+    // One definition, so projectPaths, the pack aggregate, edge attribution, the unknown counts and
+    // closure coverage can never disagree about how many projects a producer has.
+    static List<string> ProjectsOf(State st, string repo, string packageId) =>
+        (st.ClaimsBy.GetValueOrDefault(Pk2(repo, packageId)) ?? new List<ProducerClaim>()).Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath))
+        .Select(c => NormPath(c.ProjectPath!)).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
     // the directory a repo-relative path sits in ("/"-separated; "" at the repository root)
     static string DirOf(string path)
     {
@@ -519,9 +527,10 @@ public static class Graph
         return cut < 0 ? "" : p[..cut];
     }
 
-    // the project a closure source is attributed to: THE evidenced project in its directory (for a
+    // the project a closure source is attributed to: THE project evidenced in its directory (for a
     // built deps.json, the directory above /bin/). Zero matches, or two projects in one directory,
-    // place nothing — evidence that cannot be placed makes coverage unknown.
+    // place nothing — evidence that cannot be placed makes coverage unknown. A project path is
+    // compared EXACTLY, like every other path in this document.
     static string? Attribute(string sourcePath, bool built, List<RepoStructureProject> projects)
     {
         var p = NormPath(sourcePath);
@@ -534,17 +543,44 @@ public static class Graph
             dir = bin > 0 ? p[..bin] : DirOf(p);
         }
         else dir = DirOf(p); // a lockfile sits beside its project (src/Api/packages.lock.json -> src/Api)
-        var hits = projects.Where(x => string.Equals(DirOf(x.Path), dir, StringComparison.OrdinalIgnoreCase)).Select(x => x.Path).ToList();
+        var hits = projects.Where(x => string.Equals(DirOf(x.Path), dir, StringComparison.Ordinal)).Select(x => x.Path).ToList();
         return hits.Count == 1 ? hits[0] : null;
     }
 
     sealed class ClosureSource { public string Kind = "", Path = ""; public bool Provable; public string? Project; public List<string> Frameworks = new(); }
 
-    static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
+    static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase; // frameworks and repository identities — never a project path
+
+    // A PROJECT PATH IS COMPARED EXACTLY. A path is what the scanner wrote; whether two spellings
+    // denote one file is not evidenced and is never assumed, so `src/core/Core.csproj` beside
+    // `src/Core/Core.csproj` is a second project everywhere — in the pack aggregate, in closure
+    // coverage and in edge attribution. (Package identity alone stays case-insensitive: that is
+    // NuGet's rule, not the filesystem's.) The projects closure coverage is stated over are
+    // therefore the evidenced inventory PLUS, when an inventory exists, every project a producer
+    // claim of this repository names that the inventory does not list: such a project declares no
+    // evidenced framework and holds no closure source, so it reads unknown and keeps the
+    // repository's coverage from reading complete. With no off-inventory project the list IS the
+    // inventory, unchanged.
+    static List<RepoStructureProject> CoverageProjects(State st, string repo, RepoStructureRepo? structure, List<RepoStructureProject> inventory, out List<string> offInventory)
+    {
+        offInventory = new List<string>();
+        if (structure is null) return inventory;
+        var known = inventory.Select(p => NormPath(p.Path)).ToHashSet(StringComparer.Ordinal);
+        offInventory = st.ClaimsBy.Where(kv => kv.Key.StartsWith(repo + "\0", StringComparison.Ordinal)).SelectMany(kv => kv.Value)
+            .Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).Select(c => NormPath(c.ProjectPath!)).Where(p2 => !known.Contains(p2))
+            .Distinct(StringComparer.Ordinal).ToList();
+        offInventory.Sort(StringComparer.Ordinal);
+        if (offInventory.Count == 0) return inventory;
+        var all = new List<RepoStructureProject>(inventory);
+        all.AddRange(offInventory.Select(p2 => new RepoStructureProject { Path = p2, Tfms = new List<string>() }));
+        all.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path)); // one ordinal order by path, as the inventory alone has
+        return all;
+    }
 
     static GObj Coverage(State st, string repo, RepoStructureRepo? structure, List<RepoStructureProject> projects)
     {
         var e = st.E;
+        projects = CoverageProjects(st, repo, structure, projects, out var offInventory);
         var scan = st.Coverage.GetValueOrDefault(repo);
         var scanStatus = scan is null ? "none" : scan.Status == "complete" ? "complete" : "gaps"; // a status the planner does not know reads as gaps: conservative
         var c = new GObj();
@@ -587,7 +623,7 @@ public static class Graph
         foreach (var p in projects)
         {
             var declared = p.Tfms.Select(ShortTfm).Distinct(IgnoreCase).OrderBy(f => f, StringComparer.Ordinal).ToList();
-            var own = sources.Where(s => s.Provable && s.Project is not null && string.Equals(s.Project, p.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+            var own = sources.Where(s => s.Provable && s.Project is not null && string.Equals(s.Project, p.Path, StringComparison.Ordinal)).ToList();
             var covered = declared.Where(f => own.Any(s => s.Frameworks.Any(x => string.Equals(x, f, StringComparison.OrdinalIgnoreCase)))).ToList();
             var complete = declared.Count > 0 && own.All(s => s.Frameworks.Count > 0) && covered.Count == declared.Count;
             var unknown = declared.Count == 0 || own.Any(s => s.Frameworks.Count == 0);
@@ -606,6 +642,7 @@ public static class Graph
         if (structure is null) { status = "unknown"; why = "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed" + Tail; }
         else if (projects.Count == 0) { status = "unknown"; why = "closure coverage is unknown: no project is evidenced for this repo" + Tail; }
         else if (unattributable.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {unattributable.Count} closure source(s) match no single evidenced project ({string.Join(", ", unattributable)})" + Tail; }
+        else if (offInventory.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {offInventory.Count} producing project(s) named by claims match no evidenced inventory entry ({string.Join(", ", offInventory)}) - a project path is compared exactly, so a spelling that differs only in case is another project; whether both exist is not evidenced" + Tail; }
         else if (unknownProjects.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {unknownProjects.Count} of {projects.Count} evidenced project(s) declare no framework, or hold a provable source that names none ({string.Join(", ", unknownProjects)})" + Tail; }
         else
         {
@@ -675,7 +712,7 @@ public static class Graph
         var unknownProjects = new List<string>();
         int unresolved = 0, omitted = 0, worst = 0; // 0 complete, 1 partial, 2 unknown — over projects
         bool anyProject = false, anyEvidenced = false;
-        foreach (var g in claims.Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).GroupBy(c => NormPath(c.ProjectPath!), IgnoreCase))
+        foreach (var g in claims.Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).GroupBy(c => NormPath(c.ProjectPath!), StringComparer.Ordinal)) // one group = one project PATH, exactly compared
         {
             anyProject = true;
             var reads = g.Select(PackStatus).ToList();
@@ -750,7 +787,7 @@ public static class Graph
         p.Opt("producedVersion", versions.Count == 1 ? versions[0] : null); // omitted when unevidenced AND when the rows disagree
         fact.PublicationStatus = fact.StatusAmbiguous ? "unknown" : statuses.Count == 1 && statuses[0] is "published" or "unpublished" ? statuses[0] : "unknown";
         p.Set("publicationStatus", fact.PublicationStatus); // operator-declared only; anything not stated reads unknown, never assumed published
-        p.Set("projectPaths", new GArr().Strs(claims.Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).Select(c => NormPath(c.ProjectPath!)).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal)));
+        p.Set("projectPaths", new GArr().Strs(ProjectsOf(st, repo, id)));
         p.Set("workflowPaths", new GArr().Strs(claims.Where(c => !string.IsNullOrWhiteSpace(c.WorkflowPath)).Select(c => c.WorkflowPath!).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal)));
         p.Set("identityProvenance", new GArr().Strs(claims.Where(c => !string.IsNullOrWhiteSpace(c.PackageIdProvenance)).Select(c => c.PackageIdProvenance!).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal)));
         p.Set("claimSources", new GArr().Strs(ClaimSourceOrder.Where(s => s == "build-file" ? claims.Any(c => c.ClaimProvenance == "project-declared") : claims.Any(c => c.PackSignals == s))));
@@ -887,7 +924,7 @@ public static class Graph
             var fromSpelling = SpellingOf(st, id);
             string? SingleProjectOf(string packageId)
             {
-                var paths = (st.ClaimsBy.GetValueOrDefault(Pk2(repo, packageId)) ?? new List<ProducerClaim>()).Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).Select(c => NormPath(c.ProjectPath!)).Distinct(IgnoreCase).ToList();
+                var paths = ProjectsOf(st, repo, packageId);
                 return paths.Count == 1 ? paths[0] : null; // several producing projects, or none: the target project is not stated
             }
             GObj From(string project)
@@ -1173,6 +1210,5 @@ public static class Graph
         return arr;
     }
 
-    static int CountAttributed(State st, string repo, string pkg) =>
-        (st.ClaimsBy.GetValueOrDefault(Pk2(repo, pkg)) ?? new List<ProducerClaim>()).Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).Select(c => NormPath(c.ProjectPath!)).Distinct(IgnoreCase).Count();
+    static int CountAttributed(State st, string repo, string pkg) => ProjectsOf(st, repo, pkg).Count;
 }

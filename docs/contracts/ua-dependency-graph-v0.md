@@ -154,7 +154,18 @@ evidenced project, which of its declared frameworks are covered by a provable so
 
 A project is `unknown` when it declares no evidenced framework or a provable source attributed to
 it carries none. A closure source that matches no single evidenced project makes the repo
-`unknown`. **A negative conclusion requires `complete`** (§11 rule 4). The planner's own
+`unknown`.
+
+**A project path is compared exactly.** A path is what the scanner wrote, and whether two spellings
+denote one file is not evidenced and is never assumed: `src/core/Core.csproj` beside
+`src/Core/Core.csproj` is a second project in the pack aggregate, in closure coverage and in edge
+attribution alike (package identity alone is case-insensitive, §12). The projects closure coverage
+is stated over are therefore the evidenced inventory *plus*, when an inventory exists, every
+project a producer claim of that repository names that the inventory does not list. Such a project
+declares no evidenced framework (`frameworks: []`) and holds no closure source, so it reads
+`unknown` and makes the repository `unknown`; the `closure-coverage` unknown names it. A dependency
+edge states its target project only when exactly one producing project is named — never one of
+several by input order. **A negative conclusion requires `complete`** (§11 rule 4). The planner's own
 not-affected rule is more permissive — the presence of a lockfile suffices there — and it is
 unchanged by this contract.
 
@@ -210,7 +221,8 @@ Laws:
   `Contoso.Core` as CI-defined alone while a project file also declares it — and a versionless
   shadow claim stays visible). When two repos claim one package, both rows are listed and nothing
   is chosen.
-- **An ambiguous producer keeps its uncertainty.** `projectPaths` lists every producing project;
+- **An ambiguous producer keeps its uncertainty.** `projectPaths` lists every producing project
+  (each path exactly compared — two case-distinct spellings are two entries, §4);
   `claims[]` lists every scan claim with its own evidence status; `producedVersion` is omitted when
   the rows for one identity disagree.
 - **`packDependencyEvidence` on the producer row aggregates over producing projects,
@@ -365,7 +377,9 @@ tie on their key, the row's own canonical text breaks the tie.
 - Unit packages use the planner's natural sort; `versioning.groups` is largest group first, tie on
   the lowest major.
 - Package identity is case-insensitive; one spelling per node. Repo identity is the planner's,
-  declared mirrors applied.
+  declared mirrors applied. A **project path** is compared exactly and is never folded onto another
+  spelling (§4); repository identities, package identities and framework names are the only
+  case-insensitive comparisons in the document.
 
 ## 13. Input additions (ingest) — additive, optional
 
