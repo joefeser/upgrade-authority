@@ -659,13 +659,17 @@ public static class Graph
     static int StatusRank(string s) => s switch { "evidenced" or "evidenced-empty" => 0, "partial" => 1, _ => 2 };
 
     // The producer row's aggregate, over producing PROJECTS. The evidence describes one project's
-    // reference list, so the claims naming one project path are one observation and their most
-    // complete read stands (a CI claim and a project claim for one project describe the same project
-    // file — the CI lane emits no pack-dependency evidence and must not erase the project lane's).
+    // reference list, so the claims naming one project path are that project's observation:
+    //  - within one project, the observation is the WORST of the claims that carry a READ of its
+    //    references — a partial read beside a complete one leaves the project partial, with its
+    //    counts. Contradictory evidence is never discarded.
+    //  - a claim that carries no read is SILENT, not evidence: the CI lane never emits the family and
+    //    an older extractor did not. A silent observation adds no status and no count, so it can
+    //    never degrade a read; a project nobody has read is unknown.
     // ACROSS projects the aggregate is the worst. A claim naming no project adds neither a project
     // nor evidence; a producer with no attributed project is unknown. Every claim keeps its own
     // status in claims[], so a reader that wants the strictest reading — any unknown claim — can
-    // compute it.
+    // compute it, and tells a silent CI observation by claimProvenance beside status unknown.
     static (string Status, int Unresolved, int Omitted, List<string> UnknownProjects) AggregatePack(List<ProducerClaim> claims)
     {
         var unknownProjects = new List<string>();
@@ -674,13 +678,15 @@ public static class Graph
         foreach (var g in claims.Where(c => !string.IsNullOrWhiteSpace(c.ProjectPath)).GroupBy(c => NormPath(c.ProjectPath!), IgnoreCase))
         {
             anyProject = true;
-            var statuses = g.Select(PackStatus).ToList();
-            unresolved += statuses.Sum(s => s.Unresolved);
-            omitted += statuses.Sum(s => s.Omitted);
-            var best = statuses.Select(s2 => StatusRank(s2.Status)).Min();
-            if (best == 2) unknownProjects.Add(g.Key);
-            else if (best == 0 && statuses.Any(s => s.Status == "evidenced")) anyEvidenced = true;
-            worst = Math.Max(worst, best);
+            var reads = g.Select(PackStatus).ToList();
+            var speaking = reads.Where(s => s.Status != "unknown").ToList();
+            var observation = speaking.Count > 0 ? speaking : reads; // the reads when there are any; otherwise every claim is silent and the project is unknown
+            unresolved += observation.Sum(s => s.Unresolved);
+            omitted += observation.Sum(s => s.Omitted);
+            var rank = observation.Select(s2 => StatusRank(s2.Status)).Max(); // the WORST over what the project's claims read (lower is more complete); with only silent claims left it is unknown
+            if (rank == 2) unknownProjects.Add(g.Key);
+            else if (rank == 0 && observation.Any(s => s.Status == "evidenced")) anyEvidenced = true;
+            worst = Math.Max(worst, rank);
         }
         var status = !anyProject || worst == 2 ? "unknown" : worst == 1 ? "partial" : anyEvidenced ? "evidenced" : "evidenced-empty";
         return (status, unresolved, omitted, unknownProjects);

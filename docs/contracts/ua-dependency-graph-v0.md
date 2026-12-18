@@ -215,14 +215,21 @@ Laws:
   the rows for one identity disagree.
 - **`packDependencyEvidence` on the producer row aggregates over producing projects,
   conservatively.** The evidence describes one project's reference list, so claims naming the
-  **same** project path are one observation and the most complete of them stands — a CI claim and a
-  project claim for one project describe the same project file, and the CI lane (which carries no
-  pack-dependency evidence) must not erase the project lane's read. Across **different** projects
-  the aggregate is the worst: any `unknown` project makes it `unknown`, else any `partial` makes it
-  `partial`, else all-empty is `evidenced-empty` and otherwise `evidenced`. The counts are sums. A
-  claim that names no project adds no project and no evidence; a producer with no attributed
-  project is `unknown`. Every claim keeps its own status in `claims[]`, so a reader that wants the
-  strictest reading — any `unknown` claim at all — can compute it.
+  **same** project path are that project's observation.
+  - *Within one project, the observation is the worst of the claims that carry a read of its
+    references.* A `partial` read beside a complete one leaves the project `partial` and keeps its
+    counts — contradictory evidence is never discarded.
+  - *A claim that carries no read is silent, not evidence.* The CI lane never emits the family, and
+    an older extractor did not. A silent observation adds no status and no count, so it can never
+    degrade a read (a CI claim and a project claim for one project describe the same project file);
+    a project nobody has read is `unknown`. In `claims[]` it is told by `claimProvenance: ci-defined`
+    beside `status: unknown`.
+  - *Across different projects the aggregate is the worst:* any `unknown` project makes it
+    `unknown`, else any `partial` makes it `partial`, else all-empty is `evidenced-empty` and
+    otherwise `evidenced`. The counts are sums over the reads.
+  - A claim that names no project adds no project and no evidence; a producer with no attributed
+    project is `unknown`. Every claim keeps its own status in `claims[]`, so a reader that wants the
+    strictest reading — any `unknown` claim at all — can compute it.
 
 | status | Meaning |
 |---|---|

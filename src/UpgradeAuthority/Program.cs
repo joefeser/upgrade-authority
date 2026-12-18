@@ -5607,6 +5607,89 @@ public static class Program
             finally { ForceDelete(scan); ForceDelete(side); ForceDelete(ingestOut); }
         });
 
+        // ---- Modernization Kit #35 consumer review: every finding reproduced over a FRESH DISPOSABLE
+        // copy of a committed fixture, in BOTH input orders. The committed evidence never changes to
+        // make a case pass — the mutation lives in the copy, and the copy is deleted. ----
+        // the copy: its input files reached as JsonNodes by name through the mutator; on request every
+        // top-level array of ONE file is then reversed (the order control: the same evidence, the
+        // other order). The document must not depend on which order the records arrived in.
+        string Disposable(string fixture, Action<Func<string, JsonObject>> mutate, string reverseFile = "")
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "ua-gkit-" + Guid.NewGuid().ToString("N")[..8]);
+            CopyDir(Path.Combine(Dir(fixture), "input"), Path.Combine(dir, "input"));
+            var paths = Directory.GetFiles(Path.Combine(dir, "input")).ToDictionary(Path.GetFileName!, p2 => p2, StringComparer.Ordinal);
+            var nodes = paths.ToDictionary(kv => kv.Key, kv => JsonNode.Parse(File.ReadAllText(kv.Value))!.AsObject(), StringComparer.Ordinal);
+            mutate(name => nodes[name]);
+            if (reverseFile.Length > 0)
+                foreach (var kv in nodes[reverseFile].ToList())
+                    if (kv.Value is JsonArray arr) { var items = arr.ToList(); arr.Clear(); items.Reverse(); foreach (var x in items) arr.Add(x); }
+            foreach (var kv in paths) File.WriteAllText(kv.Value, nodes[kv.Key].ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            return dir;
+        }
+        void BothOrders(string fixture, Action<Func<string, JsonObject>> mutate, string reverseFile, Action<JsonElement, JsonElement> assert)
+        {
+            var forward = Disposable(fixture, mutate); var reversed = Disposable(fixture, mutate, reverseFile);
+            try { assert(Root(Emit(forward)), Root(Emit(reversed))); }
+            finally { ForceDelete(forward); ForceDelete(reversed); }
+        }
+        static JsonElement Unknown(JsonElement g, string kind, string subject) =>
+            g.GetProperty("unknowns").EnumerateArray().FirstOrDefault(u => u.GetProperty("kind").GetString() == kind && u.GetProperty("subject").GetString() == subject) is var u && u.ValueKind == JsonValueKind.Object
+                ? u : throw new Exception($"no unknown {kind}@{subject} in the document");
+        static void SameEvidence(JsonElement a, JsonElement b)
+        {
+            if (Val(a, "semanticDigest.value") != Val(b, "semanticDigest.value") || Neutral(a.GetRawText()) != Neutral(b.GetRawText())) throw new Exception("input order must not reach the evidence — the two orders differ");
+        }
+        static JsonNode CopyOf(string text) => JsonNode.Parse(text)!;
+
+        // 1 — the pack aggregate over ONE producing project: contradictory evidence is never discarded,
+        // and a CI claim that carries no reference evidence is a silent observation, not evidence
+        Case("graph-review-1-partial-survives (a second project claim for ONE project that reads partial is not erased by the complete one — the project reads partial; both orders)", () =>
+        {
+            void Duplicate(JsonObject pe)
+            {
+                var claims = (JsonArray)pe["claims"]!;
+                var second = claims.First(c => c!["packageId"]!.GetValue<string>() == "Contoso.Core" && c!["claimProvenance"]!.GetValue<string>() == "project-declared")!.DeepClone().AsObject();
+                second["packDependencyCoverage"] = "partial"; second["packDependencyUnresolvedCount"] = 1;
+                claims.Add(second);
+            }
+            BothOrders("F-graph-partial-evidence", f => Duplicate(f("producer-evidence.v0.json")), "producer-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    var core = Producer(g, "Contoso.Core");
+                    var pack = core.GetProperty("packDependencyEvidence");
+                    if (pack.GetProperty("status").GetString() != "partial" || pack.GetProperty("unresolvedCount").GetInt32() != 1 || pack.GetProperty("omittedCount").GetInt32() != 0)
+                        throw new Exception($"a partial observation of the producing project must survive — got {pack.GetProperty("status").GetString()} / unresolved {pack.GetProperty("unresolvedCount").GetInt32()} / omitted {pack.GetProperty("omittedCount").GetInt32()}");
+                    var own = core.GetProperty("claims").EnumerateArray().Select(c => c.GetProperty("packDependencyEvidence").GetProperty("status").GetString()!).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    if (!own.SequenceEqual(new[] { "evidenced-empty", "partial" })) throw new Exception("each claim keeps its OWN status: " + string.Join(",", own));
+                    if (!Unknown(g, "pack-dependency-partial", "core/Contoso.Core").GetProperty("detail").GetString()!.Contains("1 reference(s)")) throw new Exception("the partial aggregate is named with its count");
+                }
+                SameEvidence(a, b);
+            });
+        });
+
+        Case("graph-review-1-control-silent-ci (a CI claim naming the same project carries no reference evidence — it never degrades the complete project read; both orders)", () =>
+        {
+            void AddCi(JsonObject pe) => ((JsonArray)pe["claims"]!).Add(new JsonObject
+            {
+                ["repo"] = "core", ["packageId"] = "Contoso.Core", ["claimProvenance"] = "ci-defined", ["extractorVersion"] = "ci-workflow/0.4.10",
+                ["projectPath"] = "src/Core/Core.csproj", ["workflowPath"] = ".github/workflows/release.yml", ["packageIdProvenance"] = "declared-id", ["packageIdSource"] = "PackageId", ["packSignals"] = "ci-pack-step",
+            });
+            BothOrders("F-graph-partial-evidence", f => AddCi(f("producer-evidence.v0.json")), "producer-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    var core = Producer(g, "Contoso.Core");
+                    var pack = core.GetProperty("packDependencyEvidence");
+                    if (pack.GetProperty("status").GetString() != "evidenced-empty" || pack.GetProperty("unresolvedCount").GetInt32() != 0 || pack.GetProperty("omittedCount").GetInt32() != 0)
+                        throw new Exception($"a silent CI observation must not degrade the complete project read — got {pack.GetProperty("status").GetString()}");
+                    var own = core.GetProperty("claims").EnumerateArray().Select(c => c.GetProperty("packDependencyEvidence").GetProperty("status").GetString()!).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    if (!own.SequenceEqual(new[] { "evidenced-empty", "unknown" })) throw new Exception("the CI claim's own silence stays visible in claims[]: " + string.Join(",", own));
+                    if (g.GetProperty("unknowns").EnumerateArray().Any(u => u.GetProperty("kind").GetString()!.StartsWith("pack-dependency-", StringComparison.Ordinal) && u.GetProperty("subject").GetString() == "core/Contoso.Core")) throw new Exception("no pack-dependency unknown for a completely read project");
+                }
+                SameEvidence(a, b);
+            });
+        });
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>
