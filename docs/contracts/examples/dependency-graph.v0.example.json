@@ -1,0 +1,512 @@
+{
+  "schemaVersion": "dependency-graph.v0",
+  "digest": {
+    "algorithm": "sha256",
+    "canonicalization": "json-rfc8785-jcs",
+    "digestDomain": "io.ua.dependency-graph.v0",
+    "value": "7b0eed0895abff2f1641bcd4a564cf814205955959a76e1f8578ec868eebca2b"
+  },
+  "generator": "1.0.0",
+  "snapshot": {
+    "repos": [
+      "api",
+      "core"
+    ],
+    "inputSha256": {
+      "ownership.v0.json": "75f2ae91ab5bbe4c891d43982d7cd2510410f1c8128de2b09edc4aa1704d63b2",
+      "package-evidence.v0.json": "e744bc9c028561261759248b5e7328b570faa244283db9f76b0bba0ad72017e1",
+      "producer-evidence.v0.json": "f17082bd126d4cecba0045bd1bb96bd0511f8b65c4eef79edf3a8829fc534f51",
+      "repo-structure.v0.json": "fe09484f79017c1b0bf55f30f1601cd2a5d61602d219312bf141fdb0541d568e"
+    }
+  },
+  "repos": [
+    {
+      "repo": "api",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Api/Api.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        },
+        {
+          "path": "src/Worker/Worker.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [
+          "lockfile"
+        ],
+        "provableClosure": true
+      }
+    },
+    {
+      "repo": "core",
+      "ownership": "self",
+      "archived": false,
+      "tfms": [
+        "net8.0",
+        "net10.0"
+      ],
+      "projects": [
+        {
+          "path": "src/Abstractions/Abstractions.csproj",
+          "tfms": [
+            "net8.0",
+            "net10.0"
+          ]
+        },
+        {
+          "path": "src/Lib/Lib.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        },
+        {
+          "path": "src/Tools/Tools.csproj",
+          "tfms": [
+            "net8.0"
+          ]
+        }
+      ],
+      "solutions": [
+        "Core.sln"
+      ],
+      "coverage": {
+        "scan": "complete",
+        "scanGaps": 0,
+        "structure": "evidenced",
+        "closureKinds": [],
+        "provableClosure": false
+      }
+    }
+  ],
+  "packages": [
+    {
+      "packageId": "Contoso.Core.Abstractions",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "producedVersion": "1.4.0",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Abstractions/Abstractions.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared",
+            "declared-id"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-hint-workflow"
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced-empty",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Core.Lib",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "ci-defined",
+          "provenances": [
+            "ci-defined",
+            "project-declared"
+          ],
+          "producedVersion": "1.4.0",
+          "publicationStatus": "published",
+          "projectPaths": [
+            "src/Lib/Lib.csproj"
+          ],
+          "workflowPaths": [
+            ".github/workflows/release.yml"
+          ],
+          "identityProvenance": [
+            "declared-id",
+            "interpolated"
+          ],
+          "claimSources": [
+            "build-file",
+            "ci-pack-step"
+          ],
+          "packDependencyEvidence": {
+            "status": "evidenced",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Contoso.Core.Tools",
+      "boundary": "internal",
+      "producers": [
+        {
+          "repo": "core",
+          "provenance": "project-declared",
+          "provenances": [
+            "project-declared"
+          ],
+          "producedVersion": "2.5.1",
+          "publicationStatus": "unknown",
+          "projectPaths": [
+            "src/Tools/Tools.csproj"
+          ],
+          "workflowPaths": [],
+          "identityProvenance": [
+            "declared"
+          ],
+          "claimSources": [
+            "build-file"
+          ],
+          "packDependencyEvidence": {
+            "status": "unknown",
+            "unresolvedCount": 0,
+            "omittedCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "packageId": "Newtonsoft.Json",
+      "boundary": "external",
+      "producers": []
+    }
+  ],
+  "dependencies": [
+    {
+      "from": {
+        "repo": "api",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Lib"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 12,
+        "commitSha": "1111111111111111111111111111111111111111"
+      },
+      "declaredConstraint": "1.3.0",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Lib"
+      },
+      "relation": "resolved",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "1.3.0",
+      "dependencyRelation": "direct",
+      "dependencyNames": [
+        "Contoso.Core.Abstractions"
+      ],
+      "provable": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Abstractions"
+      },
+      "relation": "transitive",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "1.4.0",
+      "via": "Contoso.Core.Lib",
+      "dependencyNames": [],
+      "provable": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "api",
+        "projects": [
+          "src/Api/Api.csproj",
+          "src/Worker/Worker.csproj"
+        ]
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "central-pin",
+        "path": "Directory.Packages.props",
+        "line": 4,
+        "commitSha": "1111111111111111111111111111111111111111"
+      },
+      "declaredConstraint": "13.0.3",
+      "constraintSource": "Directory.Packages.props"
+    },
+    {
+      "from": {
+        "repo": "api",
+        "projectPath": "src/Api/Api.csproj"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Api/Api.csproj",
+        "line": 13,
+        "commitSha": "1111111111111111111111111111111111111111"
+      },
+      "declaredConstraint": "",
+      "constraintSource": "Project"
+    },
+    {
+      "from": {
+        "repo": "api",
+        "projectPath": "src/Worker/Worker.csproj"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "declared",
+      "evidence": {
+        "kind": "package-reference",
+        "path": "src/Worker/Worker.csproj",
+        "line": 9,
+        "commitSha": "1111111111111111111111111111111111111111"
+      },
+      "declaredConstraint": "",
+      "constraintSource": "Project",
+      "siteSpelling": "newtonsoft.json"
+    },
+    {
+      "from": {
+        "repo": "api"
+      },
+      "to": {
+        "packageId": "Newtonsoft.Json"
+      },
+      "relation": "resolved",
+      "evidence": {
+        "kind": "lockfile",
+        "lockfile": "src/Api/packages.lock.json"
+      },
+      "version": "13.0.3",
+      "dependencyRelation": "direct",
+      "dependencyNames": [],
+      "provable": true,
+      "tfm": "net8.0"
+    },
+    {
+      "from": {
+        "repo": "core",
+        "packageId": "Contoso.Core.Lib",
+        "projectPath": "src/Lib/Lib.csproj"
+      },
+      "to": {
+        "packageId": "Contoso.Core.Abstractions",
+        "repo": "core",
+        "projectPath": "src/Abstractions/Abstractions.csproj"
+      },
+      "relation": "pack-dependency",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/Lib/Lib.csproj",
+        "line": 7,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "targetProjectPath": "src/Abstractions/Abstractions.csproj",
+        "targetStartLine": 4,
+        "targetEndLine": 5
+      },
+      "targetPackageIdProvenance": "declared"
+    }
+  ],
+  "buildMembership": [
+    {
+      "basis": "repository",
+      "repo": "api",
+      "projects": [
+        "src/Api/Api.csproj",
+        "src/Worker/Worker.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "repository",
+      "repo": "core",
+      "projects": [
+        "src/Abstractions/Abstractions.csproj",
+        "src/Lib/Lib.csproj",
+        "src/Tools/Tools.csproj"
+      ],
+      "membership": "evidenced"
+    },
+    {
+      "basis": "project-reference",
+      "repo": "core",
+      "from": "src/Lib/Lib.csproj",
+      "to": "src/Abstractions/Abstractions.csproj",
+      "projects": [
+        "src/Abstractions/Abstractions.csproj",
+        "src/Lib/Lib.csproj"
+      ],
+      "membership": "evidenced",
+      "evidence": {
+        "kind": "project-reference",
+        "path": "src/Lib/Lib.csproj",
+        "line": 7,
+        "extractorVersion": "project-file/0.4.2",
+        "includeHash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "targetProjectPath": "src/Abstractions/Abstractions.csproj",
+        "targetStartLine": 4,
+        "targetEndLine": 5
+      }
+    },
+    {
+      "basis": "central-package-management",
+      "repo": "api",
+      "path": "Directory.Packages.props",
+      "projects": [
+        "src/Api/Api.csproj",
+        "src/Worker/Worker.csproj"
+      ],
+      "membership": "evidenced",
+      "evidence": {
+        "kind": "central-pin",
+        "path": "Directory.Packages.props",
+        "line": 4,
+        "commitSha": "1111111111111111111111111111111111111111"
+      }
+    },
+    {
+      "basis": "solution",
+      "repo": "core",
+      "path": "Core.sln",
+      "projects": [],
+      "membership": "unknown"
+    }
+  ],
+  "publication": [
+    {
+      "repo": "core",
+      "packageId": "Contoso.Core.Abstractions",
+      "status": "unknown",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-hint-workflow"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.Core.Lib",
+      "status": "published",
+      "coordination": [
+        {
+          "basis": "shared-workflow-definition",
+          "workflowPath": ".github/workflows/release.yml",
+          "group": "core#workflow:.github/workflows/release.yml",
+          "claimSources": [
+            "ci-pack-step"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "core",
+      "packageId": "Contoso.Core.Tools",
+      "status": "unknown",
+      "coordination": []
+    }
+  ],
+  "releaseUnits": [
+    {
+      "repo": "core",
+      "packages": [
+        "Contoso.Core.Abstractions",
+        "Contoso.Core.Lib",
+        "Contoso.Core.Tools"
+      ],
+      "basis": "assumed-same-repo",
+      "versioning": {
+        "status": "differs",
+        "groups": [
+          {
+            "major": "1",
+            "version": "1.4.0",
+            "packages": [
+              "Contoso.Core.Abstractions",
+              "Contoso.Core.Lib"
+            ]
+          },
+          {
+            "major": "2",
+            "version": "2.5.1",
+            "packages": [
+              "Contoso.Core.Tools"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "kind": "closure-absent",
+      "subject": "core",
+      "detail": "no lockfile or deps.json closure — transitive exposure is unknown for every package this repo consumes"
+    },
+    {
+      "kind": "pack-dependency-unevidenced",
+      "subject": "core/Contoso.Core.Tools",
+      "detail": "no producer claim carries pack-dependency evidence (older scan or CI-only claim) — the package's dependency on its siblings is unknown, not none"
+    },
+    {
+      "kind": "solution-membership",
+      "subject": "core",
+      "detail": "1 solution(s) declared (Core.sln); project-to-solution membership is not evidenced by the scanner — the inventory is build-scope information only"
+    }
+  ]
+}
