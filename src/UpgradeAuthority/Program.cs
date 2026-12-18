@@ -5617,7 +5617,7 @@ public static class Program
         {
             var dir = Path.Combine(Path.GetTempPath(), "ua-gkit-" + Guid.NewGuid().ToString("N")[..8]);
             CopyDir(Path.Combine(Dir(fixture), "input"), Path.Combine(dir, "input"));
-            var paths = Directory.GetFiles(Path.Combine(dir, "input")).ToDictionary(Path.GetFileName!, p2 => p2, StringComparer.Ordinal);
+            var paths = Directory.GetFiles(Path.Combine(dir, "input")).ToDictionary(p2 => Path.GetFileName(p2)!, p2 => p2, StringComparer.Ordinal); // every entry is a file: the name is never null
             var nodes = paths.ToDictionary(kv => kv.Key, kv => JsonNode.Parse(File.ReadAllText(kv.Value))!.AsObject(), StringComparer.Ordinal);
             mutate(name => nodes[name]);
             if (reverseFile.Length > 0)
