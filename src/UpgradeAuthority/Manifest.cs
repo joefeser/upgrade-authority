@@ -13,14 +13,21 @@ public static class Manifest
     public const string Domain = "io.ua.campaign-manifest.v1";
     public const string SchemaVersion = "campaign-manifest.v1";
 
-    // exactly the loader's known input names (Program.LoadEngine reads this set — nothing else);
-    // any OTHER file in input/ is a typed refusal: unrecognized bytes are never blessed into the
-    // snapshot and stray files can never fabricate a revision signal (SPEC-025 §3, round-1 finding 2)
-    static readonly string[] KnownInputs =
+    // exactly the fixture's known input names — every file ua reads from input/ (the planner's
+    // loader, plus the repo-frameworks channel the upgrade-plan layer reads); any OTHER file in
+    // input/ is a typed refusal: unrecognized bytes are never blessed into the snapshot and stray
+    // files can never fabricate a revision signal (SPEC-025 §3, round-1 finding 2).
+    // THE REGISTRATION RULE (2026-12-18): a new fixture input registers HERE in the same change
+    // that introduces it. The repo-frameworks channel shipped without its entry, and export-campaign
+    // refused every fixture ingest had written since (exit 3) while the selftest stayed green — its
+    // export-campaign case ran a fixture that did not carry the file. The selftest's corpus guard
+    // (campaign-manifest-known-inputs) now fails on any unregistered input in the corpus.
+    internal static readonly string[] KnownInputs =
     {
         "producer-evidence.v0.json", "ownership.v0.json", "package-evidence.v0.json", "delta.json",
         "lockfile-rows.v0.json", "lockfile-rows.v1.json", "lockfile-rows.v2.json",
         "scope.v0.json", "build-freshness.v0.json", "archived.v0.json",
+        "repo-frameworks.v0.json", // the repo-frameworks channel: ingest writes it beside the lockfile channel; the upgrade-plan layer reads it
     };
 
     public static (string? manifest, List<(string File, string Text)> waves, int rc) Run(string fixtureDir)

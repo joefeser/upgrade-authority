@@ -4098,6 +4098,50 @@ public static class Program
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL pkgcase-push-spelling-idempotency: {ex.Message}"); }
 
+        // SPEC-025 (the registration rule): every fixture input is a known manifest input. The
+        // regression (2026-12-18): the repo-frameworks channel shipped without its KnownInputs
+        // entry, so export-campaign refused (exit 3) every fixture ingest had written since — while
+        // the selftest stayed green, because its export-campaign case ran F-case, which does not
+        // carry the file. Two guards: the regression itself (a real-ingest fixture that carries
+        // the channel exports) and the class (no unregistered input anywhere in the corpus).
+        try
+        {
+            var kiDir = Path.Combine(Path.GetTempPath(), "ua-m25ki-" + Guid.NewGuid().ToString("N")[..8]);
+            var kiRc = Main(new[] { "export-campaign", Path.Combine(fixturesRoot, "F-ci"), "--out", kiDir });
+            if (kiRc != 0) throw new Exception($"export-campaign must accept a fixture carrying repo-frameworks.v0.json (exited {kiRc})");
+            var kiText = File.ReadAllText(Path.Combine(kiDir, "campaign-manifest.v1.json"));
+            var ki = JsonDocument.Parse(kiText).RootElement;
+            var fwBytes = File.ReadAllBytes(Path.Combine(fixturesRoot, "F-ci", "input", "repo-frameworks.v0.json"));
+            var fwSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fwBytes)).ToLowerInvariant();
+            var kiInputs = ki.GetProperty("estate").GetProperty("inputSha256");
+            if (kiInputs.GetProperty("repo-frameworks.v0.json").GetString() != fwSha)
+                throw new Exception("repo-frameworks.v0.json must be snapshotted at its RAW-BYTE sha256");
+            if (kiInputs.EnumerateObject().Count() != Directory.GetFiles(Path.Combine(fixturesRoot, "F-ci", "input")).Length)
+                throw new Exception("every input file of the fixture must appear in inputSha256");
+            if (!Packet.VerifyDigest(kiText, "io.ua.campaign-manifest.v1")) throw new Exception("manifest digest must verify with the extra input");
+            var kiPackets = ki.GetProperty("packets").EnumerateObject().Select(p => p.Name).ToList();
+            if (kiPackets.Count == 0 || kiPackets.Any(p => !File.Exists(Path.Combine(kiDir, p + ".json"))))
+                throw new Exception("every manifest packet row must have its wave file");
+            Directory.Delete(kiDir, true);
+            // the class guard: any top-level file under any fixture's input/ is a registered input.
+            // (Two flag-passed truth files live beside the inputs in their fixtures — the drift feed
+            // and the audit advisory file are COMMAND ARGUMENTS, never fixture state the loader reads.)
+            string[] flagPassed = { "feed-versions.v1.json", "advisory-versions.v1.json" };
+            foreach (var fixture in Directory.GetDirectories(fixturesRoot).OrderBy(d => d, StringComparer.Ordinal))
+            {
+                var inputDir = Path.Combine(fixture, "input");
+                if (!Directory.Exists(inputDir)) continue;
+                foreach (var file in Directory.GetFiles(inputDir))
+                {
+                    var name = Path.GetFileName(file);
+                    if (!Manifest.KnownInputs.Contains(name) && !flagPassed.Contains(name))
+                        throw new Exception($"{Path.GetFileName(fixture)}/input/{name} is not in Manifest.KnownInputs — export-campaign refuses this fixture; register a new input in the same change that introduces it");
+                }
+            }
+            Console.WriteLine("ok   campaign-manifest-known-inputs (repo-frameworks.v0.json snapshotted at raw bytes; digest verifies; every corpus input registered)"); pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL campaign-manifest-known-inputs: {ex.Message}"); }
+
         // SPEC-019: deps.json evidence + estate refresh + parallel scans
         try
         {
