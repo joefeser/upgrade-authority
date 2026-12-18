@@ -5750,6 +5750,53 @@ public static class Program
                 SameEvidence(a, b);
             });
         });
+
+        // 3 — two scan-coverage records for ONE repository identity that disagree: the least favorable
+        // is reported and every gap is kept, whatever spelling the record used and in either order
+        Case("graph-review-3-coverage-contradiction (a complete record beside the gaps record of one repo — under its own spelling, a normalized alias or a declared mirror — reads gaps and keeps the gap; both orders)", () =>
+        {
+            foreach (var (spelling, mirror) in new[] { ("gappy", false), ("gappy/", false), ("gappy.git", false), ("https://gappy.git/", false), ("gappy-mirror", true) })
+            {
+                void Append(Func<string, JsonObject> f)
+                {
+                    ((JsonArray)f("package-evidence.v0.json")["scanCoverage"]!).Add(new JsonObject { ["repo"] = spelling, ["status"] = "complete" });
+                    if (mirror) f("ownership.v0.json")["mirrors"] = new JsonArray(new JsonObject { ["canonical"] = "gappy", ["aliases"] = new JsonArray("gappy-mirror") });
+                }
+                BothOrders("F-graph-partial-evidence", Append, "package-evidence.v0.json", (a, b) =>
+                {
+                    foreach (var g in new[] { a, b })
+                    {
+                        var scan = RepoRow(g, "gappy").GetProperty("coverage");
+                        if (scan.GetProperty("scan").GetString() != "gaps" || scan.GetProperty("scanGaps").GetInt32() != 1)
+                            throw new Exception($"contradictory coverage ('{spelling}') must read the least favorable and keep the gap — got {scan.GetProperty("scan").GetString()} / {scan.GetProperty("scanGaps").GetInt32()}");
+                        if (!Unknown(g, "scan-coverage", "gappy").GetProperty("detail").GetString()!.Contains("disagree")) throw new Exception($"the disagreement itself is named ('{spelling}')");
+                        if (g.GetProperty("repos").EnumerateArray().Count(r => r.GetProperty("repo").GetString() == "gappy") != 1) throw new Exception("an alias never becomes a second repository");
+                    }
+                    SameEvidence(a, b);
+                });
+            }
+        });
+
+        Case("graph-review-3-control-identical-records (two identical coverage records are one record — never a doubled gap count, never a disagreement; both orders)", () =>
+        {
+            void Duplicate(Func<string, JsonObject> f)
+            {
+                var sc = (JsonArray)f("package-evidence.v0.json")["scanCoverage"]!;
+                sc.Add(sc.First(c => c!["repo"]!.GetValue<string>() == "gappy")!.DeepClone());
+                sc.Add(sc.First(c => c!["repo"]!.GetValue<string>() == "core")!.DeepClone());
+            }
+            BothOrders("F-graph-partial-evidence", Duplicate, "package-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    var gappy = RepoRow(g, "gappy").GetProperty("coverage");
+                    if (gappy.GetProperty("scan").GetString() != "gaps" || gappy.GetProperty("scanGaps").GetInt32() != 1) throw new Exception("a repeated record is not a second gap");
+                    if (Unknown(g, "scan-coverage", "gappy").GetProperty("detail").GetString()!.Contains("disagree")) throw new Exception("identical records do not disagree");
+                    if (RepoRow(g, "core").GetProperty("coverage").GetProperty("scan").GetString() != "complete") throw new Exception("two complete records read complete");
+                }
+                SameEvidence(a, b);
+            });
+        });
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>

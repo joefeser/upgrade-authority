@@ -88,7 +88,12 @@ the house canonical form, the same family as `plan.v1` and `registry.v1`.
 `repos[]` has one entry per repo the engine knows: its ownership, whether it is archived, the union
 of its projects' frameworks, its projects with their own frameworks, its solution inventory, and
 `coverage` — scan status, every closure source, and per-project closure coverage (§4). Coverage is
-what separates "no edge because none exists" from "no edge because nothing looked". When the
+what separates "no edge because none exists" from "no edge because nothing looked".
+`coverage.scan` reads **every** scan-coverage record of the repository, under whatever spelling or
+declared mirror it arrived: the least favorable status with every gap any record named — `complete`
+only when every record says `complete`. Records that disagree are neither an error nor resolved by
+their order: the repository reads `gaps`, keeps the gap, and its `scan-coverage` unknown says that
+the records disagree. When the
 structure channel is absent, `repos[].tfms` falls back to the repo-frameworks channel
 (`repo-frameworks.v0.json`); with neither it is `[]`.
 
@@ -315,7 +320,7 @@ majors. A `differs` unit is not thereby a set of independently published package
 | `structure-absent` | repo | no project or solution evidence (older ingest, or no project facts) |
 | `solution-membership` | repo | solution files are declared; which projects they contain is not evidenced |
 | `closure-coverage` | repo | closure coverage is not complete — no negative conclusion may be drawn for this repo |
-| `scan-coverage` | repo | package-relevant evidence was lost, or no coverage record exists |
+| `scan-coverage` | repo | package-relevant evidence was lost, no coverage record exists, or the repository's coverage records disagree (the detail says so; the status beside it is the least favorable) |
 | `producer-contradiction` | package | two or more repos claim it |
 | `producer-ambiguous` | producer | the rows for one identity disagree (versions or publication status) |
 | `producer-unknown` | package | consumed, produced nowhere, declared nowhere |

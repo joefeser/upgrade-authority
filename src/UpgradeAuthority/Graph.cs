@@ -344,8 +344,23 @@ public static class Graph
         public Dictionary<string, ProducerFact> Facts = new();           // the same key -> what the producer row stated
         public Dictionary<string, string?> ClosureWhy = new();           // repo -> why closure coverage is not complete (null when it is) — set by Coverage, read by BuildUnknowns
         public Dictionary<string, string[]> RepoFrameworks = new(StringComparer.Ordinal); // the repo-frameworks channel: the fallback when the structure channel is absent
-        public Dictionary<string, ScanCoverage> Coverage = new(StringComparer.Ordinal);
+        public Dictionary<string, ScanRead> Coverage = new(StringComparer.Ordinal);
         public HashSet<string> Produced = new(StringComparer.OrdinalIgnoreCase), Declared = new(StringComparer.OrdinalIgnoreCase), Consumed = new(StringComparer.OrdinalIgnoreCase), Referenced = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    // what the scan-coverage records of ONE repository identity say, together. Two records may
+    // name one repository — the same spelling, a normalized alias, a declared mirror — and they may
+    // disagree. The planner keeps the last record it read (its own order-sensitivity, reported for
+    // planner review and unchanged here); the graph reads EVERY record: the least favorable status,
+    // and every gap any of them named. A repeated gap is one gap; a gap beside a complete record is
+    // still a gap.
+    sealed class ScanRead
+    {
+        public string Status = "complete"; // complete only when every record says complete
+        public List<string> Gaps = new();
+        public int Records;
+        public readonly List<string> Statuses = new(); // one per record, in arrival order
+        public bool Disagree => Statuses.Distinct(StringComparer.Ordinal).Count() > 1;
     }
 
     // what a producer row stated — BuildUnknowns reads it back instead of deriving a second time
@@ -413,7 +428,17 @@ public static class Graph
         }
         st.Referenced.UnionWith(st.PackSpell.Keys);
 
-        foreach (var c in e.CoverageView) st.Coverage[e.RepoIdentity(c.Repo)] = c; // last wins, exactly as the planner's own dictionary does
+        // every record of one repository identity is read: none is dropped for being earlier
+        foreach (var c in e.CoverageView)
+        {
+            var repo = e.RepoIdentity(c.Repo);
+            var status = c.Status == "complete" ? "complete" : "gaps"; // a status the planner does not know reads as gaps: conservative
+            if (!st.Coverage.TryGetValue(repo, out var read)) st.Coverage[repo] = read = new ScanRead { Gaps = c.Gaps?.ToList() ?? new List<string>() };
+            else read.Gaps = read.Gaps.Concat(c.Gaps ?? new List<string>()).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            read.Records++;
+            read.Statuses.Add(status);
+            read.Status = read.Status == "complete" && status == "complete" ? "complete" : "gaps"; // the least favorable
+        }
 
         // the repo-frameworks channel — the upgrade-plan layer's contract, read here only as the
         // per-repo fallback for repos[] when the structure channel is absent
@@ -582,10 +607,10 @@ public static class Graph
         var e = st.E;
         projects = CoverageProjects(st, repo, structure, projects, out var offInventory);
         var scan = st.Coverage.GetValueOrDefault(repo);
-        var scanStatus = scan is null ? "none" : scan.Status == "complete" ? "complete" : "gaps"; // a status the planner does not know reads as gaps: conservative
+        var scanStatus = scan is null ? "none" : scan.Status;
         var c = new GObj();
         c.Set("scan", scanStatus);
-        c.Set("scanGaps", scanStatus == "gaps" ? scan!.Gaps?.Count ?? 0 : 0);
+        c.Set("scanGaps", scanStatus == "gaps" ? scan!.Gaps.Count : 0);
         c.Set("structure", structure is null ? "absent" : "evidenced");
 
         // one entry per closure source = one lockfile path / one built manifest path
@@ -1167,7 +1192,11 @@ public static class Graph
             if (scan is null)
                 list.Add(("scan-coverage", repo, "no scan-coverage record exists for this repo - an observed edge still counts, an absent one proves nothing"));
             else if (scan.Status != "complete")
-                list.Add(("scan-coverage", repo, $"scan coverage records {scan.Gaps?.Count ?? 0} package-relevant gap(s) - an observed edge still counts, an absent one proves nothing"));
+                // records of one repository that disagree are named as disagreeing: the reader is told
+                // that the status beside it is the least favorable of several, not the only one
+                list.Add(("scan-coverage", repo, (scan.Disagree
+                    ? $"scan coverage records disagree for this repo ({string.Join(", ", scan.Statuses.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))}) over {scan.Records} record(s) - the least favorable is reported and every gap is kept: {scan.Gaps.Count} package-relevant gap(s)"
+                    : $"scan coverage records {scan.Gaps.Count} package-relevant gap(s)") + " - an observed edge still counts, an absent one proves nothing"));
         }
 
         var byPackage = st.Producers.GroupBy(k => k.Pkg).ToDictionary(g => g.Key, g => g.ToList());

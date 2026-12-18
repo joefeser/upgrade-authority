@@ -208,7 +208,30 @@ function graphErrors(graphText, name) {
         for (const u of g.unknowns ?? []) if (typeof u.subject !== "string" || typeof u.detail !== "string" || !u.detail) errs.push("graph unknown shape");
         for (const p2 of g.packages ?? []) if (p2.boundary === "unknown" && (g.dependencies ?? []).some(e => e.to.packageId === p2.packageId) && !(g.unknowns ?? []).some(u => u.kind === "producer-unknown" && u.subject === p2.packageId)) errs.push("graph an unknown-boundary package reached by an edge must carry producer-unknown " + p2.packageId);
         for (const pr of (g.packages ?? []).flatMap(p2 => p2.producers)) { const subject = pr.repo + "/" + (g.packages.find(p2 => p2.producers.includes(pr))?.packageId); if (pr.packDependencyEvidence.status === "unknown" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-unevidenced" && u.subject === subject)) errs.push("graph unknown pack evidence must carry its unknown " + subject); if (pr.packDependencyEvidence.status === "partial" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-partial" && u.subject === subject)) errs.push("graph partial pack evidence must carry its unknown " + subject); }
-                if (name === "F-graph-neg-reordered-bytes") {
+                // (d) cross-checks against the fixture's OWN inputs, re-derived here independent of ua: every
+        //     scan-coverage record of one repository identity is read and the least favorable is reported
+        const pxPath = join(fixturesDir, name, "input", "package-evidence.v0.json");
+        if (existsSync(pxPath)) {
+          const nb = r => { let t = String(r ?? "").trim(); t = t.replace(/^https?:\/\//i, ""); t = t.replace(/\/+$/, ""); t = t.replace(/\.git$/, ""); return t.replace(/\/+$/, ""); }; // the planner's identity normalization, spelled again
+          const mirror = {};
+          const ownPath = join(fixturesDir, name, "input", "ownership.v0.json");
+          if (existsSync(ownPath)) for (const m of (JSON.parse(readFileSync(ownPath, "utf8")).mirrors ?? [])) { const canonical = nb(m.canonical); for (const a of [nb(m.canonical), ...(m.aliases ?? []).map(nb)]) mirror[a] = canonical; }
+          const ident = r => mirror[nb(r)] ?? nb(r);
+          const records = {};
+          for (const c of (JSON.parse(readFileSync(pxPath, "utf8")).scanCoverage ?? [])) (records[ident(c.repo)] ??= []).push(c);
+          for (const r of g.repos ?? []) {
+            const rs = records[r.repo] ?? [];
+            if (rs.length === 0) { if (r.coverage?.scan !== "none") errs.push("graph a repo without a coverage record reads none " + r.repo); continue; }
+            const least = rs.every(c => c.status === "complete") ? "complete" : "gaps";
+            const distinct = new Set(rs.flatMap(c => c.gaps ?? []));
+            if (r.coverage?.scan !== least) errs.push("graph coverage.scan must be the least favorable of the repository's records " + r.repo);
+            if (least === "gaps" && r.coverage?.scanGaps !== (rs.length === 1 ? (rs[0].gaps ?? []).length : distinct.size)) errs.push("graph scanGaps must keep every gap " + r.repo);
+            const disagree = new Set(rs.map(c => c.status === "complete" ? "complete" : "gaps")).size > 1;
+            const u = (g.unknowns ?? []).find(x => x.kind === "scan-coverage" && x.subject === r.repo);
+            if (disagree && !(u?.detail ?? "").includes("disagree")) errs.push("graph disagreeing coverage records must be named as disagreeing " + r.repo);
+          }
+        }
+        if (name === "F-graph-neg-reordered-bytes") {
           const a = JSON.parse(readFileSync(join(fixturesDir, "F-graph-multi-package", "golden", "dependency-graph.v0.json"), "utf8"));
           if (a.semanticDigest.value !== g.semanticDigest.value) errs.push("graph reordered input bytes must keep the semanticDigest of F-graph-multi-package");
           if (a.digest.value === g.digest.value) errs.push("graph reordered input bytes are a new document identity");
