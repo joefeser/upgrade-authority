@@ -307,6 +307,14 @@ majors. A `differs` unit is not thereby a set of independently published package
   selftest re-anchors a golden to the build under test and requires everything else byte-identical;
   the fixture validator verifies each golden's digests from its own text with a second JCS
   implementation (§16).
+- **Verifying a digest is verifying its whole block.** Each digest block states how its value was
+  computed — `algorithm`, `canonicalization`, `digestDomain` — and a verifier checks each against
+  the contract's constant for that block (`sha256`, `json-rfc8785-jcs`, and the block's own domain)
+  before it trusts the recomputed value. A value that reproduces under other metadata — a sha512
+  named, a foreign or swapped domain, a canonicalization that is not JCS — verifies nothing. ua's
+  own verification boundary enforces exactly this, and so does the fixture validator; the schema
+  pins the same three members as constants. Schema, recomputation and the boundary are
+  complements: none of them replaces another.
 - **Not carried:** the scanner's fact id and rule id do not reach fixture inputs today. Provenance
   is at the level of evidence kind + input file + site + commit. Fact-level traceability is a
   separate, larger change to the consumer-fact contract and is not smuggled in here.

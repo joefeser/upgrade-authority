@@ -5797,6 +5797,34 @@ public static class Program
                 SameEvidence(a, b);
             });
         });
+
+        // the verification boundary: a digest block states HOW its value was computed. A value that
+        // reproduces under other metadata verifies nothing — metadata-only changes, every member in turn
+        Case("graph-review-4-digest-metadata (a digest whose value reproduces is NOT verified when its algorithm, canonicalization or domain is not the contract's — metadata-only changes; missing members and wrong values never verify)", () =>
+        {
+            var text = Emit(Dir("F-graph-multi-package"));
+            if (!Graph.VerifyDigests(text)) throw new Exception("the emitted document verifies");
+            foreach (var (block, member, value) in new (string, string, string)[]
+            {
+                ("digest", "algorithm", "sha512"), ("digest", "algorithm", "SHA-256"), ("digest", "canonicalization", "none"), ("digest", "canonicalization", "json-rfc8785-jcs "),
+                ("digest", "digestDomain", Graph.SemanticDomain), ("semanticDigest", "algorithm", "sha3-256"), ("semanticDigest", "canonicalization", "RFC8785-JCS"), ("semanticDigest", "digestDomain", Graph.DigestDomain),
+            })
+            {
+                var copy = CopyOf(text);
+                copy[block]![member] = value;
+                if (Graph.VerifyDigests(copy.ToJsonString())) throw new Exception($"{block}.{member} = '{value}' must never verify");
+            }
+            foreach (var (block, member) in new (string, string)[] { ("digest", "algorithm"), ("digest", "canonicalization"), ("digest", "digestDomain"), ("semanticDigest", "algorithm"), ("semanticDigest", "value") })
+            {
+                var copy = CopyOf(text);
+                copy[block]!.AsObject().Remove(member);
+                if (Graph.VerifyDigests(copy.ToJsonString())) throw new Exception($"{block} without {member} must never verify");
+            }
+            var swapped = CopyOf(text);
+            swapped["digest"]!["value"] = Val(Root(text), "semanticDigest.value");
+            if (Graph.VerifyDigests(swapped.ToJsonString())) throw new Exception("a value under the other block's name must never verify");
+            if (!Graph.VerifyDigests(Emit(Dir("F-graph-multi-package")))) throw new Exception("and the untouched document still verifies after every refusal");
+        });
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>

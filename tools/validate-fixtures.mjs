@@ -92,7 +92,11 @@ function graphErrors(graphText, name) {
         const semanticRecord = Object.fromEntries(semanticKeys.filter(k => k in record).map(k => [k, record[k]]));
         if (sha256(JSON.stringify(sortJ({ domain: "io.ua.dependency-graph.v0", record }))) !== g.digest?.value) errs.push("graph digest does not verify (independent JCS)");
         if (sha256(JSON.stringify(sortJ({ domain: "io.ua.dependency-graph.v0/semantic", record: semanticRecord }))) !== g.semanticDigest?.value) errs.push("graph semanticDigest does not verify (independent JCS)");
+        // the digest blocks state HOW each value was computed: metadata and value are both checked — a value that
+        // reproduces under other metadata (algorithm named, canonicalization, a domain swapped between the blocks) verifies nothing
         if (g.schemaVersion !== "dependency-graph.v0" || g.digest?.digestDomain !== "io.ua.dependency-graph.v0" || g.semanticDigest?.digestDomain !== "io.ua.dependency-graph.v0/semantic") errs.push("graph identity");
+        for (const [block, domain] of [["digest", "io.ua.dependency-graph.v0"], ["semanticDigest", "io.ua.dependency-graph.v0/semantic"]])
+          if (g[block]?.algorithm !== "sha256" || g[block]?.canonicalization !== "json-rfc8785-jcs" || g[block]?.digestDomain !== domain || !/^[0-9a-f]{64}$/.test(g[block]?.value ?? "")) errs.push("graph digest block metadata " + block);
         if (typeof g.generator !== "string" || !g.generator) errs.push("graph generator");
         // (c) vocabulary and the §12 semantic order
         const oCmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;

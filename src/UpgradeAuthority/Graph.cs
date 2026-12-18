@@ -213,8 +213,18 @@ public static class Graph
         ?? typeof(Graph).Assembly.GetName().Version?.ToString() ?? "unknown";
 
     // ---- independent round-trip verification: parses EMITTED text through System.Text.Json (a
-    // second parse+JCS path, not the builder's structure) and recomputes both digests ----
-    public static bool VerifyDigests(string emitted)
+    // second parse+JCS path, not the builder's structure) and recomputes both digests.
+    // The verification boundary checks the whole digest block, not only its value: a block STATES
+    // how its value was computed — algorithm, canonicalization, domain — and each must be the
+    // contract's constant for that block. A value that reproduces under other metadata verifies
+    // nothing (sha512 named, a foreign domain, a domain swapped between the two blocks). The schema
+    // pins the same three as constants; this is the complement that does not trust the document. ----
+    public const string DigestAlgorithm = "sha256";
+    public const string DigestCanonicalization = "json-rfc8785-jcs";
+
+    public static bool VerifyDigests(string emitted) => VerifyDigests(emitted, out _);
+
+    public static bool VerifyDigests(string emitted, out string? why)
     {
         try
         {
@@ -223,11 +233,29 @@ public static class Graph
             var whole = new GObj();
             foreach (var prop in root.EnumerateObject()) if (prop.Name != "digest" && prop.Name != "semanticDigest") whole.Add((prop.Name, JsonToNode(prop.Value)));
             var semantic = SemanticRecord(whole);
-            return root.GetProperty("digest").GetProperty("value").GetString() == Sha(Jcs(Envelope(DigestDomain, whole)))
-                && root.GetProperty("semanticDigest").GetProperty("value").GetString() == Sha(Jcs(Envelope(SemanticDomain, semantic)));
+            return DigestBlockIs(root.GetProperty("digest"), DigestDomain, Sha(Jcs(Envelope(DigestDomain, whole))), "digest", out why)
+                && DigestBlockIs(root.GetProperty("semanticDigest"), SemanticDomain, Sha(Jcs(Envelope(SemanticDomain, semantic))), "semanticDigest", out why);
         }
         catch (Exception ex) when (ex is JsonException or UaException or InvalidOperationException or KeyNotFoundException)
-        { return false; } // malformed shapes NEVER verify — never a crash, never a false pass
+        { why = ex.Message; return false; } // malformed shapes NEVER verify — never a crash, never a false pass
+    }
+
+    // one digest block against the contract: metadata first, then the value recomputed by the caller
+    static bool DigestBlockIs(JsonElement block, string domain, string recomputed, string name, out string? why)
+    {
+        why = null;
+        string Member(string member)
+        {
+            if (block.ValueKind != JsonValueKind.Object || !block.TryGetProperty(member, out var v) || v.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException($"{name}.{member} is missing or is not a string");
+            return v.GetString()!;
+        }
+        if (Member("algorithm") != DigestAlgorithm) why = $"{name}.algorithm is not {DigestAlgorithm}";
+        else if (Member("canonicalization") != DigestCanonicalization) why = $"{name}.canonicalization is not {DigestCanonicalization}";
+        else if (Member("digestDomain") != domain) why = $"{name}.digestDomain is not {domain}";
+        else if (!Sha256Rx.IsMatch(Member("value"))) why = $"{name}.value is not a sha256 digest";
+        else if (block.GetProperty("value").GetString() != recomputed) why = $"{name}.value does not reproduce";
+        return why is null;
     }
 
     static object JsonToNode(JsonElement e) => e.ValueKind switch
@@ -265,8 +293,8 @@ public static class Graph
     static GObj DigestRow(string domain, string value)
     {
         var d = new GObj();
-        d.Set("algorithm", "sha256");
-        d.Set("canonicalization", "json-rfc8785-jcs");
+        d.Set("algorithm", DigestAlgorithm);
+        d.Set("canonicalization", DigestCanonicalization);
         d.Set("digestDomain", domain);
         d.Set("value", value);
         return d;
