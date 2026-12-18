@@ -5825,6 +5825,49 @@ public static class Program
             if (Graph.VerifyDigests(swapped.ToJsonString())) throw new Exception("a value under the other block's name must never verify");
             if (!Graph.VerifyDigests(Emit(Dir("F-graph-multi-package")))) throw new Exception("and the untouched document still verifies after every refusal");
         });
+
+        // what disagrees is a member, never only prose: a consumer holds an ambiguous producer without
+        // parsing detail text. releaseUnits[] stays the planner's own observation beside it — it is
+        // reported unchanged and is never read back as the version of a disputed producer
+        Case("graph-review-5-ambiguous-dimension (a producer-ambiguous unknown says WHAT disagrees — version or publication status — as a member; no other kind carries it; releaseUnits stays the planner's observation, not a fallback)", () =>
+        {
+            var g = Root(Emit(Dir("F-graph-neg-ambiguous-producer")));
+            var dims = g.GetProperty("unknowns").EnumerateArray().Where(u => u.GetProperty("kind").GetString() == "producer-ambiguous").ToDictionary(u => u.GetProperty("subject").GetString()!, u => u.GetProperty("dimension").GetString());
+            if (dims.Count != 3 || dims.GetValueOrDefault("core/Contoso.Clash") != "version" || dims.GetValueOrDefault("core/Contoso.ScanClash") != "version" || dims.GetValueOrDefault("other/Contoso.PubClash") != "publication-status")
+                throw new Exception("version / version / publication-status expected: " + string.Join(", ", dims.Select(k => k.Key + "=" + k.Value)));
+            if (g.GetProperty("unknowns").EnumerateArray().Any(u => u.GetProperty("kind").GetString() != "producer-ambiguous" && u.TryGetProperty("dimension", out _))) throw new Exception("dimension belongs to producer-ambiguous alone");
+            var real = Root(Emit(Dir("F-ci")));
+            if (Unknown(real, "producer-ambiguous", "both/Contoso.Core").GetProperty("dimension").GetString() != "version") throw new Exception("the real scans' cross-lane disagreement is a version conflict");
+            if (Producer(g, "Contoso.ScanClash").TryGetProperty("producedVersion", out _)) throw new Exception("the package row omits the disputed version");
+            var plannerGroup = g.GetProperty("releaseUnits")[0].GetProperty("versioning").GetProperty("groups").EnumerateArray().Single(x => x.GetProperty("version").GetString() == "9.9.9");
+            if (!plannerGroup.GetProperty("packages").EnumerateArray().Any(p => p.GetString() == "Contoso.ScanClash")) throw new Exception("the planner's own grouping is reported unchanged — fusion's row, not this contract's answer");
+        });
+
+        // the planner follow-up (tracked for planner review, NOT fixed here): on conflicting publication
+        // status the plan's wave flips between ready and conditional with the row order. This pins the
+        // GRAPH side only — unknown, structured, one identity in either order.
+        Case("graph-review-6-planner-followup-graph-side (two producer rows of one package disagreeing on publication status: the graph reads unknown with a structured producer-ambiguous and one identity in both row orders)", () =>
+        {
+            void DuplicateC3(JsonObject pe)
+            {
+                var rows = (JsonArray)pe["producers"]!;
+                var second = rows.First(p => p!["packageId"]!.GetValue<string>() == "Contoso.C3")!.DeepClone().AsObject();
+                second["publicationStatus"] = "published";
+                rows.Add(second);
+            }
+            BothOrders("F-graph-coordinated-release", f => DuplicateC3(f("producer-evidence.v0.json")), "producer-evidence.v0.json", (a, b) =>
+            {
+                foreach (var g in new[] { a, b })
+                {
+                    var pub = g.GetProperty("publication").EnumerateArray().Single(p => p.GetProperty("packageId").GetString() == "Contoso.C3");
+                    if (pub.GetProperty("status").GetString() != "unknown" || Producer(g, "Contoso.C3").GetProperty("publicationStatus").GetString() != "unknown") throw new Exception("conflicting publication status reads unknown, never the last row's");
+                    if (Unknown(g, "producer-ambiguous", "core/Contoso.C3").GetProperty("dimension").GetString() != "publication-status") throw new Exception("the conflict is structured");
+                    if (Producer(g, "Contoso.C3").GetProperty("producedVersion").GetString() != "1.0.0") throw new Exception("the rows AGREE on version — it is not disputed");
+                }
+                SameEvidence(a, b);
+            });
+        });
+
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>

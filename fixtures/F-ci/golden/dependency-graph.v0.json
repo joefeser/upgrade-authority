@@ -4,15 +4,15 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "e868a012d2d59280d07a048859688d764dc21fef1e78387892284922aadd29b7"
+    "value": "e5eb36c384514078d8eaeffccc952a25ddb3132819cb79be76a46570da973f10"
   },
   "semanticDigest": {
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0/semantic",
-    "value": "dc77cd56d980fd63514f6b57a5e295c119e9daa3b8b566595690ab72f604e4d0"
+    "value": "8bc4f6a21eacd466f84a0d24b3bb0a186d77faa7e86b8eca1aab313845885465"
   },
-  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "generator": "1.0.0+d2f4164c5b63968259e8a79ab8acc034575305d2",
   "snapshot": {
     "repos": [
       "both",
@@ -423,6 +423,7 @@
     {
       "kind": "producer-ambiguous",
       "subject": "both/Contoso.Core",
+      "dimension": "version",
       "detail": "the rows for this producer disagree on version (1.0.0, 9.9.9) - producedVersion is omitted, never guessed"
     },
     {

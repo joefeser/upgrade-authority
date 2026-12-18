@@ -4,15 +4,15 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "3df29b385b9bc22cbc3a2cb0acaf0a47521af5bc203ae415353dc2b39cb079f0"
+    "value": "f834c7a9261f316eaa7e37c2053c6c42bb97197f11736801925454cf03091fb4"
   },
   "semanticDigest": {
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0/semantic",
-    "value": "cd7ebda6a81c518232d7839e3d57d5b7bc63b3607f58c21794a0e3d21e3334e1"
+    "value": "97b51c32545dfd4c4b731a1dc4d284fc354d207b38eebb44e769cd998e533ac4"
   },
-  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "generator": "1.0.0+d2f4164c5b63968259e8a79ab8acc034575305d2",
   "snapshot": {
     "repos": [
       "app",
@@ -629,16 +629,19 @@
     {
       "kind": "producer-ambiguous",
       "subject": "core/Contoso.Clash",
+      "dimension": "version",
       "detail": "the rows for this producer disagree on version (1.0.0, 2.0.0) - producedVersion is omitted, never guessed"
     },
     {
       "kind": "producer-ambiguous",
       "subject": "core/Contoso.ScanClash",
+      "dimension": "version",
       "detail": "the rows for this producer disagree on version (1.0.0, 9.9.9) - producedVersion is omitted, never guessed"
     },
     {
       "kind": "producer-ambiguous",
       "subject": "other/Contoso.PubClash",
+      "dimension": "publication-status",
       "detail": "the rows for this producer disagree on publication status (published, unpublished) - status reads unknown, never guessed"
     },
     {

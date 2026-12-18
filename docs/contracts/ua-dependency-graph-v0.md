@@ -229,7 +229,8 @@ Laws:
 - **An ambiguous producer keeps its uncertainty.** `projectPaths` lists every producing project
   (each path exactly compared — two case-distinct spellings are two entries, §4);
   `claims[]` lists every scan claim with its own evidence status; `producedVersion` is omitted when
-  the rows for one identity disagree.
+  the rows or claims for one identity disagree, and the `producer-ambiguous` unknown's `dimension`
+  says whether versions or publication status disagree (§10).
 - **`packDependencyEvidence` on the producer row aggregates over producing projects,
   conservatively.** The evidence describes one project's reference list, so claims naming the
   **same** project path are that project's observation.
@@ -275,6 +276,13 @@ evidence. **It is not changed by this contract** — the planner does not consum
 `versioning` describes version numbers and nothing else. `unevidenced`: fewer than two packages
 declare a version. `uniform`: every declared version shares one major. `differs`: at least two
 majors. A `differs` unit is not thereby a set of independently published packages (§6).
+
+**`releaseUnits[]` is an observation, never a fallback.** It shows the planner's own grouping of
+the fused rows it holds: a producer this contract reports as `producer-ambiguous` appears there
+under one version (the row fusion kept) or under several. Nothing in `releaseUnits[]` resolves a
+disputed fact. For such a producer the version is unknown in this contract — the package row omits
+`producedVersion` and the unknown says what disagrees — and a consumer reads the unknown, never the
+grouping.
 
 ## 9. Two identities: the evidence, and this document
 
@@ -330,10 +338,17 @@ majors. A `differs` unit is not thereby a set of independently published package
 | `closure-coverage` | repo | closure coverage is not complete — no negative conclusion may be drawn for this repo |
 | `scan-coverage` | repo | package-relevant evidence was lost, no coverage record exists, or the repository's coverage records disagree (the detail says so; the status beside it is the least favorable) |
 | `producer-contradiction` | package | two or more repos claim it |
-| `producer-ambiguous` | producer | the rows for one identity disagree (versions or publication status) |
+| `producer-ambiguous` | producer | the rows or claims for one identity disagree; `dimension` says on what — `version` or `publication-status` |
 | `producer-unknown` | package | consumed, produced nowhere, declared nowhere |
 | `pack-dependency-unevidenced` | producer | no claim carried pack-dependency evidence |
 | `pack-dependency-partial` | producer | some pack-dependency evidence was bounded out or left unattributed |
+
+**`dimension`** — `producer-ambiguous` alone carries it, and no other kind does. It is all a
+consumer needs in order to hold the case: `version` (more than one version is claimed for the
+producer, so `producedVersion` is omitted) or `publication-status` (the rows disagree on
+published / unpublished, so `status` reads `unknown`). The two call for different holds, and a
+consumer tells them apart by this member — `detail` stays prose for a human and nothing in a
+consumer reads it.
 
 An observed edge is never downgraded by an unknown: a repo with scan gaps and a declared edge is
 consumed *and* carries additional unknown work. That is the planner's rule and it holds here.
@@ -361,7 +376,10 @@ Let P be the package whose upgrade is deferred.
    `proven-transitive` edge C → P in C's own closure. A `pack-dependency` edge Q → P is a
    declaration and leaves C's exposure unknown.
 7. **Publication** — no evidence in this contract establishes mandatory coordinated publication.
-8. **Never parse prose and never infer from wave order** — this document has neither.
+8. **Never parse prose and never infer from wave order** — this document has neither. What a
+   consumer needs is a member: `kind` and `subject` on every unknown, and `dimension` on
+   `producer-ambiguous` (§10). `releaseUnits[]` is the planner's observation and is never read as
+   the version of a producer that carries a `producer-ambiguous` unknown (§8).
 
 Known limit, stated: the planner treats the presence of a lockfile as a complete closure. It cannot
 tell a repo whose lockfile covers one project from one whose lockfile covers all of them. This
@@ -377,7 +395,7 @@ tie on their key, the row's own canonical text breaks the tie.
   `closureCoverage.projects` (by path), `packages` (by package id), producers (by repo), `claims`
   (by provenance rank, then project path, then workflow path, then extractor version), `publication`
   (by repo, then package id), `coordination` (by group), `releaseUnits` (by repo), `unknowns`
-  (by kind in the schema's listed order, then subject, then detail).
+  (by kind in the schema's listed order, then subject, then dimension, then detail).
 - Fixed order: `coverage.closureKinds` `[lockfile, deps.json]`; `provenances`
   `[operator-declared, ci-defined, project-declared]`; producer `claimSources`
   `[build-file, ci-pack-step, ci-hint-workflow]`; coordination `claimSources`

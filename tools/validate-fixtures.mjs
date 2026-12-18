@@ -81,7 +81,7 @@ function graphErrors(graphText, name) {
           buildMembership: (g.buildMembership ?? []).map(memberRow),
           publication: (g.publication ?? []).map(pubRow),
           releaseUnits: (g.releaseUnits ?? []).map(unitRow),
-          unknowns: (g.unknowns ?? []).map(u => ord(u, ["kind", "subject", "detail"])),
+          unknowns: (g.unknowns ?? []).map(u => ord(u, ["kind", "subject", "dimension", "detail"])),
         };
         if (graphText !== JSON.stringify(canon, null, 2) + "\n") errs.push("graph non-canonical serialization bytes (closed key set, schema key order)");
         // (b) both digests, from this file's own JCS implementation
@@ -205,11 +205,18 @@ function graphErrors(graphText, name) {
         if (!sortedOrd(unitRepos)) errs.push("graph releaseUnits order");
         for (const u of g.releaseUnits ?? []) { if (u.basis !== "assumed-same-repo") errs.push("graph releaseUnit basis (the planner's model, unchanged)"); inSet(u.versioning?.status, ["unevidenced", "uniform", "differs"], "versioning status"); const majors = u.versioning.groups.map(x => x.major); if (u.versioning.status === "differs" !== (majors.length > 1)) errs.push("graph versioning status vs groups " + u.repo); const sizes = u.versioning.groups.map(x => x.packages.length); if (!sortedOrd(sizes.map(x => -x))) errs.push("graph versioning groups largest first " + u.repo); }
         const unknownKinds = ["structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial"];
-        const uk = (g.unknowns ?? []).map(u => [unknownKinds.indexOf(u.kind), u.subject, u.detail]);
+        const uk = (g.unknowns ?? []).map(u => [unknownKinds.indexOf(u.kind), u.subject, u.dimension ?? "", u.detail]);
         if (uk.some(x => x[0] < 0)) errs.push("graph unknown kind outside the vocabulary");
         const ukSorted = [...uk].sort((a, b) => keyCmp(a.map(String), b.map(String)));
         if (!ukSorted.every((k, i) => keyCmp(k.map(String), uk[i].map(String)) === 0)) errs.push("graph unknowns order");
         for (const u of g.unknowns ?? []) if (typeof u.subject !== "string" || typeof u.detail !== "string" || !u.detail) errs.push("graph unknown shape");
+        // WHAT disagrees is a member on producer-ambiguous and on nothing else — a consumer never parses detail to tell the holds apart
+        for (const u of g.unknowns ?? []) {
+          if ((u.kind === "producer-ambiguous") !== (u.dimension !== undefined)) errs.push("graph dimension belongs to producer-ambiguous alone " + u.subject);
+          if (u.dimension !== undefined) inSet(u.dimension, ["version", "publication-status"], "unknown dimension " + u.subject);
+          // releaseUnits[] is the planner's observation, never a fallback: a version-disputed producer omits producedVersion on its own row
+          if (u.dimension === "version" && (g.packages ?? []).every(p2 => p2.producers.every(pr => pr.repo + "/" + p2.packageId !== u.subject || "producedVersion" in pr))) errs.push("graph a version-disputed producer must omit producedVersion " + u.subject);
+        }
         for (const p2 of g.packages ?? []) if (p2.boundary === "unknown" && (g.dependencies ?? []).some(e => e.to.packageId === p2.packageId) && !(g.unknowns ?? []).some(u => u.kind === "producer-unknown" && u.subject === p2.packageId)) errs.push("graph an unknown-boundary package reached by an edge must carry producer-unknown " + p2.packageId);
         for (const pr of (g.packages ?? []).flatMap(p2 => p2.producers)) { const subject = pr.repo + "/" + (g.packages.find(p2 => p2.producers.includes(pr))?.packageId); if (pr.packDependencyEvidence.status === "unknown" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-unevidenced" && u.subject === subject)) errs.push("graph unknown pack evidence must carry its unknown " + subject); if (pr.packDependencyEvidence.status === "partial" && !(g.unknowns ?? []).some(u => u.kind === "pack-dependency-partial" && u.subject === subject)) errs.push("graph partial pack evidence must carry its unknown " + subject); }
                 // (d) cross-checks against the fixture's OWN inputs, re-derived here independent of ua: every

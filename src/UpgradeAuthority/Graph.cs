@@ -1200,29 +1200,32 @@ public static class Graph
         return arr;
     }
 
-    // ---- unknowns[] — every place the document declines to conclude ----
+    // ---- unknowns[] — every place the document declines to conclude. kind + subject are what a
+    // consumer reads; detail is prose for a human. producer-ambiguous carries one more member,
+    // dimension, because the two things that can disagree call for different holds and a consumer
+    // must not have to parse prose to tell them apart. ----
     static readonly string[] UnknownKinds = { "structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial" };
 
     static GArr BuildUnknowns(State st)
     {
         var e = st.E;
-        var list = new List<(string Kind, string Subject, string Detail)>();
+        var list = new List<(string Kind, string Subject, string? Dimension, string Detail)>();
 
         foreach (var repo in st.RepoIds)
         {
             var structure = e.StructureView.GetValueOrDefault(repo);
             var scan = st.Coverage.GetValueOrDefault(repo);
             if (structure is null)
-                list.Add(("structure-absent", repo, "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"));
+                list.Add(("structure-absent", repo, null, "no project or solution evidence - structure membership, per-project frameworks and closure attribution are unknown for this repo"));
             if (structure is { Solutions.Count: > 0 } s)
-                list.Add(("solution-membership", repo, $"{s.Solutions.Count} solution(s) declared ({string.Join(", ", s.Solutions)}); project-to-solution membership is not evidenced by the scanner - the inventory is build-scope information only"));
-            if (st.ClosureWhy.GetValueOrDefault(repo) is { } why) list.Add(("closure-coverage", repo, why)); // set by the same per-repo pass repos[] ran — the two can never disagree
+                list.Add(("solution-membership", repo, null, $"{s.Solutions.Count} solution(s) declared ({string.Join(", ", s.Solutions)}); project-to-solution membership is not evidenced by the scanner - the inventory is build-scope information only"));
+            if (st.ClosureWhy.GetValueOrDefault(repo) is { } why) list.Add(("closure-coverage", repo, null, why)); // set by the same per-repo pass repos[] ran — the two can never disagree
             if (scan is null)
-                list.Add(("scan-coverage", repo, "no scan-coverage record exists for this repo - an observed edge still counts, an absent one proves nothing"));
+                list.Add(("scan-coverage", repo, null, "no scan-coverage record exists for this repo - an observed edge still counts, an absent one proves nothing"));
             else if (scan.Status != "complete")
                 // records of one repository that disagree are named as disagreeing: the reader is told
                 // that the status beside it is the least favorable of several, not the only one
-                list.Add(("scan-coverage", repo, (scan.Disagree
+                list.Add(("scan-coverage", repo, null, (scan.Disagree
                     ? $"scan coverage records disagree for this repo ({string.Join(", ", scan.Statuses.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))}) over {scan.Records} record(s) - the least favorable is reported and every gap is kept: {scan.Gaps.Count} package-relevant gap(s)"
                     : $"scan coverage records {scan.Gaps.Count} package-relevant gap(s)") + " - an observed edge still counts, an absent one proves nothing"));
         }
@@ -1232,35 +1235,38 @@ public static class Graph
         {
             var repos = byPackage[id].Select(k => k.Repo).OrderBy(x => x, StringComparer.Ordinal).ToList();
             if (repos.Count >= 2)
-                list.Add(("producer-contradiction", SpellingOf(st, id), $"{repos.Count} repos claim this package ({string.Join(", ", repos)}) - every row is listed and nothing is chosen"));
+                list.Add(("producer-contradiction", SpellingOf(st, id), null, $"{repos.Count} repos claim this package ({string.Join(", ", repos)}) - every row is listed and nothing is chosen"));
         }
         foreach (var (repo, pkg) in st.Producers)
         {
             var f = st.Facts[Pk2(repo, pkg)];
             var subject = repo + "/" + f.Spelling;
             if (f.VersionAmbiguous)
-                list.Add(("producer-ambiguous", subject, $"the rows for this producer disagree on version ({string.Join(", ", f.Versions)}) - producedVersion is omitted, never guessed"));
+                list.Add(("producer-ambiguous", subject, "version", $"the rows for this producer disagree on version ({string.Join(", ", f.Versions)}) - producedVersion is omitted, never guessed"));
             if (f.StatusAmbiguous)
-                list.Add(("producer-ambiguous", subject, $"the rows for this producer disagree on publication status ({string.Join(", ", f.Statuses)}) - status reads unknown, never guessed"));
+                list.Add(("producer-ambiguous", subject, "publication-status", $"the rows for this producer disagree on publication status ({string.Join(", ", f.Statuses)}) - status reads unknown, never guessed"));
             const string Siblings = "the dependency of this package on its siblings is unknown, not none";
             if (f.PackStatus == "unknown")
-                list.Add(("pack-dependency-unevidenced", subject, f.UnknownProjects.Count > 0 && f.UnknownProjects.Count < CountAttributed(st, repo, pkg)
+                list.Add(("pack-dependency-unevidenced", subject, null, f.UnknownProjects.Count > 0 && f.UnknownProjects.Count < CountAttributed(st, repo, pkg)
                     ? $"{f.UnknownProjects.Count} producing project(s) carry no pack-dependency evidence ({string.Join(", ", f.UnknownProjects.OrderBy(x => x, StringComparer.Ordinal))}) - {Siblings}"
                     : "no claim names a producing project with pack-dependency evidence - " + Siblings));
             if (f.PackStatus == "partial")
-                list.Add(("pack-dependency-partial", subject, $"pack-dependency evidence is partial - {f.Unresolved} reference(s) not attributed to a produced package and {f.Omitted} evidence row(s) or list entries bounded out by the scanner; the dependency set is incomplete"));
+                list.Add(("pack-dependency-partial", subject, null, $"pack-dependency evidence is partial - {f.Unresolved} reference(s) not attributed to a produced package and {f.Omitted} evidence row(s) or list entries bounded out by the scanner; the dependency set is incomplete"));
         }
         // consumed or referenced, produced nowhere, declared nowhere: no producer is known, none inferred
         foreach (var id in new SortedSet<string>(st.Consumed.Concat(st.Referenced), IgnoreCase))
             if (!st.Produced.Contains(id) && !st.Declared.Contains(id))
-                list.Add(("producer-unknown", SpellingOf(st, id), "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"));
+                list.Add(("producer-unknown", SpellingOf(st, id), null, "consumed or referenced, produced nowhere and declared nowhere in the evidence - no producer is known and none is inferred"));
 
         var arr = new GArr();
-        foreach (var u in list.OrderBy(u => Array.IndexOf(UnknownKinds, u.Kind)).ThenBy(u => u.Subject, StringComparer.Ordinal).ThenBy(u => u.Detail, StringComparer.Ordinal))
+        // §12: (kind order, subject, dimension, detail) — one ordinal key. dimension sits between the
+        // subject and the prose: it is what a consumer reads instead of the prose
+        foreach (var u in list.OrderBy(u => Array.IndexOf(UnknownKinds, u.Kind)).ThenBy(u => u.Subject, StringComparer.Ordinal).ThenBy(u => u.Dimension ?? "", StringComparer.Ordinal).ThenBy(u => u.Detail, StringComparer.Ordinal))
         {
             var o = new GObj();
             o.Set("kind", u.Kind);
             o.Set("subject", u.Subject);
+            o.Opt("dimension", u.Dimension); // producer-ambiguous alone: WHAT disagrees — a consumer holds the case without parsing detail
             o.Set("detail", u.Detail);
             arr.Add(o);
         }

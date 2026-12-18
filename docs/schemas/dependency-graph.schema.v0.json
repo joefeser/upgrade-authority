@@ -1244,10 +1244,64 @@
         "subject": {
           "type": "string"
         },
+        "dimension": {
+          "enum": [
+            "version",
+            "publication-status"
+          ],
+          "description": "producer-ambiguous alone — WHAT disagrees, as a member a consumer reads instead of the prose. `version`: the fused rows or the claims for this producer name more than one version, so producedVersion is omitted. `publication-status`: the rows for this producer disagree on published / unpublished, so status reads unknown. Required when kind is producer-ambiguous and absent for every other kind."
+        },
         "detail": {
           "type": "string"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "producer-ambiguous"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "dimension"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "structure-absent",
+                  "solution-membership",
+                  "closure-coverage",
+                  "scan-coverage",
+                  "producer-contradiction",
+                  "producer-unknown",
+                  "pack-dependency-unevidenced",
+                  "pack-dependency-partial"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "dimension"
+              ]
+            }
+          }
+        }
+      ]
     }
   }
 }
