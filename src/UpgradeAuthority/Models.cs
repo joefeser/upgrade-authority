@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace UpgradeAuthority;
@@ -10,6 +11,57 @@ public sealed class ProducerEvidence
     [JsonPropertyName("source")] public string Source { get; set; } = "";
     [JsonPropertyName("externalPackages")] public List<ExternalPackage> ExternalPackages { get; set; } = new();
     [JsonPropertyName("producers")] public List<ProducerEntry> Producers { get; set; } = new();
+    // dependency-graph v0 §13A: one row per scan-sourced producer claim, as the scanner emitted it,
+    // BEFORE fusion. Null (key absent) on every fixture that has no scan claim — the file keeps its
+    // bytes. The planner, registry, drift, audit and the upgrade-plan layer never read it.
+    [JsonPropertyName("claims")] public List<ProducerClaim>? Claims { get; set; }
+}
+
+// A scan claim before fusion: fusion collapses claims (operator > ci > project) and only the
+// project claim carries pack-dependency structure — collapsed entries cannot carry it losslessly.
+// The pack-dependency family passes through under the scanner's own names (SPEC-019 §4 precedent:
+// upstream evidence is never renamed or rewritten); upstream writes every property as a string, so
+// ingest parses the counts and the joined list and the rest stays verbatim.
+public sealed class ProducerClaim
+{
+    [JsonPropertyName("repo")] public string Repo { get; set; } = "";
+    [JsonPropertyName("packageId")] public string PackageId { get; set; } = "";
+    [JsonPropertyName("claimProvenance")] public string ClaimProvenance { get; set; } = ""; // ci-defined | project-declared
+    [JsonPropertyName("version")] public string? Version { get; set; } // the claim's own version; absent = unevidenced (a template the scan could not resolve)
+    [JsonPropertyName("extractorVersion")] public string? ExtractorVersion { get; set; }
+    [JsonPropertyName("projectPath")] public string? ProjectPath { get; set; }
+    [JsonPropertyName("workflowPath")] public string? WorkflowPath { get; set; }
+    [JsonPropertyName("packageIdProvenance")] public string? PackageIdProvenance { get; set; }
+    [JsonPropertyName("packageIdSource")] public string? PackageIdSource { get; set; }
+    [JsonPropertyName("packSignals")] public string? PackSignals { get; set; }
+    [JsonPropertyName("packDependencies")] public List<string>? PackDependencies { get; set; }
+    [JsonPropertyName("packDependenciesTruncated")] public bool? PackDependenciesTruncated { get; set; }
+    [JsonPropertyName("packDependenciesOmittedCount")] public int? PackDependenciesOmittedCount { get; set; }
+    [JsonPropertyName("packDependencyEvidence")] public List<PackDependencyEvidenceRow>? PackDependencyEvidence { get; set; }
+    [JsonPropertyName("packDependencyCount")] public int? PackDependencyCount { get; set; }
+    [JsonPropertyName("packDependencyUnresolvedCount")] public int? PackDependencyUnresolvedCount { get; set; }
+    [JsonPropertyName("packDependencyEvidenceCount")] public int? PackDependencyEvidenceCount { get; set; }
+    [JsonPropertyName("packDependencyEvidenceOmittedCount")] public int? PackDependencyEvidenceOmittedCount { get; set; }
+    [JsonPropertyName("packDependencyReferenceOmittedCount")] public int? PackDependencyReferenceOmittedCount { get; set; }
+    [JsonPropertyName("packDependencyCoverage")] public string? PackDependencyCoverage { get; set; }
+    // lossless round-trip: a member this model does not name (a newer scanner's, a sidecar's own)
+    // survives the re-serialize instead of being edited away — operator entries are never edited
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+}
+
+// The scanner's evidence row, member names VERBATIM (upstream serializes a C# record with no naming
+// policy: Line, IncludeHash, TargetProjectPath, PackageId, PackageIdSource, PackageIdProvenance,
+// TargetStartLine, TargetEndLine). A row with no PackageId is an unattributed reference.
+public sealed class PackDependencyEvidenceRow
+{
+    public int? Line { get; set; }
+    public string? IncludeHash { get; set; }
+    public string? TargetProjectPath { get; set; }
+    public string? PackageId { get; set; }
+    public string? PackageIdSource { get; set; }
+    public string? PackageIdProvenance { get; set; }
+    public int? TargetStartLine { get; set; }
+    public int? TargetEndLine { get; set; }
 }
 
 public sealed class ExternalPackage
@@ -164,6 +216,35 @@ public sealed class LockRow
     // SPEC-019 §4: deps.json rows carry their reserved upstream placeholders verbatim —
     // lockfile rows never set it. Joins row identity (SameRow compares it).
     [JsonPropertyName("provenance")] public RowProvenance? Provenance { get; set; }
+    // dependency-graph v0 §13C: the upstream lockfile entry's child COUNT (dependencyCount, emitted
+    // only when > 0). It is what separates "no children" from "children were bounded out of the
+    // fact" — upstream omits dependencyNames when the joined list exceeds its bound. Pass-through
+    // detail: the planner never reads it, and it deliberately does NOT join row identity (SPEC-007's
+    // SameRow is untouched — loader semantics do not move for a field no planner rule consumes).
+    [JsonPropertyName("dependencyCount")] public int? DependencyCount { get; set; }
+}
+
+// dependency-graph v0 §13B: the repo-structure channel — projects from ProjectDeclared facts,
+// each project's own frameworks from TargetFrameworkDeclared facts, solutions from
+// SolutionDeclared facts. An inventory only: NO project-to-solution membership is evidenced
+// upstream, so none is carried. Written when a scan holds any of them; absent otherwise.
+public sealed class RepoStructureFile
+{
+    [JsonPropertyName("schemaVersion")] public string SchemaVersion { get; set; } = "repo-structure.v0";
+    [JsonPropertyName("repos")] public List<RepoStructureRepo> Repos { get; set; } = new();
+}
+
+public sealed class RepoStructureRepo
+{
+    [JsonPropertyName("repo")] public string Repo { get; set; } = "";
+    [JsonPropertyName("solutions")] public List<string> Solutions { get; set; } = new();
+    [JsonPropertyName("projects")] public List<RepoStructureProject> Projects { get; set; } = new();
+}
+
+public sealed class RepoStructureProject
+{
+    [JsonPropertyName("path")] public string Path { get; set; } = "";
+    [JsonPropertyName("tfms")] public List<string> Tfms { get; set; } = new();
 }
 
 public sealed class RowProvenance

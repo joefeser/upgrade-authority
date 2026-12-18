@@ -23,5 +23,41 @@
       "evidenceNote": "tracemap PackageProduced (.github/workflows/pack.yml)",
       "provenance": "ci-defined"
     }
+  ],
+  "claims": [
+    {
+      "repo": "both",
+      "packageId": "Contoso.Core",
+      "claimProvenance": "ci-defined",
+      "version": "9.9.9",
+      "extractorVersion": "ci-workflow/0.1.0",
+      "projectPath": "src/Core.csproj",
+      "workflowPath": ".github/workflows/pack.yml"
+    },
+    {
+      "repo": "both",
+      "packageId": "Contoso.Core",
+      "claimProvenance": "project-declared",
+      "version": "1.0.0",
+      "extractorVersion": "project-file/0.3.0",
+      "projectPath": "src/Core.csproj"
+    },
+    {
+      "repo": "pure-ci",
+      "packageId": "Contoso.Sample",
+      "claimProvenance": "ci-defined",
+      "version": "0.1.0",
+      "extractorVersion": "ci-workflow/0.1.0",
+      "projectPath": "src/Sample.csproj",
+      "workflowPath": ".github/workflows/pack.yml"
+    },
+    {
+      "repo": "vers",
+      "packageId": "Contoso.Templated",
+      "claimProvenance": "ci-defined",
+      "extractorVersion": "ci-workflow/0.1.0",
+      "projectPath": "src/Sample.csproj",
+      "workflowPath": ".github/workflows/pack.yml"
+    }
   ]
 }

@@ -24,6 +24,10 @@ public static class Ingest
         [JsonPropertyName("evidenceTier")] public string? EvidenceTier { get; set; }
         [JsonPropertyName("evidence")] public TmEvidence? Evidence { get; set; }
         [JsonPropertyName("properties")] public Dictionary<string, JsonElement>? Properties { get; set; }
+        // dependency-graph v0 §13: the fact's own project path (FactFactory's projectPath argument).
+        // JsonElement, not string: a fact carrying a non-string value must read as ABSENT here, exactly
+        // as it did before this field existed — a new reader may not turn an ignored oddity into a crash.
+        [JsonPropertyName("projectPath")] public JsonElement? ProjectPath { get; set; }
     }
 
     sealed class TmEvidence
@@ -31,6 +35,7 @@ public static class Ingest
         [JsonPropertyName("filePath")] public string? FilePath { get; set; }
         [JsonPropertyName("startLine")] public int? StartLine { get; set; }
         [JsonPropertyName("endLine")] public int? EndLine { get; set; }
+        [JsonPropertyName("extractorVersion")] public JsonElement? ExtractorVersion { get; set; } // which scanner version read the fact (e.g. project-file/0.4.2) — JsonElement for the same reason as TmFact.ProjectPath
     }
 
     sealed class TmManifest
@@ -246,6 +251,17 @@ public static class Ingest
         // (TargetFramework/TargetFrameworks split on ';') — the TFM channel for estates without
         // lockfiles or indexed build output (a csproj PackageReference names no framework).
         var repoFrameworks = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        // ---- repo structure (dependency-graph v0 §13B) ----
+        // ProjectDeclared gives the project inventory, TargetFrameworkDeclared each project's own
+        // frameworks (its projectPath), SolutionDeclared the solution FILES. An inventory only: the
+        // scanner evidences no project-to-solution membership, so none is written — the graph reports
+        // that membership as unknown rather than letting a solution file imply a build group.
+        var structure = new Dictionary<string, (SortedSet<string> Solutions, SortedDictionary<string, SortedSet<string>> Projects)>(StringComparer.Ordinal);
+        SortedSet<string> StructureProject(string repoKey, string projectPath)
+        {
+            if (!structure.TryGetValue(repoKey, out var s)) structure[repoKey] = s = (new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+            return s.Projects.TryGetValue(projectPath, out var tfms) ? tfms : s.Projects[projectPath] = new(StringComparer.OrdinalIgnoreCase);
+        }
         var deferredUnevidenced = new List<(string Repo, string Pkg, string FactId)>(); // resolved after the CPM pin correlation — see the gap-deferral note in the loop
         foreach (var (f, manifest, dir) in allFacts)
         {
@@ -261,6 +277,29 @@ public static class Ingest
                     if (!repoFrameworks.TryGetValue(fwKey, out var fwSet)) repoFrameworks[fwKey] = fwSet = new(StringComparer.OrdinalIgnoreCase);
                     foreach (var piece in tfm2.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                         fwSet.Add(piece);
+                    // per PROJECT when the fact names one (it always carries the project's path as
+                    // its span): a framework no project is attributed to stays repo-level only
+                    var fwProject = TextEl(f.ProjectPath) ?? f.Evidence?.FilePath;
+                    if (!string.IsNullOrWhiteSpace(fwProject))
+                        foreach (var piece in tfm2.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            StructureProject(fwKey, fwProject).Add(piece);
+                }
+                continue;
+            }
+            if (f.FactType == "ProjectDeclared")
+            {
+                var pj = Prop(f, "path") ?? TextEl(f.ProjectPath) ?? f.Evidence?.FilePath;
+                if (!string.IsNullOrWhiteSpace(pj)) StructureProject(RepoKey(f, manifest), pj); // present with no framework yet: a project that declared none that was evidenced
+                continue;
+            }
+            if (f.FactType == "SolutionDeclared")
+            {
+                var sln = Prop(f, "path") ?? f.Evidence?.FilePath;
+                if (!string.IsNullOrWhiteSpace(sln))
+                {
+                    var slnKey = RepoKey(f, manifest);
+                    if (!structure.TryGetValue(slnKey, out var slnRepo)) structure[slnKey] = slnRepo = (new(StringComparer.Ordinal), new(StringComparer.Ordinal));
+                    slnRepo.Solutions.Add(sln);
                 }
                 continue;
             }
@@ -428,6 +467,13 @@ public static class Ingest
                         BuildCommitSha = Prop(f, "buildCommitSha") ?? "unknown",
                     }
                     : null,
+                // dependency-graph v0 §13C: upstream emits a lockfile entry's child count only when it
+                // is above zero — absent means zero there. It is what lets the graph tell "no children"
+                // from "children were bounded out of the fact" (upstream then omits dependencyNames).
+                // deps.json rows state no child detail at all: null.
+                DependencyCount = factKind == "packages.lock.json"
+                    ? (int.TryParse(Prop(f, "dependencyCount"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var depCount) ? depCount : 0)
+                    : null,
             };
             if (!lockfiles.TryGetValue(key, out var rows)) lockfiles[key] = rows = new();
             // Row identity = (lockfile, tfm, packageId). Cross-lockfile/cross-TFM disagreement is legal
@@ -543,6 +589,7 @@ public static class Ingest
         // added only when the sidecar doesn't already claim that (repo, package). publicationStatus
         // is unknown from a declaration (no publish proof) — never invented.
         var producedProducers = new List<ProducerEntry>();
+        var producerClaims = new List<ProducerClaim>(); // dependency-graph v0 §13A: the pre-fusion rows
         foreach (var (f, manifest, dir) in allFacts)
         {
             if (f.FactType != "PackageProduced") continue;
@@ -577,7 +624,24 @@ public static class Ingest
                 ? (Prop(f, "workflowPath") ?? Prop(f, "projectPath") ?? f.Evidence?.FilePath ?? "") // the workflow IS the source; projectPath may be absent by the reviewed disposition
                 : (Prop(f, "projectPath") ?? f.Evidence?.FilePath ?? "");
             producedProducers.Add(new ProducerEntry { Repo = key, PackageId = pkg!, ProducedVersion = string.IsNullOrEmpty(pv) ? null : pv, EvidenceNote = $"tracemap PackageProduced ({srcName})", Provenance = ciDefined ? "ci-defined" : "project-declared" }); // SPEC-020 §2: recorded at fusion, never reconstructed
+            // dependency-graph v0 §13A: the same claim BEFORE fusion, with the producer structure the
+            // collapsed entry cannot hold (project, workflow, identity tiers, pack-dependency evidence).
+            // The claim is fused into the entry above either way; a malformed value drops only this row.
+            if (!TryProducerClaim(f, key, pkg!, pv, ciDefined, out var claimRow, out var claimWhy))
+            {
+                ingestGaps.Add($"skipped producer claim for PackageProduced fact {f.FactId} in {key}: {claimWhy} — {Esc(pkg!)} (the producer entry is unaffected; only its pre-fusion row is dropped)");
+            }
+            else producerClaims.Add(claimRow!);
         }
+        // file order: a function of identity and claim shape, never of fact order — and TOTAL: every
+        // row survives (nothing is deduped away as the fused entries are), so the raw repo spelling
+        // breaks the last tie between spellings that normalize alike (R-dup and R-dup/)
+        int ClaimRank(ProducerClaim c) => c.ClaimProvenance == "ci-defined" ? 0 : 1;
+        producerClaims = producerClaims
+            .OrderBy(c => NormBasic(c.Repo), StringComparer.Ordinal).ThenBy(c => c.PackageId, StringComparer.Ordinal).ThenBy(ClaimRank)
+            .ThenBy(c => c.ProjectPath ?? "", StringComparer.Ordinal).ThenBy(c => c.WorkflowPath ?? "", StringComparer.Ordinal)
+            .ThenBy(c => c.ExtractorVersion ?? "", StringComparer.Ordinal).ThenBy(c => c.Version ?? "", StringComparer.Ordinal)
+            .ThenBy(c => c.Repo, StringComparer.Ordinal).ToList();
 
         // PR5 Baz round 2: scan-vs-scan duplicates are NOT sidecar overrides — dedup BEFORE the merge so
         // every duplicate the merge loop sees is genuinely cross-source. Identical declarations collapse
@@ -779,10 +843,27 @@ public static class Ingest
                 }, WriteOpts).ReplaceLineEndings("\n"));
         }
 
+        // the repo-structure channel (dependency-graph v0 §13B): written only when a scan evidenced a
+        // project or a solution — same conditional shape as the channels above it
+        if (structure.Count > 0)
+        {
+            File.WriteAllText(Path.Combine(inputDir, "repo-structure.v0.json"), JsonSerializer.Serialize(
+                new RepoStructureFile
+                {
+                    Repos = structure.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                        .Select(kv => new RepoStructureRepo
+                        {
+                            Repo = kv.Key,
+                            Solutions = kv.Value.Solutions.ToList(),
+                            Projects = kv.Value.Projects.Select(p => new RepoStructureProject { Path = p.Key, Tfms = p.Value.OrderBy(t => t, StringComparer.Ordinal).ToList() }).ToList(),
+                        }).ToList(),
+                }, WriteOpts).ReplaceLineEndings("\n"));
+        }
+
         // Sidecars (validated)
         var producerSource = producerPath ?? (scanDirs.Length == 1 ? FindSidecar(scanDirs, "producer-evidence.v0.json") : null); // multi-dir: never auto-discover (SPEC-011 §3) — scan-discovered producers + explicit flag are the only sources
         var pResult = CopyValidatedProducer(producerSource,
-            Path.Combine(inputDir, "producer-evidence.v0.json"), "producer-evidence.v0", ingestGaps, producedProducers);
+            Path.Combine(inputDir, "producer-evidence.v0.json"), "producer-evidence.v0", ingestGaps, producedProducers, producerClaims);
         if (pResult != 0) return pResult;
         var oResult = CopyValidated(ownershipPath ?? FindSidecar(scanDirs, "ownership.v0.json"),
             Path.Combine(inputDir, "ownership.v0.json"), "ownership.v0", ingestGaps);
@@ -934,6 +1015,123 @@ public static class Ingest
         return null;
     }
 
+    // A JsonElement-typed fact member as text: null/absent/JSON-null read null; a non-string value is
+    // simply not text — it reads absent, exactly as it did before the member was read at all (a new
+    // reader may not turn an ignored oddity into a crash).
+    static string? TextEl(JsonElement? e) => e is null || e.Value.ValueKind != JsonValueKind.String ? null : e.Value.GetString();
+
+    // ---- dependency-graph v0 §13A: the pre-fusion producer claim ----
+    // Every property is read typed: upstream writes them all as strings, so the counts parse and the
+    // evidence array parses out of its JSON string. A value that is present and malformed fails the
+    // WHOLE row with the reason — never a partial row (a producer built on a half-read property would
+    // state an evidence status the scanner never gave). Null and absent read the same: unevidenced.
+    static bool TryProducerClaim(TmFact f, string key, string pkg, string? version, bool ciDefined, out ProducerClaim? claim, out string why)
+    {
+        claim = null; why = "";
+        var props = f.Properties ?? new Dictionary<string, JsonElement>();
+        (bool Ok, string? Value) Str(string name)
+        {
+            if (!props.TryGetValue(name, out var v) || v.ValueKind == JsonValueKind.Null) return (true, null);
+            if (v.ValueKind != JsonValueKind.String) return (false, null);
+            var s = v.GetString();
+            return (true, string.IsNullOrEmpty(s) ? null : s);
+        }
+        (bool Ok, int? Value) Count(string name)
+        {
+            var (ok, s) = Str(name);
+            if (!ok || s is null) return (ok, null);
+            return int.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? (true, n) : (false, null); // None: a non-negative integer, never a sign, a fraction or a blank
+        }
+        (bool Ok, bool? Value) Flag(string name)
+        {
+            if (!props.TryGetValue(name, out var v) || v.ValueKind == JsonValueKind.Null) return (true, null);
+            if (v.ValueKind == JsonValueKind.True) return (true, true);
+            if (v.ValueKind == JsonValueKind.False) return (true, false);
+            if (v.ValueKind == JsonValueKind.String && bool.TryParse(v.GetString(), out var b)) return (true, b);
+            return (false, null);
+        }
+        string Bad(string name) => $"malformed value for '{name}'";
+
+        List<PackDependencyEvidenceRow>? rows = null;
+        if (props.TryGetValue("packDependencyEvidence", out var pe) && pe.ValueKind != JsonValueKind.Null)
+        {
+            JsonElement arr;
+            if (pe.ValueKind == JsonValueKind.String) // the scanner's shape: a JSON array serialized into a string property
+            {
+                try { using var d = JsonDocument.Parse(pe.GetString()!); arr = d.RootElement.Clone(); }
+                catch (JsonException) { why = Bad("packDependencyEvidence") + " (not JSON)"; return false; }
+            }
+            else arr = pe.Clone();
+            if (arr.ValueKind != JsonValueKind.Array) { why = Bad("packDependencyEvidence") + " (evidence that is not an array)"; return false; }
+            rows = new List<PackDependencyEvidenceRow>();
+            foreach (var el in arr.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) { why = Bad("packDependencyEvidence") + " (a row that is not an object)"; return false; }
+                // member names are the scanner's own, matched exactly (upstream serializes a C# record)
+                (bool Ok, int? Value) RowInt(string name)
+                {
+                    if (!el.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return (true, null);
+                    if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n)) return (true, n);
+                    if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var m)) return (true, m);
+                    return (false, null);
+                }
+                (bool Ok, string? Value) RowStr(string name)
+                {
+                    if (!el.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return (true, null);
+                    return v.ValueKind == JsonValueKind.String ? (true, v.GetString()) : (false, null);
+                }
+                var (okL, line) = RowInt("Line"); var (okIh, includeHash) = RowStr("IncludeHash");
+                var (okTp, targetProject) = RowStr("TargetProjectPath"); var (okPi, rowPackage) = RowStr("PackageId");
+                var (okPs, rowPackageSource) = RowStr("PackageIdSource"); var (okPp, rowPackageProvenance) = RowStr("PackageIdProvenance");
+                var (okTs, targetStart) = RowInt("TargetStartLine"); var (okTe, targetEnd) = RowInt("TargetEndLine");
+                if (!okL || !okIh || !okTp || !okPi || !okPs || !okPp || !okTs || !okTe) { why = Bad("packDependencyEvidence") + " (a member of the wrong type)"; return false; }
+                if ((line is { } l1 && l1 < 1) || (targetStart is { } s1 && s1 < 1) || (targetEnd is { } e1 && e1 < 1)) { why = Bad("packDependencyEvidence") + " (a line below 1)"; return false; }
+                rows.Add(new PackDependencyEvidenceRow { Line = line, IncludeHash = includeHash, TargetProjectPath = targetProject, PackageId = rowPackage, PackageIdSource = rowPackageSource, PackageIdProvenance = rowPackageProvenance, TargetStartLine = targetStart, TargetEndLine = targetEnd });
+            }
+        }
+
+        string? extractorVersion = null;
+        if (f.Evidence?.ExtractorVersion is { } ev && ev.ValueKind != JsonValueKind.Null)
+        {
+            if (ev.ValueKind != JsonValueKind.String) { why = Bad("evidence.extractorVersion"); return false; }
+            extractorVersion = ev.GetString();
+            if (string.IsNullOrEmpty(extractorVersion)) extractorVersion = null;
+        }
+        var (okPpth, projectPath) = Str("projectPath"); if (!okPpth) { why = Bad("projectPath"); return false; }
+        projectPath ??= TextEl(f.ProjectPath);
+        var (okWp, workflowPath) = Str("workflowPath"); if (!okWp) { why = Bad("workflowPath"); return false; }
+        var (okPip, packageIdProvenance) = Str("packageIdProvenance"); if (!okPip) { why = Bad("packageIdProvenance"); return false; }
+        var (okPis, packageIdSource) = Str("packageIdSource"); if (!okPis) { why = Bad("packageIdSource"); return false; }
+        var (okPsig, packSignals) = Str("packSignals"); if (!okPsig) { why = Bad("packSignals"); return false; }
+        var (okPd, packDeps) = Str("packDependencies"); if (!okPd) { why = Bad("packDependencies"); return false; }
+        var (okTr, truncated) = Flag("packDependenciesTruncated"); if (!okTr) { why = Bad("packDependenciesTruncated"); return false; }
+        var (okLo, listOmitted) = Count("packDependenciesOmittedCount"); if (!okLo) { why = Bad("packDependenciesOmittedCount"); return false; }
+        var (okDc, depCount) = Count("packDependencyCount"); if (!okDc) { why = Bad("packDependencyCount"); return false; }
+        var (okDu, unresolved) = Count("packDependencyUnresolvedCount"); if (!okDu) { why = Bad("packDependencyUnresolvedCount"); return false; }
+        var (okEc, evidenceCount) = Count("packDependencyEvidenceCount"); if (!okEc) { why = Bad("packDependencyEvidenceCount"); return false; }
+        var (okEo, evidenceOmitted) = Count("packDependencyEvidenceOmittedCount"); if (!okEo) { why = Bad("packDependencyEvidenceOmittedCount"); return false; }
+        var (okRo, referenceOmitted) = Count("packDependencyReferenceOmittedCount"); if (!okRo) { why = Bad("packDependencyReferenceOmittedCount"); return false; }
+        var (okCov, coverage) = Str("packDependencyCoverage");
+        if (!okCov) { why = Bad("packDependencyCoverage"); return false; }
+        if (coverage is not null && coverage != "partial") { why = Bad("packDependencyCoverage") + $" (unknown value '{Esc(coverage)}')"; return false; }
+
+        claim = new ProducerClaim
+        {
+            Repo = key, PackageId = pkg, ClaimProvenance = ciDefined ? "ci-defined" : "project-declared",
+            Version = version, ExtractorVersion = extractorVersion,
+            ProjectPath = projectPath, WorkflowPath = workflowPath,
+            PackageIdProvenance = packageIdProvenance, PackageIdSource = packageIdSource, PackSignals = packSignals,
+            PackDependencies = packDeps is null ? null : packDeps.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            PackDependenciesTruncated = truncated, PackDependenciesOmittedCount = listOmitted,
+            PackDependencyEvidence = rows,
+            PackDependencyCount = depCount, PackDependencyUnresolvedCount = unresolved,
+            PackDependencyEvidenceCount = evidenceCount, PackDependencyEvidenceOmittedCount = evidenceOmitted,
+            PackDependencyReferenceOmittedCount = referenceOmitted,
+            PackDependencyCoverage = coverage,
+        };
+        return true;
+    }
+
     // SPEC-007 helpers: row identity = (lockfile, tfm, packageId); canonical order for deterministic output.
     static string Ord(string? s) => s ?? "";
     // Names is object-typed: a string on the ingest path, a JsonElement when deserialized from a file.
@@ -979,7 +1177,7 @@ public static class Ingest
 
     // CopyValidated + scan-produced producer merge: sidecar wins on (repo, package); scan entries
     // append (ordinal by repo then package). Emitting is deterministic.
-    static int CopyValidatedProducer(string? src, string dst, string schemaVersion, List<string> gaps, List<ProducerEntry> produced)
+    static int CopyValidatedProducer(string? src, string dst, string schemaVersion, List<string> gaps, List<ProducerEntry> produced, List<ProducerClaim> claims)
     {
         var rc = CopyValidated(src, dst, schemaVersion, gaps);
         if (rc != 0) return rc;
@@ -987,6 +1185,11 @@ public static class Ingest
         try { existing = JsonSerializer.Deserialize<ProducerEvidence>(File.ReadAllText(dst), JsonOpts) ?? new ProducerEvidence(); }
         catch (JsonException) { return rc; } // placeholder written by CopyValidated — parseable by construction
         existing.Producers ??= new List<ProducerEntry>();
+        // dependency-graph v0 §13A: this run's scan claims ride beside the fused entries — they
+        // describe THIS run, so they replace any claims[] the sidecar carried from an earlier one
+        // (the entries themselves are preserved verbatim, as always). No scan claim ⇒ the key stays
+        // absent and every hand-written fixture keeps its bytes.
+        if (claims.Count > 0) existing.Claims = claims;
         // SPEC-020 §2: provenance recorded ONCE, here — EVERY entry the fused file carries gets the
         // stamp (sidecar ⇒ operator unless the in-band marker says scan-appended; an explicitly
         // recorded value wins). Stamping runs even when the scans found no producers, so only

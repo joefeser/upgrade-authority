@@ -28,6 +28,7 @@ public static class Manifest
         "lockfile-rows.v0.json", "lockfile-rows.v1.json", "lockfile-rows.v2.json",
         "scope.v0.json", "build-freshness.v0.json", "archived.v0.json",
         "repo-frameworks.v0.json", // the repo-frameworks channel: ingest writes it beside the lockfile channel; the upgrade-plan layer reads it
+        "repo-structure.v0.json", // the repo-structure channel (dependency-graph v0 §13B): project inventory, per-project frameworks, solution files — registered in the change that introduces it
     };
 
     public static (string? manifest, List<(string File, string Text)> waves, int rc) Run(string fixtureDir)

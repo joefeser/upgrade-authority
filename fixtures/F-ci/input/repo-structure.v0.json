@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "repo-structure.v0",
+  "repos": [
+    {
+      "repo": "both",
+      "solutions": [],
+      "projects": [
+        {
+          "path": "src/Core.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "pure-ci",
+      "solutions": [],
+      "projects": [
+        {
+          "path": "src/Sample.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ]
+    },
+    {
+      "repo": "vers",
+      "solutions": [],
+      "projects": [
+        {
+          "path": "src/Sample.csproj",
+          "tfms": [
+            "net10.0"
+          ]
+        }
+      ]
+    }
+  ]
+}

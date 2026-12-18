@@ -38,6 +38,9 @@ public sealed class Engine
     readonly Dictionary<string, ScanCoverage> _coverage = new();
     readonly Dictionary<(string Repo, string Pkg), string> _pubStatus = new();
     readonly Dictionary<string, (string Producer, string Pkg)> _dEdge = new();
+    // dependency-graph v0 §13B: the repo-structure channel, normalized under this engine's mirrors.
+    // READ-ONLY evidence for the graph — no planner rule consults it (every planner path is unchanged).
+    readonly Dictionary<string, RepoStructureRepo> _structure = new(StringComparer.Ordinal);
 
     static readonly Dictionary<string, string> _mirrors = new(); // alias -> canonical (declared in ownership.v0)
 
@@ -71,6 +74,33 @@ public sealed class Engine
     internal IReadOnlyList<ScanCoverage> CoverageView => _px.ScanCoverage;
     internal string RepoIdentity(string repo) => Norm(repo);
 
+    // dependency-graph v0 (docs/contracts/ua-dependency-graph-v0.md): the graph reads the same fused
+    // evidence the planner reads. Every member below is a read-only projection of state the engine
+    // already holds — none of them mutates anything, and no planner path calls them.
+    internal IReadOnlyList<ProducerClaim> ClaimsView => _pe.Claims ?? _noClaims;
+    static readonly List<ProducerClaim> _noClaims = new();
+    internal IReadOnlyDictionary<string, RepoStructureRepo> StructureView => _structure;
+    // the fused producer rows as the planner holds them: (repo normalized under this engine's mirrors, entry)
+    internal IReadOnlyList<(string Repo, ProducerEntry Entry)> ProducerRowsView => _producerRows;
+    internal string OwnershipOfRepo(string repo) => OwnershipOf(repo);
+    internal bool RepoIsArchived(string repo) => IsArchived(repo);
+    internal string PubStatusOfRow(string repo, string pkg) => PubStatusOf(repo, pkg);
+    internal List<string> ProducedPkgsOf(string repo) => ProducedOf(repo);
+    // the planner's PROOF gate, verbatim: a checked-in lockfile row always is; a deps.json row only
+    // under a fresh / fresh-by-build verdict with a manifest hash
+    internal bool RowIsProvable(string repo, LockRow r) => r.Provenance is null || (DepsFresh(repo) && !string.IsNullOrEmpty(r.Provenance.ManifestSha256));
+    // the build-freshness verdict the gate consulted: fresh | stale | none | fresh-by-build, or null
+    // when the fixture records none (conservative — the gate then proves nothing from deps.json)
+    internal string? BuildFreshnessOf(string repo) => _depsFreshness.TryGetValue(repo, out var f) ? f : null;
+    // the planner's own versioning evidence for one release unit (dominant group first)
+    internal List<(string Major, string Version, List<string> Pkgs)> VersionGroupsOf(string repo) => VersionGroups(repo);
+    // the scope echo plan.v1 carries (SPEC-017 §5) — null when the fixture has no scope input
+    internal PlanScope? ScopeEcho() => BuildScope();
+    // every repo the engine knows (producers, facts, ownership, coverage, lock repos) — the same set the campaign manifest snapshots
+    internal List<string> AllReposView() => AllRepos().ToList();
+    // natural compare in the planner's own order (release-unit package lists)
+    internal static int NaturalCompare(string? a, string? b) => new NaturalComparer().Compare(a, b);
+
     // SPEC-017 §5: the plan echoes the config — deduped, ordinal (permutation-stable); the config's
     // own order never reaches the plan. Null when there is no scope input (zero churn for existing fixtures).
     PlanScope? BuildScope() => _scope is null ? null : new PlanScope
@@ -90,7 +120,7 @@ public sealed class Engine
 
     static readonly List<(string Repo, string Pkg)> _noDeps = new();
 
-    public Engine(ProducerEvidence pe, OwnershipFile ow, PackageEvidence px, DeltaFile delta, List<LockfileRows> lockRepos, EstateScope? scope = null, BuildFreshnessFile? buildFreshness = null, bool hasDelta = true, ArchivedFile? archived = null)
+    public Engine(ProducerEvidence pe, OwnershipFile ow, PackageEvidence px, DeltaFile delta, List<LockfileRows> lockRepos, EstateScope? scope = null, BuildFreshnessFile? buildFreshness = null, bool hasDelta = true, ArchivedFile? archived = null, RepoStructureFile? structure = null)
     {
         if (hasDelta && delta.Changes.Count != 1)
             throw new UaException($"rejected: package-delta.v1 must contain exactly one change (found {delta.Changes.Count}); single-change planning only in V0 (SPEC-003 §1a)");
@@ -186,6 +216,19 @@ public sealed class Engine
         // evidence-kind provenance (SPEC-007 §5.6): one lockfile file per input, so one version for all repos in it
         if (lockRepos.Count > 0)
             _lockKind = lockRepos[0].SchemaVersion switch { "lockfile-rows.v1" => "lockfile-rows.v1", "lockfile-rows.v2" => "lockfile-rows.v2", _ => "lockfile-rows.v0" };
+        // dependency-graph v0 §13B: structure resolves through the same mirrors as every other repo
+        // key, so it loads after them. LAST in the constructor and touched by no planner rule — it
+        // is read-only evidence for `ua graph`, and every input above is normalized exactly as before.
+        foreach (var r in structure?.Repos ?? new List<RepoStructureRepo>())
+        {
+            if (r is null) continue; // LoadEngine rejects null entries before an engine exists
+            var sKey = Norm(r.Repo);
+            if (_structure.ContainsKey(sKey)) throw new UaException($"malformed input repo-structure.v0.json: duplicate repos[] entries after identity normalization ('{sKey}') — alias spellings of one repository must arrive as one merged entry, never two");
+            var sProjects = (r.Projects ?? new List<RepoStructureProject>()).Where(p => p is not null && !string.IsNullOrEmpty(p.Path))
+                .GroupBy(p => p.Path, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal) // LoadEngine rejects a repeated path inside one repo; the GroupBy only keeps a hand-built engine total
+                .Select(g => new RepoStructureProject { Path = g.Key, Tfms = g.SelectMany(p => p.Tfms ?? new List<string>()).Where(t => !string.IsNullOrEmpty(t)).Distinct(StringComparer.Ordinal).OrderBy(t => t, StringComparer.Ordinal).ToList() }).ToList();
+            _structure[sKey] = new RepoStructureRepo { Repo = sKey, Solutions = (r.Solutions ?? new List<string>()).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToList(), Projects = sProjects };
+        }
     }
 
     string Target => _c.PackageName;
