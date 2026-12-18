@@ -5721,7 +5721,9 @@ public static class Program
                     var rows = cc.GetProperty("projects").EnumerateArray().ToDictionary(p => p.GetProperty("path").GetString()!, p => p.GetProperty("status").GetString()!);
                     if (cc.GetProperty("status").GetString() != "unknown" || rows["src/core/Core.csproj"] != "unknown" || rows["src/Core/Core.csproj"] != "partial" || rows["src/Orphan/Orphan.csproj"] != "partial")
                         throw new Exception("a producing project the inventory does not list is a project with unknown coverage: " + cc.GetProperty("status").GetString() + " " + string.Join(", ", rows.Select(k => k.Key + "=" + k.Value)));
-                    if (!Unknown(g, "closure-coverage", "core").GetProperty("detail").GetString()!.Contains("src/core/Core.csproj")) throw new Exception("the coverage unknown names it");
+                    var why = Unknown(g, "closure-coverage", "core").GetProperty("detail").GetString()!;
+                    if (!why.Contains("src/core/Core.csproj")) throw new Exception("the coverage unknown names it");
+                    if (!why.Contains("differs only in case from src/Core/Core.csproj")) throw new Exception("and says for a human reader that the spelling differs from an inventoried project only in case: " + why);
                 }
                 SameEvidence(a, b);
             });

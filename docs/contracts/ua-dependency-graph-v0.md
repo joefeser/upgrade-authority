@@ -830,7 +830,9 @@ In neither case should an ordering establish readiness, or erase a gap, on confl
 - **Case-distinct project paths on a case-insensitive checkout.** Two spellings that differ only in
   case most likely denote one file there, but the graph is not told so and does not assume it: they
   are two projects, and a claim under the second spelling keeps its repository's closure coverage
-  `unknown`. An upstream fact giving each path one canonical spelling would remove this.
+  `unknown`. The `closure-coverage` unknown's detail says when a spelling differs from an
+  inventoried project only in case — prose for a human; a consumer reads the kind and the subject.
+  An upstream fact giving each path one canonical spelling would remove this.
 - **A claim with no fused producer row is not a package node.** `packages[].producers[]` is built
   from the fused producer rows; a claim naming an identity that has none is visible only as a
   coverage project of its repository. Real ingest adds the fused entry before it adds the claim

@@ -695,7 +695,15 @@ public static class Graph
         if (structure is null) { status = "unknown"; why = "closure coverage is unknown: the project inventory is not evidenced, so no closure source can be placed" + Tail; }
         else if (projects.Count == 0) { status = "unknown"; why = "closure coverage is unknown: no project is evidenced for this repo" + Tail; }
         else if (unattributable.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {unattributable.Count} closure source(s) match no single evidenced project ({string.Join(", ", unattributable)})" + Tail; }
-        else if (offInventory.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {offInventory.Count} producing project(s) named by claims match no evidenced inventory entry ({string.Join(", ", offInventory)}) - a project path is compared exactly, so a spelling that differs only in case is another project; whether both exist is not evidenced" + Tail; }
+        else if (offInventory.Count > 0)
+        {
+            // said for a human reader, never relied on: a spelling that differs from an inventoried
+            // project only in case most likely denotes the same file on a case-insensitive checkout —
+            // which is not evidenced, so it stays a second project and the coverage stays unknown
+            var inventoryPaths = structure!.Projects.Select(p2 => NormPath(p2.Path)).ToList();
+            var described = offInventory.Select(p2 => inventoryPaths.FirstOrDefault(x => string.Equals(x, p2, StringComparison.OrdinalIgnoreCase)) is { } near && near != p2 ? $"{p2} (differs only in case from {near})" : p2).ToList();
+            status = "unknown"; why = $"closure coverage is unknown: {offInventory.Count} producing project(s) named by claims match no evidenced inventory entry ({string.Join(", ", described)}) - a project path is compared exactly; whether both exist is not evidenced" + Tail;
+        }
         else if (unknownProjects.Count > 0) { status = "unknown"; why = $"closure coverage is unknown: {unknownProjects.Count} of {projects.Count} evidenced project(s) declare no framework, or hold a provable source that names none ({string.Join(", ", unknownProjects)})" + Tail; }
         else
         {
