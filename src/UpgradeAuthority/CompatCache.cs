@@ -66,9 +66,9 @@ public static class CompatCache
     {
         var s = raw.Trim();
         if (s.Equals("any", StringComparison.OrdinalIgnoreCase)) return ("any", "any");
-        var dotNetStandard = s.StartsWith(".NETStandard", StringComparison.OrdinalIgnoreCase) ? s[".NETStandard".Length..] : null;
-        var dotNetFramework = s.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) ? s[".NETFramework".Length..] : null;
-        var dotNetCoreApp = s.StartsWith(".NETCoreApp", StringComparison.OrdinalIgnoreCase) ? s[".NETCoreApp".Length..] : null;
+        var dotNetStandard = s.StartsWith(".NETStandard", StringComparison.OrdinalIgnoreCase) ? LongVersion(s[".NETStandard".Length..]) : null;
+        var dotNetFramework = s.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) ? LongVersion(s[".NETFramework".Length..]) : null;
+        var dotNetCoreApp = s.StartsWith(".NETCoreApp", StringComparison.OrdinalIgnoreCase) ? LongVersion(s[".NETCoreApp".Length..]) : null;
         if (dotNetStandard is not null && dotNetStandard.Length > 0) return ("netstandard" + dotNetStandard, "netstandard");
         if (dotNetFramework is not null && dotNetFramework.Length > 0) return ("net" + dotNetFramework.Replace(".", ""), "framework"); // 4.6.1 -> net461: LEGACY
         if (dotNetCoreApp is not null && dotNetCoreApp.Length > 0) return ("net" + dotNetCoreApp, "modern"); // 8.0 -> net8.0
@@ -81,6 +81,12 @@ public static class CompatCache
         }
         return (lower, "other"); // native, uap, wp...: not .NET asset evidence
     }
+
+    // the version part of a long name: ".NETFramework,Version=v4.7.2" (the comma spelling a
+    // nuspec group or a lockfile row may carry) -> "4.7.2"; ".NETFramework4.7.2" passes through.
+    // Without this the comma spelling used to fold into "net,Version=v472" — a string that has
+    // lost its kind and its dots and can never be matched again.
+    private static string LongVersion(string rest) => rest.StartsWith(",Version=v", StringComparison.OrdinalIgnoreCase) ? rest[",Version=v".Length..] : rest;
 
     // One parser for every .NET TFM spelling a CONSUMER or a package ASSET can carry — the
     // consumer side's counterpart of NormalizeTfm. The kind is read from the NAME, never

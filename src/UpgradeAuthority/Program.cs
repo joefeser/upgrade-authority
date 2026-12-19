@@ -5185,6 +5185,8 @@ public static class Program
             Table("net10.0-windows", true, "net10.0");
             Table("net8.0-windows10.0.19041.0", false, "net10.0");
             Table("net9.0", false, ".NETCoreApp,Version=v10.0");        // a runtime never runs a NEWER package framework
+            Table("net10.0", true, ".NETCoreApp,Version=v9.0");
+            Table("net8.0", true, ".NETStandard,Version=v2.0");
             Table("net11.0", true, "netstandard2.0");
             if (bad.Count > 0) throw new Exception($"{bad.Count} admission(s) wrong: " + string.Join("; ", bad));
             Console.WriteLine("ok   legacy-tfm-table (the consumer TFM is classified before any asset is compared: framework assets at-or-below, netstandard2.0 from 4.6.1, modern assets never; long NuGet spellings on both sides; an unclassifiable consumer is unknown; the modern table unchanged)");
@@ -5243,6 +5245,20 @@ public static class Program
             Ceiling(framework, "net40", "1.0.0");
             Ceiling(framework, "net35", null);
             Ceiling(framework, "net8.0", null);
+            // an asset group named in the comma spelling (a nuspec dependency group) is recorded in a readable short form
+            var commaFeed = Path.Combine(root, "comma-feed"); Directory.CreateDirectory(commaFeed);
+            using (var zip = System.IO.Compression.ZipFile.Open(Path.Combine(commaFeed, "contoso.comma.1.0.0.nupkg"), System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using var w = new StreamWriter(zip.CreateEntry("Contoso.Comma.nuspec").Open());
+                w.Write("<package><metadata><id>Contoso.Comma</id><version>1.0.0</version><dependencies><group targetFramework=\".NETCoreApp,Version=v8.0\" /><group targetFramework=\".NETFramework,Version=v4.7.2\" /></dependencies></metadata></package>");
+            }
+            var commaCache = Path.Combine(root, "comma-cache"); Directory.CreateDirectory(commaCache);
+            if (CompatCache.ProbeFolder(commaFeed, commaCache, null) != 0) throw new Exception("the comma-spelled nuspec package did not probe");
+            var comma = CompatCache.Load(commaCache, "Contoso.Comma")!.Versions.Single();
+            if (!comma.TargetFrameworks.SequenceEqual(["net472", "net8.0"])) bad.Add($"a comma-spelled asset group must be recorded as short forms (got [{string.Join(",", comma.TargetFrameworks)}])");
+            if (comma.SupportsNet8 != true) bad.Add($"a net8 asset spelled .NETCoreApp,Version=v8.0 must read supportsNet8 (got {comma.SupportsNet8})");
+            Ceiling(CompatCache.Load(commaCache, "Contoso.Comma")!, "net472", "1.0.0");
+            Ceiling(CompatCache.Load(commaCache, "Contoso.Comma")!, "net10.0", "1.0.0");
             // the modern positive controls, and the long NuGet consumer spelling
             Ceiling(modern, "net8.0", "13.0.2");
             Ceiling(modern, ".NETCoreApp,Version=v8.0", "13.0.2");

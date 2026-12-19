@@ -136,6 +136,13 @@ edit**. The row's `note` says which kind of "no" it is:
   empty peg-bounded set)` — no probed record carries TFM evidence yet, or a peg bound emptied a
   set that would otherwise have admitted.
 
+**Asset spellings.** When the probe records a dependency group named in the comma spelling
+(`.NETFramework,Version=v4.7.2`, `.NETCoreApp,Version=v8.0`), it now normalizes it to the short
+form (`net472`, `net8.0`). Before, that spelling folded into `net,Version=v…` — a string that
+has lost its kind and its dots. Such a record is unreadable on purpose (recovering it would
+guess the kind), so it reads as the third note above until its cache entry is deleted and
+re-probed.
+
 **For anything that consumes these reports:**
 
 1. `allowedMax` is null ⇒ there is nothing to apply. `compat-blocked`, `tfm-unknown` and
