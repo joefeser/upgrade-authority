@@ -49,11 +49,16 @@ public static class CompatCache
     }
 
     // TFM compatibility, V1 derivation table (pinned by selftest): a package TFM "netA[.B]"
-    // admits a repo TFM "netX[.Y]" when A <= X — runtimes run their own and OLDER package
+    // admits a MODERN repo TFM "netX[.Y]" when A <= X — runtimes run their own and OLDER package
     // frameworks (a net10-only package is invisible to a net8 repo; that IS the ceiling). Anything else (netstandard1.x, netcoreapp*, unknown shapes) is
     // NOT counted — an ancient package with only legacy assets stays undetermined and lands
     // in the onboarding path, never a guessed "compatible".
-    // TFM normalization: nuspec group names come in long form (.NETFramework4.6.1,
+    // THE CONSUMER RULE: the repo TFM is classified BEFORE any asset is compared with it
+    // (ParseTfm below). net472 is .NET Framework 4.7.2 — not "major 472" — so the modern
+    // table above never applies to it; a .NET Framework consumer is admitted by a framework
+    // asset at or below its own version, or by netstandard2.0 on 4.6.1 or later, and by
+    // nothing else. A consumer the parser cannot classify reads UNKNOWN (null).
+    // TFM normalization of ASSETS: nuspec group names come in long form (.NETFramework4.6.1,
     // .NETStandard2.0, .NETCoreApp8.0 — iText7's nuspec uses exactly that shape) and the short
     // forms hide a trap: net20/net462/net48 are .NET FRAMEWORK, not "net major 20" — a legacy
     // framework asset never admits a modern repo. Returns the canonical short form plus a kind.
@@ -77,11 +82,80 @@ public static class CompatCache
         return (lower, "other"); // native, uap, wp...: not .NET asset evidence
     }
 
+    // One parser for every .NET TFM spelling a CONSUMER or a package ASSET can carry — the
+    // consumer side's counterpart of NormalizeTfm. The kind is read from the NAME, never
+    // assumed from the digits: "net472" is .NET Framework 4.7.2 (the digits fold into
+    // major.minor[.patch]) and "net8.0" is .NET 8. The long NuGet spellings
+    // (.NETFramework,Version=v4.8 / .NETCoreApp,Version=v8.0 / .NETFramework4.8) name the kind
+    // outright; an OS or platform suffix (net8.0-windows) is not part of the version.
+    // null = not a .NET TFM this table can classify: .NET Core before 5, a netstandard
+    // consumer, uap/native, or a versionless modern spelling ("net10" — ambiguous with the
+    // old framework spelling). Such a consumer reads UNKNOWN: never a guessed admit.
+    internal static (string Kind, Version Version)? ParseTfm(string raw)
+    {
+        var s = raw.Trim();
+        string rest; string kind;
+        if (s.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase)) { rest = s[".NETFramework".Length..]; kind = "framework"; }
+        else if (s.StartsWith(".NETCoreApp", StringComparison.OrdinalIgnoreCase)) { rest = s[".NETCoreApp".Length..]; kind = "modern"; }
+        else if (s.StartsWith(".NETStandard", StringComparison.OrdinalIgnoreCase)) { rest = s[".NETStandard".Length..]; kind = "netstandard"; }
+        else if (s.StartsWith("netstandard", StringComparison.OrdinalIgnoreCase)) { rest = s["netstandard".Length..]; kind = "netstandard"; }
+        else if (s.StartsWith("netcoreapp", StringComparison.OrdinalIgnoreCase)) { rest = s["netcoreapp".Length..]; kind = "modern"; }
+        else if (s.StartsWith("net", StringComparison.OrdinalIgnoreCase)) { rest = s[3..]; kind = ""; } // the short form: the digits decide
+        else return null;
+        // the comma spelling is read behind an EXPLICIT kind name only. A bare "net,Version=v…" is
+        // what an older build stored for such a group: it has lost its kind (framework? core?
+        // standard?) and its dots, so it is never recovered here — it reads as unclassifiable.
+        if (kind.Length > 0 && rest.StartsWith(",Version=v", StringComparison.OrdinalIgnoreCase)) rest = rest[",Version=v".Length..];
+        var end = 0;
+        while (end < rest.Length && (char.IsDigit(rest[end]) || rest[end] == '.')) end++; // the version is the leading run of digits and dots
+        var parts = rest[..end].Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is 0 or > 4) return null;
+        var numbers = new int[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length > 5 || !int.TryParse(parts[i], out numbers[i])) return null;
+        }
+        if (kind.Length == 0)
+        {
+            // the short form: "net8.0" is .NET 5+; "net4.8" and the dot-less "net48" / "net472" are .NET Framework
+            if (!rest[..end].Contains('.'))
+            {
+                // dot-less digits are .NET Framework: "net4" -> 4.0, "net48" -> 4.8, "net472" -> 4.7.2.
+                // "net5".."net9" and "net10".."net19" are ambiguous with a versionless .NET spelling: unknown.
+                var digits = parts[0];
+                if (digits.Length > 3 || digits[0] >= '5' || (digits.Length == 2 && digits[0] == '1')) return null;
+                numbers = digits.Length switch
+                {
+                    1 => [digits[0] - '0', 0],
+                    2 => [digits[0] - '0', digits[1] - '0'],
+                    _ => [digits[0] - '0', digits[1] - '0', digits[2] - '0'],
+                };
+                kind = "framework";
+            }
+            else kind = numbers[0] >= 5 ? "modern" : "framework";
+        }
+        if (kind == "modern" && numbers[0] < 5) return null; // .NET Core 1.x-4.x: not in the V1 table
+        var version = new Version(numbers[0], numbers.Length > 1 ? numbers[1] : 0, numbers.Length > 2 ? numbers[2] : 0, numbers.Length > 3 ? numbers[3] : 0);
+        return (kind, version);
+    }
+
+    // whether the compatibility table classifies this CONSUMER framework at all (a framework
+    // or modern kind — a netstandard consumer is not)
+    internal static bool IsConsumerTfm(string tfm) => ParseTfm(tfm) is { Kind: not "netstandard" };
+
+    // whether an ASSET string is one this build can read for a support decision: anything not
+    // claiming to be .NET by name, or a .NET spelling the parser classifies. A "net,Version=v…"
+    // string is not readable (see ParseTfm), so a record carrying one can never ground an
+    // "unsupported" verdict — the resolution reports unknown and names the re-probe instead.
+    internal static bool IsReadableAsset(string tfm) => !tfm.Trim().StartsWith("net", StringComparison.OrdinalIgnoreCase) || ParseTfm(tfm) is not null;
+
     public static bool? SupportsTfm(IReadOnlyList<string> packageTfms, string repoTfm)
     {
         if (packageTfms.Any(t => t.Equals("any", StringComparison.OrdinalIgnoreCase))) return true; // the evidence-of-absence case: nothing in the package excludes a framework
-        var major = RepoTfmMajor(repoTfm);
-        if (major is null) return null;
+        var consumer = ParseTfm(repoTfm);
+        if (consumer is null || consumer.Value.Kind == "netstandard") return null; // an unclassifiable consumer: unknown, never a guessed admit
+        if (consumer.Value.Kind == "framework") return AdmitsFrameworkConsumer(packageTfms, consumer.Value.Version); // THE CONSUMER RULE: .NET Framework never enters the modern table
+        var major = consumer.Value.Version.Major;
         var admitted = false;
         foreach (var tfm in packageTfms)
         {
@@ -102,6 +176,24 @@ public static class CompatCache
         return admitted;
     }
 
+    // What a .NET FRAMEWORK consumer can run: a framework asset at or below the consumer's own
+    // version (NuGet selects the nearest framework asset below the consumer), or a
+    // netstandard2.0 asset on 4.6.1 or later. netstandard2.1 never ran on .NET Framework;
+    // netstandard1.x and every .NET 5+ asset admit nothing here. An asset string the parser
+    // cannot read admits nothing: "unsupported" is explicit, a guessed admit never happens.
+    private static bool AdmitsFrameworkConsumer(IReadOnlyList<string> packageTfms, Version consumer)
+    {
+        var netStandard2 = consumer >= new Version(4, 6, 1, 0);
+        foreach (var tfm in packageTfms)
+        {
+            var asset = ParseTfm(tfm);
+            if (asset is null) continue;
+            if (asset.Value.Kind == "framework" && asset.Value.Version <= consumer) return true;
+            if (netStandard2 && asset.Value.Kind == "netstandard" && asset.Value.Version.Major == 2 && asset.Value.Version.Minor == 0) return true;
+        }
+        return false;
+    }
+
     private static int? RepoTfmMajor(string tfm)
     {
         var t = tfm.Trim();
@@ -113,7 +205,8 @@ public static class CompatCache
 
     // The ceiling for one repo TFM under an optional peg bound: the highest probed,
     // stable-parseable, TFM-compatible version the bound admits. null = nothing qualifies
-    // (onboarding/unknown — never guessed). Only PROBED records are candidates: the cheap
+    // (onboarding, an unknown consumer framework, or a package that supports nothing the
+    // consumer can run — never guessed). Only PROBED records are candidates: the cheap
     // allVersionsSimple list carries no TFM evidence.
     public static string? Ceiling(CompatCacheFile cache, string repoTfm, string? boundKind, string? boundVersion, string? maxVersion = null, bool allowPrerelease = false)
     {

@@ -92,6 +92,32 @@ the nupkg folder (the restore cache holds what was pinned, not what is newest) �
 `current` rows are actually behind. `would-update` rows are real and safe either way: a
 ceiling computed from actual TFM assets.
 
+### LEGACY CONSUMERS — unsupported vs unknown (2026-12-18)
+
+What it answers: for a repo on .NET Framework (`net472`, `net48`, …), which packages are
+**UNSUPPORTED** there (the package ships nothing that framework can run), which are **UNKNOWN**
+(the table cannot read the repo's TFM, or an asset spelling — delete that cache entry and run
+`discover-max` again), and which are only **ONBOARDING** (no probed evidence yet). All three
+read `compat-blocked` with `allowedMax` null and are never applied — the verdict tells you
+which next step is yours. A multi-target repo (`net472;net8.0`) appears in BOTH groups of the
+estate view; its repo-level verdict is its own per-repo plan under the sweep folder.
+
+```powershell
+# 1) the estate view, one line per blocked row with its verdict
+dotnet $ua upgrade-plan C:\ua-estate\fixture --cache C:\ua-estate\compat-cache --pegs C:\ua-estate\pegs-master.v0.json --out C:\ua-estate\upgrade-plan.json
+(Get-Content C:\ua-estate\upgrade-plan.json -Raw | ConvertFrom-Json).groups.PSObject.Properties | ForEach-Object { $tfm = $_.Name; $_.Value } | Where-Object { $_.status -eq "compat-blocked" -and $_.note } | ForEach-Object { "{0,-30} {1,-40} {2}" -f $tfm, $_.packageName, $(if ($_.note -like "unsupported on*") { "UNSUPPORTED" } elseif ($_.note -like "*unknown*") { "UNKNOWN" } else { "ONBOARDING" }) } | Sort-Object
+
+# 2) the per-repo plans of a sweep — every UNSUPPORTED row with the assets that were checked
+Get-ChildItem C:\ua-estate\sweep\*.update-plan.json | ForEach-Object { $repo = $_.BaseName -replace "\.update-plan$", ""; (Get-Content $_.FullName -Raw | ConvertFrom-Json).packages } | Where-Object { $_.status -eq "compat-blocked" -and $_.note -like "unsupported on*" } | ForEach-Object { "{0,-24} {1,-40} {2}" -f $repo, $_.packageName, $_.note }
+
+# 3) the leak check — MUST print nothing: a blocked row never carries an edit
+Get-ChildItem C:\ua-estate\sweep\*.update-plan.json | ForEach-Object { $repo = $_.BaseName; (Get-Content $_.FullName -Raw | ConvertFrom-Json).packages } | Where-Object { $_.status -eq "compat-blocked" -and @($_.edits).Count -gt 0 } | ForEach-Object { "LEAK $repo $($_.packageName)" }
+```
+
+Read them like this: UNSUPPORTED on a package the repo needs = that repo stays on its current
+pin (a peg may say why) — it is a real ceiling, not a fault; UNKNOWN = something to fix first
+(TFM evidence missing or a stale cache entry); ONBOARDING = run the warm-up above.
+
 ## GAP-KIND CENSUS — the extractor-change diff (2026-11-10)
 
 What it answers: which gap kinds exist across the whole estate's scans, one line per

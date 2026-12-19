@@ -210,6 +210,23 @@ public static class Upgrade
             var note = feedStable == 0
                 ? "every published version of this package is prerelease — no stable ceiling exists (the estate's pin, if any, is never guessed)"
                 : $"no probed version of this package admits {blocked} (onboarding or an empty peg-bounded set)";
+            // A blocked row says WHICH "no" it is. The consumer's framework is classified first:
+            // one the compatibility table cannot read is UNKNOWN. Then the evidence is checked
+            // for legibility: a probed record carrying an asset spelling this build cannot read
+            // is UNKNOWN too, and the note names the re-probe. Only then: records exist and none
+            // of them admits the consumer = UNSUPPORTED (a fact about this package on this
+            // framework). Otherwise the sentence above stands — no probed record carries TFM
+            // evidence yet (onboarding), or the peg bound emptied a set that would otherwise have
+            // admitted. Every one of them leaves allowedMax null: no edit, ever.
+            var evidenced = cache.Versions.Where(v => v.TargetFrameworks.Count > 0).ToList();
+            var unreadable = evidenced.SelectMany(v => v.TargetFrameworks).Where(t => !CompatCache.IsReadableAsset(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Take(8).ToList();
+            if (feedStable > 0 && !CompatCache.IsConsumerTfm(blocked))
+                note = $"{blocked} is not a consumer framework the compatibility table classifies (.NET Framework net4xx, .NET 5+ netX.Y, and their long NuGet spellings) — support is unknown and no ceiling is guessed";
+            else if (unreadable.Count > 0)
+                note = $"support for {blocked} is unknown: {evidenced.Count} probed version(s) carry an asset spelling this build cannot read ({string.Join(", ", unreadable)}) — delete the cache entry and run discover-max again";
+            else if (evidenced.Count > 0 && evidenced.All(v => CompatCache.SupportsTfm(v.TargetFrameworks, blocked) != true))
+                note = $"unsupported on {blocked}: {evidenced.Count} probed version(s) and none carries an asset this framework can run (assets: {string.Join(", ", evidenced.SelectMany(v => v.TargetFrameworks).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Take(8))})";
             return new PackageResolution(cache.Id, potentialMax, null, peg, "compat-blocked", peg is not null, LicenseShift(cache), note, tfms);
         }
         var floor = peg?.FloorVersion;

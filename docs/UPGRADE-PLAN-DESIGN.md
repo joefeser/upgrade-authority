@@ -83,10 +83,82 @@ per package how far it can go **on that TFM**, show the human, let them peg, the
   - already-at-or-above-target sites are never downgraded; every edit site re-checks against
     the actual file and refuses as stale — the apply law, unchanged.
 - **Compat gate**: a version whose TFMs don't admit the repo's TFM is invisible to that repo's
-  update — the ceiling, not an error.
+  update — the ceiling, not an error. The repo's TFM is **classified first** — see the
+  consumer rule below: the same gate reads differently for a .NET Framework consumer.
 - **License shift** between majors flags the package in every surface.
 - **`-keep-dot-net`** is the V0 default behavior made explicit: package updates only, TFMs
   untouched. Framework-update FLAGS are phase 2.
+
+## The consumer rule (.NET Framework consumers, 2026-12-18)
+
+Where a repo's TFM comes from matters as much as what it says. **A consumer TFM is classified
+before any package asset is compared with it** — the repo side's counterpart of the asset
+normalization the probe has always done.
+
+**Consumer spellings that are classified** (any evidence channel — a fact's own `tfm`, the
+repo-frameworks file, a lockfile row):
+
+| The consumer says | It is read as |
+|---|---|
+| `net472`, `net48`, `net45`… and the long spellings `.NETFramework,Version=v4.8`, `.NETFramework4.8` | .NET Framework 4.7.2 / 4.8 / 4.5 |
+| `net8.0`, `net10.0-windows`… and `.NETCoreApp,Version=v8.0` | .NET 8 / .NET 10 (5 and later) |
+| anything else: `netcoreapp3.1`, a `netstandard2.0` consumer, `uap10.0`, or a versionless `net10` (ambiguous) | **unknown** — no ceiling is ever guessed |
+
+**What admits a consumer.** A version is a candidate when any one of its assets admits it:
+
+| The consumer is | Admitted by |
+|---|---|
+| .NET Framework `X.Y.Z` | a framework asset **at or below** the consumer's version (`net45`, `net472`… — NuGet's nearest-below selection); `netstandard2.0` on **4.6.1 or later**; `any` |
+| .NET 5+ `N` | a `net` asset with major ≤ `N` (the V1 table, unchanged); any `netstandard2.x`; `any` |
+
+Everything else admits nothing. For a .NET Framework consumer that means **every .NET 5+
+asset, `netstandard2.1`, and `netstandard1.x`**: netstandard2.1 never ran on .NET Framework,
+and netstandard1.x is deliberately not modeled — it reads unsupported rather than guessed.
+
+**Why this rule exists.** `net472` used to be read as the bare number 472, so a net8.0-only
+package looked "at or below" a .NET Framework consumer: `ua update` planned the move and
+`--apply` rewrote the pin — in the csproj **and in `packages.config`** — and the same false
+row appeared in `--all-max` and in `ua upgrade-plan`. The same consumer never saw a
+`net45`/`net472` asset either, so packages that *do* support it read compat-blocked.
+
+**The outcome when support cannot be established** is the same in every surface (`ua update`,
+`--all-max`, `ua upgrade-plan`): the status `compat-blocked`, `allowedMax: null`, and **no
+edit**. The row's `note` says which kind of "no" it is:
+
+- `unsupported on <tfm>: N probed version(s) and none carries an asset this framework can run
+  (assets: …)` — a fact about the package: probed, readable evidence, and nothing admits.
+- `… is not a consumer framework the compatibility table classifies … support is unknown …` —
+  the consumer's own TFM is outside the table.
+- `support for <tfm> is unknown: N probed version(s) carry an asset spelling this build cannot
+  read … — delete the cache entry and run discover-max again` — the evidence itself is
+  unreadable (a record carrying `net,Version=v…`), so it can never ground "unsupported".
+- the onboarding sentence, `no probed version of this package admits <tfm> (onboarding or an
+  empty peg-bounded set)` — no probed record carries TFM evidence yet, or a peg bound emptied a
+  set that would otherwise have admitted.
+
+**For anything that consumes these reports:**
+
+1. `allowedMax` is null ⇒ there is nothing to apply. `compat-blocked`, `tfm-unknown` and
+   `unknown-package` are the three null-`allowedMax` statuses; never synthesize a target for
+   them, and read the `note` only to tell *why*.
+2. A .NET Framework repo gets a non-null `allowedMax` only from probed, readable evidence: a
+   framework asset at or below its version, `netstandard2.0` on 4.6.1 or later, or `any`.
+3. **The repo-level verdict is the per-repo plan** — `ua update --repo`, or the repo's own
+   report under `--all-max`. It takes the **minimum over all of the repo's TFMs**, so a
+   `net472;net8.0` repo is held back by its net472 leg. `ua upgrade-plan` is grouped **per
+   TFM** and a multi-target repo appears in each of its groups: its `[net8.0]` row answers for
+   the net8.0 *target* only. A grouped row is never a repo-level verdict.
+4. Plans are computed from the **evidence snapshot**. After an apply, re-ingest before the
+   next sweep: a second apply against the old snapshot refuses every already-applied edit as
+   stale evidence and moves no file.
+5. Pegs bind on a .NET Framework consumer exactly as on a modern one: `maxExclusive` can only
+   lower a ceiling, a pin above the ceiling is `pin-above-ceiling` (never downgraded), an
+   unreachable `forceMax` floor is `floor-violation` — and none of them lifts the gate.
+
+**Stated, not modeled:** .NET Core before 5; netstandard-targeting consumers; netstandard1.x
+on .NET Framework; and asset selection itself — it is read from folder names, it does not run
+NuGet's framework reducer. A package whose `lib/` mixes `any` with `net` folders records only
+the `net` folders, so it reads unsupported for a .NET Framework consumer.
 
 ## Verbs (proposed)
 
