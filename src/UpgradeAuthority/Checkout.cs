@@ -31,6 +31,9 @@ internal interface ICheckoutFiles
     IEnumerable<string> ProjectFiles(string absoluteDirectory);                      // every project file below a directory; bin, obj and links skipped
     void WriteAllText(string absolutePath, string text);
     string? LinkTarget(string absolutePath);                                           // where a link points, null when the path is not a link
+    // What `ProjectFiles` could not know, so that a caller who needs EVERY project can see it: a directory that
+    // could not be enumerated, a link that was not followed. Empty when the listing is whole.
+    IEnumerable<string> ProjectListingGaps(string absoluteDirectory) => [];
 }
 
 internal sealed class RealCheckoutFiles : ICheckoutFiles
@@ -49,27 +52,46 @@ internal sealed class RealCheckoutFiles : ICheckoutFiles
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
-    public IEnumerable<string> ProjectFiles(string absoluteDirectory)
+    public IEnumerable<string> ProjectFiles(string absoluteDirectory) => Walk(absoluteDirectory, null);
+    public IEnumerable<string> ProjectListingGaps(string absoluteDirectory)
     {
+        var gaps = new List<string>();
+        foreach (var _ in Walk(absoluteDirectory, gaps)) { }
+        return gaps;
+    }
+
+    // `gaps` (when given) receives what the walk left out without being able to know it empty. bin, obj and hidden
+    // directories are left out by rule and are not gaps; a link or an unreadable directory is.
+    static IEnumerable<string> Walk(string absoluteDirectory, List<string>? gaps)
+    {
+        string Rel(string absolute) => Path.GetRelativePath(absoluteDirectory, absolute).Replace(Path.DirectorySeparatorChar, '/');
         var pending = new Stack<string>();
         pending.Push(absoluteDirectory);
         while (pending.Count > 0)
         {
             var dir = pending.Pop();
             DirectoryInfo di;
-            try { di = new DirectoryInfo(dir); } catch (Exception ex) when (ex is ArgumentException or PathTooLongException) { continue; }
-            if (!di.Exists || di.LinkTarget is not null) continue; // a linked directory leads somewhere else: never followed
+            try { di = new DirectoryInfo(dir); }
+            catch (Exception ex) when (ex is ArgumentException or PathTooLongException) { gaps?.Add(Rel(dir) + " — its path cannot be read (" + ex.GetType().Name + ")"); continue; }
+            if (di.LinkTarget is not null) { gaps?.Add(Rel(dir) + " is a link and was not followed"); continue; } // a linked directory leads somewhere else: never followed
+            if (!di.Exists) continue;
             IEnumerable<FileSystemInfo> entries;
-            try { entries = di.EnumerateFileSystemInfos(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            try { entries = di.EnumerateFileSystemInfos(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { gaps?.Add(Rel(dir) + " could not be enumerated (" + ex.GetType().Name + ")"); continue; }
             foreach (var e in entries)
             {
-                if (e.LinkTarget is not null) continue;
+                var project = e.Name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || e.Name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) || e.Name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
+                if (e.LinkTarget is not null)
+                {
+                    if (e is DirectoryInfo || project) gaps?.Add(Rel(e.FullName) + " is a link and was not followed");
+                    continue;
+                }
                 if (e is DirectoryInfo sub)
                 {
                     if (sub.Name is "bin" or "obj" || (sub.Attributes & FileAttributes.Hidden) != 0) continue;
                     pending.Push(sub.FullName);
                 }
-                else if (e is FileInfo f && (f.Name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)))
+                else if (e is FileInfo f && project)
                     yield return f.FullName;
             }
         }
@@ -166,6 +188,23 @@ internal sealed class BoundCheckout
 
     public string[] Lines(string? evidencePath) => Read(evidencePath).Lines;
 
+    // Every project file in the checkout, as repository-relative paths: the projects a shared site may govern.
+    // Whether the listing could know them all is a separate question — ProjectListingGaps.
+    public IReadOnlyList<string> AllProjectFiles()
+    {
+        if (listed is not null) // a snapshot is exactly its listed files
+            return listed.Keys.Where(IsProject).Order(StringComparer.Ordinal).ToList();
+        return files.ProjectFiles(Root).Select(p => Path.GetRelativePath(Root, p).Replace(Path.DirectorySeparatorChar, '/')).ToList();
+    }
+
+    // What the listing of project files could not know (see ICheckoutFiles.ProjectListingGaps). A snapshot is
+    // exactly its listed files, so it has none.
+    public IReadOnlyList<string> ProjectListingGaps()
+    {
+        if (listed is not null) return [];
+        return files.ProjectListingGaps(Root).Select(g => g.Replace(Path.DirectorySeparatorChar, '/')).ToList();
+    }
+
     // Every project file below a directory of the checkout, as repository-relative paths.
     public IReadOnlyList<(string? Relative, string Why)> ProjectFilesUnder(string? evidenceDirectory)
     {
@@ -242,7 +281,7 @@ internal sealed class GitTreeFiles : ICheckoutFiles
     {
         var rel = Path.GetRelativePath(root, absolutePath).Replace(Path.DirectorySeparatorChar, '/');
         if (rel == "." || rel.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return null;
-        var (rc, out_) = git.Run(dir, "ls-tree", commit, "--", rel);
+        var (rc, out_) = git.Run(dir, "ls-tree", commit, "--", ":(top,literal)" + rel); // a name, never a pattern
         if (rc != 0) return null;
         var line = out_.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => l.EndsWith("\t" + rel, StringComparison.Ordinal)) ?? "";
         var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries); // mode SP type SP object TAB path
@@ -260,14 +299,35 @@ internal sealed class GitTreeFiles : ICheckoutFiles
     public IEnumerable<string> ProjectFiles(string absoluteDirectory)
     {
         var prefix = Path.GetRelativePath(root, absoluteDirectory).Replace(Path.DirectorySeparatorChar, '/');
-        var (rc, names) = git.Run(dir, "ls-tree", "-r", "--name-only", commit, "--", prefix == "." ? "" : prefix);
+        var (rc, names) = git.Run(dir, ListingArgs("ls-tree", "-r", "--name-only", commit, prefix));
         if (rc != 0) yield break;
         foreach (var name in names.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
                 yield return Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
     }
+    // the whole tree, or one directory of it: no pathspec for the whole tree (git refuses an empty one), a literal name for a directory
+    static string[] ListingArgs(string head, string flag, string form, string commit, string prefix)
+    {
+        var args = new List<string> { head, flag, form, commit };
+        if (prefix != ".") args.AddRange(["--", ":(top,literal)" + prefix]); // a directory's name, never a pattern
+        return args.ToArray();
+    }
     public void WriteAllText(string absolutePath, string text) => throw new InvalidOperationException("a commit's tree is not written to");
     public string? LinkTarget(string absolutePath) => null;
+    public IEnumerable<string> ProjectListingGaps(string absoluteDirectory)
+    {
+        var prefix = Path.GetRelativePath(root, absoluteDirectory).Replace(Path.DirectorySeparatorChar, '/');
+        var (rc, rows) = git.Run(dir, ListingArgs("ls-tree", "-r", "-z", commit, prefix));
+        if (rc != 0) { yield return "the commit's tree could not be listed (git ls-tree exited " + rc + ")"; yield break; }
+        foreach (var row in rows.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // mode SP type SP object TAB path: 120000 is a link, 160000 a submodule's commit — neither is read through
+            var parts = row.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4) continue;
+            if (parts[0] == "120000") yield return string.Join('\t', parts.Skip(3)) + " is a link and was not followed";
+            else if (parts[0] == "160000") yield return string.Join('\t', parts.Skip(3)) + " is a submodule and was not read";
+        }
+    }
 }
 
 internal interface IGitProbe

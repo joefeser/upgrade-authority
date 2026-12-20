@@ -10,7 +10,10 @@ none of them relaxes a correction. §21 is a later correction of a different kin
 is consumer evidence only when something establishes membership (the TraceMap #1026 handoff), and
 that rule reaches the planner, `drift.v1`, `audit.v1` and `apply` as well as this document — §21
 names each place. §23 is provisional: the consumer side of TraceMap draft PR #1036 (#1026
-and #1033), keyed to a draft head and to be requalified against the merged contract. The graph
+and #1033), keyed to a draft head and to be requalified against the merged contract. §24–§27 are
+later still, each dated and none yet reviewed by the two-review quorum: the checkout bound before it
+is read, evidence intake qualified by its own revision, one rule for every consumer of edit
+derivation, and which site a project resolves a package through. The graph
 work in §1–§20 changes none of the planner, `plan.v1`, `registry.v1`, `drift.v1`, the HACP task
 packet, the campaign manifest, tracemap, or execution authority;
 "Proposal accepted" is not "execution authorized" (`ua-wits-integration.md`).
@@ -1148,6 +1151,11 @@ project inventoried there, or more than one — restricts nothing, as before.
 
 ### 23.3 Edit ownership — the site a project's resolution goes through
 
+**Superseded 2026-12-20 by §27.** The order below was ua's guess from the rows — the first central
+pin, else path then line — and the committed engine edited sites that moved no resolved version.
+For every consumer, which site a project resolves a package through is now read from the verified
+checkout or refused by name (§27). This subsection stays as the record of what the draft said.
+
 Membership and edit site are decided separately. A repository can be a consumer on a lock row
 and on a stated declaration, and still hold no site ua will edit.
 
@@ -1598,19 +1606,21 @@ A site of package P in repository R is an edit towards version T when all four h
 1. **Evidence.** Its row is consumer evidence (§21) carrying an exact version at a located line,
    and the version is below T. "Below" is each surface's own standing comparison, unchanged:
    `ua apply` compares numeric cores; `ua update` compares exact versions by semver.
-2. **Ownership.** It is the site its project's resolution goes through (§23.3). Unchanged here;
-   which site that is, is the next round.
+2. **Ownership.** It is the site its project's resolution goes through — which element sets the
+   version in effect, read from the verified checkout (§27). At the time of this section that was
+   still §23.3's order from the rows.
 3. **Checkout.** A checkout is verified for R (§24.1) — the repository its origin names, at the
    revision the evidence names, with nothing an edit is decided from changed since.
 4. **Establishment.** That checkout establishes the site:
    - its file is read through the one reader (§24.2);
    - where the scan states the operation, the checkout states the same one at the evidence line —
      a contradiction is refused and asks for a rescan;
-   - where the scan does not state it, the checkout's operation decides, as in §24.3: an
-     `Include` is a declaration; an `Update` is a version site only for an item the project
-     declares before it;
+   - an evidence row stands at that element's line with that kind and that version (§27.4);
    - the site verifier finds exactly one occurrence of the version, in an element naming the
-     package, at the evidence line.
+     package, in the evidence window.
+
+   (When this section was written the second bullet read the operation off the line, as §24.3
+   says; §27 replaced that with the element that sets the version in effect.)
 
 Otherwise the site is one of three things, and none of them is an edit. Each carries its reason.
 
@@ -1678,7 +1688,8 @@ Two committed goldens moved, each from an edit to an advisory note: `F-case/gold
 
 ### 26.4 What did not change
 
-- Which site a project's resolution goes through (§23.3), and every note template (N1–N4).
+- Every note template (N1–N4). Which site a project's resolution goes through was left as it
+  stood (§23.3) and is §27's subject.
 - The upgrade-only policy and the two comparers.
 - `ua update`'s statuses — `would-update`, `current`, `pin-above-ceiling`, `compat-blocked`,
   `tfm-unknown` and the rest — are computed from evidence and the compatibility cache as before;
@@ -1736,3 +1747,220 @@ Two committed goldens moved, each from an edit to an advisory note: `F-case/gold
 - **Carried, unchanged:** rows carry no scan id or extractor version, lock rows carry no
   revision, and the graph has no named unknown for a repository taken at several revisions
   (§25.6). Each is in the proposal document.
+
+## 27. Which site a project resolves a package through — read from the checkout, or refused by name
+
+Added 2026-12-20. §26's second condition — "it is the site its project's resolution goes
+through" — stood as §23.3 wrote it: the first central pin among the rows, and otherwise the rows in
+path-then-line order. MSBuild does not decide that way. Against the committed engine, before
+anything changed, each of these was reported as an edit and would have moved no resolved version:
+
+- two declarations of the package in two imported files — the one that sorted last was edited,
+  whatever order the project imports them in, and MSBuild keeps both items;
+- a `VersionOverride` on the reference, then an ordinary `Update` that sets `Version` — the
+  `Update` was edited; the item keeps both and restore asks for the override;
+- a root `Directory.Packages.props` beside a nested one — the root's pin was edited; only the
+  nearest file governs;
+- an `Update` whose only declaration was conditional, removed later, or inside a `<Target>` — the
+  `Update` was edited; there is no item for it to change.
+
+The rule that replaces it: **a site is an edit only when it is the element that sets the version in
+effect for a project, as the verified checkout shows it in MSBuild's evaluation order. Where ua
+cannot read that from the files, the site is refused — naming the file, the line and the reason.**
+ua reads; it does not evaluate: no property, condition or item function is ever computed. The
+two-review quorum has not reviewed this section.
+
+### 27.1 What is read, and in what order
+
+For each project file of the verified checkout, and each package, ua reads four places in the order
+MSBuild evaluates them:
+
+1. **The nearest `Directory.Build.props`** at or above the project — imported before the project's
+   own content. One file: MSBuild stops at the first it finds.
+2. **The governing `Directory.Packages.props`** — likewise the nearest, and only that one.
+3. **The project file**, in document order, following each `Import` where it stands when its path
+   is a literal relative to the importing file (a leading `$(MSBuildThisFileDirectory)` names that
+   same directory).
+4. **Every `Directory.Build.targets`** from the repository root down to the nearest — imported after
+   the project, root first.
+
+In each, the elements that name the package: `PackageReference` everywhere; `PackageVersion` and
+`GlobalPackageReference` in the governing pin file alone; and the
+`ManagePackageVersionsCentrally` switch, wherever an unconditional literal sets it. A metadata value
+counts whether it is an attribute or a child element, and its site is the line it stands on.
+
+**Not in the evaluation, so never read as in effect:** anything inside a `<Target>` — items,
+imports, the switch; a `PackageVersion` outside the governing pin file; an `Update` that finds no
+item to change.
+
+**Projects the checkout lists:** every `.csproj`, `.vbproj` and `.fsproj` below the root. `bin`,
+`obj` and hidden directories are not walked and a link is not followed (§24.2) — a project only
+under one of those is not seen. What a listing could not know — a directory that could not be
+enumerated, a link that was not followed, a submodule that cannot be read, a listing git could not
+make — is reported by the reader and counts in §27.5. A snapshot is exactly the files its
+descriptor lists.
+
+### 27.2 Which element is the site
+
+When the evaluation ends, one element has set the version the item carries:
+
+| In effect | The site is | Kind |
+|---|---|---|
+| a non-empty `VersionOverride` | the element that last set it | E3 |
+| else a non-empty `Version` | the element that last set it | E1 |
+| else, with central package management on | in the governing pin file, the element that last set the pin's `Version` — or the `GlobalPackageReference`, for a project that holds no item of the package | E2 |
+| else | refused: restore has nothing to resolve | — |
+
+An empty value clears what an earlier element set; the last setter wins. A `packages.config` entry
+is established by its format, as before (E4): that format has no modification operation.
+
+Each rule was measured against MSBuild 10.0.302 (`-getItem:PackageReference`) and a real restore
+before it was written. Among them: an `Update` in `Directory.Build.props` changes nothing — it
+precedes the declaration; in `Directory.Build.targets` it applies; a pin id in another case is the
+same package; a package pinned twice makes NuGet take the lowest (NU1506); a `Version` beside a
+pin makes restore fail (NU1008); a reference with neither, under central package management, fails
+too (NU1010).
+
+### 27.3 What is refused
+
+Every refusal names the file and the line, and says what could not be established.
+
+| What ua reads | Refused because |
+|---|---|
+| the project's SDK is not `Microsoft.NET.Sdk`, `.Web`, `.Worker`, `.Razor` or `.BlazorWebAssembly` | the packages the SDK adds are not established |
+| the project names `ImportDirectoryBuildProps`, `ImportDirectoryBuildTargets` or `ImportDirectoryPackagesProps` | which files MSBuild imports for it is not established |
+| a `Choose`, in any file of the surface | which branch is in effect is not established |
+| an `Import` with a `Condition`, an `Sdk` attribute, a wildcard, a property, item or metadata expression in its path, a path that leaves the checkout, or a cycle | ua cannot follow it |
+| an `Import` naming a file that is not in the checkout at the evidence revision | MSBuild stops there (MSB4019) |
+| `ManagePackageVersionsCentrally` set conditionally, or to anything but a literal `true` or `false` | whether it is on is not established |
+| an element naming the package under a `Condition` — its own or an ancestor's, outside a `<Target>` | whether it is in effect is not established — **including an ordinary per-target-framework reference** |
+| a version or an override that is not a literal (`$(`, `@(`, `%(`) | its value is not established |
+| a second `Include` of the package in the evaluation | MSBuild keeps both items and NuGet resolves from the lowest (NU1504): no single site is the one |
+| a `Remove` of the package, outside a `<Target>` | the item is gone where packages are restored |
+| the package pinned twice in the governing file | NuGet keeps both and takes the lowest (NU1506) |
+| a `Version` on the reference while central package management is on | restore refuses it (NU1008) |
+| a reference with no version — central package management off (NU1015), or on with no pin for it (NU1010) | restore has nothing to resolve |
+| a file the reader does not return (§24.2), or one that is not XML | not read, and why — or not well-formed |
+| a row whose stated reason is anything but `modification`, or that carries `guards` | the scan states what ua has no reviewed reading of (§23.6, question 2) |
+
+### 27.4 The evidence must describe the site
+
+The element ua finds has to be one the evidence names: a row at that line — or at the line its value
+stands on — with that kind and that version. Nothing is invented.
+
+Four findings say the evidence does not describe what stands in the checkout. Each **refuses the
+run** — `ua apply` and `ua push` exit 6 with nothing written; `ua update` names the site as refused:
+
+- the site's file is not read at the evidence revision;
+- nothing naming the package stands at the evidenced line, or the same element stands there twice;
+- the checkout states another operation there than the evidence does;
+- the site a project resolves the package through has no row — or has one without a line, which is
+  the evidence gap N3 already names, and is not a refusal of the run.
+
+Every other refusal in §27.3 is a finding about ownership. It refuses **that site** and nothing
+else: the run proceeds, and an edit elsewhere in the same repository is still an edit.
+
+### 27.5 A site outside every project's own file
+
+A central pin, a declaration in `Directory.Build.props`, an `Update` in a shared targets file: any
+project may resolve the package through it. Such a site is an edit only when **every** project the
+checkout lists is settled for the package — none refused — and the listing itself was whole. One
+project that is not settled blocks that site, naming the project and the reason:
+
+> `no edit: Directory.Packages.props:2 1.0.0 — src/Api/Api.csproj: the package's Include at
+> src/Api/Api.csproj:2 is conditional (Condition=" '$(UsePackages)' == 'true' ") — whether it is in
+> effect is not established`
+
+— and nothing else: the other project's own site, in the same run, is still an edit. Where more
+than one project resolves the package through the blocked site, the note says the site is shared:
+
+> `… — the site is shared, and <project>'s use of <package> is not established (<reason>)`
+
+This is deliberately wider than a solution's build graph, which ua does not read: a project in no
+solution counts. The cost is stated in §27.9.
+
+`apply.v1`'s `shared` is now written for any site outside a project's own file. It was written for
+a central pin alone.
+
+### 27.6 What each site comes to
+
+| State | The note |
+|---|---|
+| an edit | `E3  src/Worker/Worker.csproj:2  0.9.0 -> 1.1.0` |
+| `kept` — another site is the one | `not edited: src/App.csproj:6 1.0.0 — src/App.csproj resolves Example.Widget through src/App.csproj:7, not here` |
+| `refused` — nothing is in effect | `refused, not edited: src/App.csproj:6 1.0.0 — no declaration of the package is in effect where the Update at src/App.csproj:6 is evaluated` |
+| `refused` — ownership, beside an edit | `no edit: Directory.Packages.props:2 1.0.0 — …` (§27.5) |
+| `refused` — evidence, the run refuses | `error: stale evidence: the site src/Worker/Worker.csproj:2 0.9.0 that src/Worker/Worker.csproj resolves Contoso.Core through is not in the evidence — refused` |
+
+A unit with no edit and no settled site is its own diagnosis — `no edit for <package> in <repo>:
+every candidate site is refused — …`, or `… no site the evidence names is one a project resolves it
+through — …` — where a constraint template (N3) would have misnamed it. An edit unit names the
+sites beside its edits that were refused. Before, a refusal was visible only in a unit without an
+edit.
+
+### 27.7 What did not change
+
+- All of §26: no verified checkout, no edit; the three states; each consumer's receipt.
+- The site verifier: one occurrence of the version, in an element naming the package, in the
+  evidence window. It still runs on every edit, and its refusal still refuses the run.
+- The upgrade-only policy, the two comparers, N1–N4.
+- Membership (§21, §23.2). A refused site leaves the repository a consumer; the plan still says so.
+- No member was added, removed or renamed on any wire, and no `schemaVersion` moved. No committed
+  golden moved.
+- Lockfiles are never edited.
+
+### 27.8 How it was proven
+
+- **Red first.** The cases were written against the engine of `33b9436` before any code changed:
+  its 267 cases pass; the ownership case fails with 35 checks wrong — each of the four shapes above
+  edited where it had, and beside them a nested pin, a duplicate pin, a `Version` beside a pin, an
+  SDK ua does not read, an import it cannot follow, and a shared pin with one project unresolved.
+  The final tests were run against that engine once more, with no-op shims for the members they
+  name: 263 pass, 7 fail — `ownership-refused` with 38 checks wrong, `ownership-established` with
+  6, `ownership-unlisted`, and the four whose wording or exit code this round re-pins. On the new
+  engine all 270 pass.
+- **The judge.** MSBuild 10.0.302 and a real restore were run on the same files each case lays
+  down. For every shape ua edits, the element it edits is the one MSBuild leaves in effect and
+  NuGet resolves from. For every shape it refuses, MSBuild keeps two items or none, or restore
+  fails. The SDK refusal is the one shape not judged — it would need that SDK downloaded.
+- **Each guard, removed in turn** from a disposable copy, the suite rerun: the listing's gaps,
+  `Choose`, the `shared` flag, the same element twice on a line, a site with no row, the
+  shared-site block. Each time exactly the case that pins it fails, and nothing else.
+- **The reader, counted.** A scripted git lists a commit's tree: a link and a submodule are each
+  named, and a listing git could not make is one gap, never an empty tree. On disk, a directory that
+  is a link to a tree outside the checkout is named and blocks the shared pin; the same tree with
+  the link removed is an edit.
+- **Two reader defects the cases found.** `git ls-tree` refuses an empty pathspec, so `ua push`
+  listed no project of a commit's tree and said nothing — every shared site was unverified for
+  push. And a shared site with two owning projects refused itself: the second found the first's
+  claim settled and read that as absent. Both are fixed and pinned.
+- **Real git.** The read-backs in `debug.md` run verbatim on a clone: two projects, two sites, two
+  edits; one project's references made conditional, committed and rescanned — the shared pin
+  refused by name, the other project's own site still an edit; evidence that does not describe the
+  site — exit 6, nothing written.
+
+### 27.9 What it withdraws, and what is open
+
+- **A per-target-framework reference is refused.**
+  `<PackageReference … Condition="'$(TargetFramework)' == 'net472'" />` is the ordinary shape of a
+  multi-targeted project, and §23.6's second question to the producer is still open. Until guard
+  semantics are reviewed, such a site is refused by name and the repository keeps its other sites.
+- **Every project counts**, solved or not. One abandoned project with a conditional reference for a
+  package blocks that package's central pin for its whole repository.
+- **An SDK outside the five is refused**, and each of the five was measured on the installed SDK
+  alone.
+- **A legacy-style project** imports `$(MSBuildToolsPath)\…`, which ua cannot follow. It is refused
+  for every package, and so blocks every shared site in its repository. MSBuild's own imports have
+  not been measured.
+- **A project only under `bin`, `obj`, a hidden directory or a link is not seen** (§27.1).
+- **A row the scan marks with another reason than `modification`, or with `guards`, is refused on
+  the scan's word.** `guards` is not interpreted (§23.6, question 2).
+- **A row whose line is not the element's** — nor the line its value stands on — is stale evidence.
+  The site verifier's window used to absorb an off-by-one; two rows of one suite fixture were off
+  by one that way and were corrected.
+- **One finding moved from a note to a refusal of the run:** a later `Update` the scan holds no row
+  for. It was refused with exit 0; the site it sets is now one the evidence does not describe
+  (§27.4).
+- **An `Sdk` attribute that carries a version** (`Microsoft.NET.Sdk.Web/8.0.1`) does not equal a
+  base SDK's name, and is refused as an unknown one.
+- **Carried, unchanged:** the open items of §26.6.

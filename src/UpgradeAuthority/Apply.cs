@@ -145,13 +145,23 @@ public static class Apply
                     aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(sites.Advisory) });
                     continue;
                 }
-                if (sites.Edits.Count == 0 && sites.AllRefused && sites.HighestSatisfied is null)
+                if (sites.Edits.Count == 0 && sites.Owners.Count == 0 && sites.HighestSatisfied is null && sites.Versioned > 0 && sites.Unresolved == 0)
                 {
-                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With("no edit for " + target + " in " + repo + ": every candidate site is " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal))) });
+                    // every versioned site the evidence names is settled and none is an edit: this IS the diagnosis —
+                    // a constraint template would misname it
+                    if (sites.AllRefused)
+                    {
+                        aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With("no edit for " + target + " in " + repo + ": every candidate site is " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal))) });
+                        continue;
+                    }
+                    var lines = new List<string> { "no edit for " + target + " in " + repo + ": no site the evidence names is one a project resolves it through" + (sites.Kept.Count > 0 ? " — " + string.Join("; ", sites.Kept.Distinct(StringComparer.Ordinal)) : "") };
+                    if (sites.Refused.Count > 0) lines.Add("no edit: " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal)));
+                    if (auditNote is not null) lines.Add(auditNote);
+                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = string.Join(" | ", lines) });
                     continue;
                 }
 
-                if (sites.Edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = sites.Edits, Note = string.Join(" | ", new[] { keptNote, auditNote }.Where(x => x is not null)) is { Length: > 0 } unitNote ? unitNote : null });
+                if (sites.Edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = sites.Edits, Note = string.Join(" | ", new[] { keptNote, auditNote, sites.Refused.Count == 0 ? null : "no edit: " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal)) }.Where(x => x is not null)) is { Length: > 0 } unitNote ? unitNote : null });
                 else if (sites.HighestSatisfied is not null && sites.Unresolved == 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N4(repo, target, sites.HighestSatisfied, plan.Delta.NewVersion)) }); // satisfied AND every pin-bearing site evaluated — otherwise the constraint note is the honest one
                 else if (sites.RowCount > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N3(repo, target, ConstraintKind(engine, repo, target))) });
                 else aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N1(repo, target)) });
@@ -167,7 +177,7 @@ public static class Apply
     // Which sites of `target` in `repo` are edits towards `newVersion`, for EVERY consumer of edit
     // derivation — ua apply, ua update, ua push and the task packet read this answer and nothing else.
     // A site is an edit only when all of this holds: its row is consumer evidence carrying an exact
-    // version at a located line; it is the site its project's resolution goes through (VersionOwners);
+    // version at a located line; it is the site its project's resolution goes through (EffectiveOwners, §27);
     // and a checkout verified for this repository at the evidence revision establishes it AND the site
     // verifier finds exactly one occurrence of the version there. Without a verified checkout nothing is
     // an edit: every candidate site is named as advisory, with the reason there is no checkout. With
@@ -176,6 +186,7 @@ public static class Apply
     {
         public List<ApplyEdit> Edits = new();       // actionable: established and verified in the checkout
         public List<Fact> Owners = new();           // the sites each project's resolution goes through
+        public int Versioned;                       // sites the evidence names with a version at a line
         public List<string> Kept = new();           // versioned sites a project's resolution does not go through
         public List<string> Refused = new();       // a site the verified checkout does not establish, and why
         public string? Advisory;                    // no verified checkout for the repository: why, and the candidate sites
@@ -207,18 +218,20 @@ public static class Apply
             d.Unresolved = rows.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
             return d;
         }
-        // edit ownership: one site per owning project — the one its resolution actually goes through
-        var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, checkout, refusals);
+        d.Versioned = rows.Concat(audit).Count(f => f.Line is not null && f.DeclaredConstraint.Length > 0);
+        // which site each project's resolution goes through, as the verified checkout shows it — or why that is not established
+        var (owners, kept, unlocated, refused) = EffectiveOwners(repo, target, rows, audit, checkout, refusals);
         d.Owners = owners; d.Kept = kept; d.Refused = refused.List; d.AllRefused = refused.All;
         var unresolved = unlocated;
         var verifiedTexts = new Dictionary<string, (string Resolved, string Text)>(FsIdentity); // per-RESOLVED-file snapshot (PR6 r11-r13)
         foreach (var f in owners)
         {
+            // a site is shared when it stands in a file every project around it imports, not in one project's own file
             var (kind, attr, shared) = f.ConstraintSource switch
             {
                 "Directory.Packages.props" => ("E2", "PackageVersion/Version", true),
-                "VersionOverride" => ("E3", "VersionOverride", false),
-                _ => f.Format == "packages.config" ? ("E4", "version", false) : ("E1", "Version", false),
+                "VersionOverride" => ("E3", "VersionOverride", !Effective.IsProject(f.Path)),
+                _ => f.Format == "packages.config" ? ("E4", "version", false) : ("E1", "Version", !Effective.IsProject(f.Path)),
             };
             var old = f.DeclaredConstraint;
             if (old.Length == 0) continue; // no local pin at this site (CPM reference inheriting the central version — expected shape, not unresolved)
@@ -248,145 +261,112 @@ public static class Apply
         return d;
     }
 
-    // ---- edit ownership (TraceMap #1026; the contract notice's first consumer check, item 4) ----
-    // A project resolves a package through ONE site: the last operation in its evaluation that sets a version —
-    // a stated Update carrying an override, a stated Update carrying a version, the reference's own override,
-    // its own version, else the central pin. Every other site of that package is kept and reported, never
-    // edited: an edit there changes no resolved version. A stated Update is considered only for a project that
-    // holds a reference for the same package — an Update of nothing is not an edit site. `checkout` is a
-    // checkout verified for `repo`: it decides the operation of a site the scan did not state, and confirms
-    // the one the scan did.
-    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, BoundCheckout checkout, List<string>? refusals = null)
+    // ---- which site a project resolves a package through (docs/contracts/ua-dependency-graph-v0.md §27) ----
+    // `rows` are the package's consumer rows in `repo`, `audit` the operations the scan keeps beside them: together
+    // every site the evidence names with a version at a line. Which of them a project's resolution goes through is
+    // read from the verified checkout in MSBuild's evaluation order (Effective) — never from the rows' own order,
+    // never "the nearest pin". A row is an owner only when that reading puts a project's version at the row's own
+    // line, kind and version; a site outside the project's own file is an edit only when every project the checkout
+    // lists is settled for the package. Every other row is kept or refused and says for which project and why.
+    // Nothing is dropped.
+    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) EffectiveOwners(string repo, string target, List<Fact> rows, List<Fact> audit, BoundCheckout checkout, List<string>? refusals)
     {
-        static string ProjectOf(Fact f) => f.Projects.FirstOrDefault() ?? f.Path;
         static string Site(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"}";
-        var pin = rows.FirstOrDefault(f => f.ConstraintSource == "Directory.Packages.props");
-        var references = rows.Where(f => f.ConstraintSource != "Directory.Packages.props").ToList();
-        var updates = (engine.UnqualifiedView.TryGetValue(repo, out var audit) ? audit : [])
-            .Where(f => Engine.PkgEq(f.PackageId, target) && f.Operation == "Update" && f.Guards is null && f.DeclaredConstraint.Length > 0 && f.Line is not null).ToList();
+        static string Key(Fact f) => $"{f.Path}:{f.Line}:{f.ConstraintSource}:{f.DeclaredConstraint}";
+        var sites = rows.Concat(audit).Where(f => f.Line is not null && f.DeclaredConstraint.Length > 0).DistinctBy(Key, Fs.Identity).ToList(); // one entry per site, whichever row states it
         var owners = new List<Fact>();
         var kept = new List<string>();
-        var unlocated = 0;
-        var allRefused = new List<string>();
-        var projects = 0;
-        var projectsRefused = 0;
-        foreach (var group in references.GroupBy(ProjectOf, StringComparer.Ordinal))
+        var refused = new List<string>();
+        var settled = new HashSet<Fact>();
+        void Refuse(Fact f, string why) { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); settled.Add(f); }
+        void Keep(Fact f, string why) { kept.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); settled.Add(f); }
+
+        // 1. every site is in a file the reader vouches for at the evidence revision. One that is not is stale
+        //    evidence: it is refused, and the run does not read as a clean "nothing to do"
+        foreach (var f in sites)
         {
-            var project = group.Key;
-            var refs = group.OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
-            // an unlocated exact pin has no place in the order: an evidence gap (PR6 Codex r5), never a superseded site
-            unlocated += refs.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
-            var mine = updates.Where(f => string.Equals(ProjectOf(f), project, StringComparison.Ordinal)).OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
-            // a site is a version site only when the verified checkout establishes it
-            var refused = new List<string>();
-            bool Established(Fact f)
+            var file = checkout.Read(f.Path);
+            if (file.Read) continue;
+            var why = file.Why == SiteText.Missing ? "the file does not exist in the checkout at the evidence revision" : "not read — " + file.Why;
+            Refuse(f, why);
+            refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — {why} — refused");
+        }
+        // 2. a packages.config entry is established by its format: that format has no modification operation
+        foreach (var f in sites.Where(f => !settled.Contains(f) && f.Format == "packages.config")) { owners.Add(f); settled.Add(f); }
+        // an unlocated exact pin has no place to edit: an evidence gap (PR6 Codex r5), never a superseded site
+        var unlocated = rows.Count(f => f.ConstraintSource != "Directory.Packages.props" && f.Line is null && IsExactPin(f.DeclaredConstraint));
+        var everything = rows.Concat(audit).ToList();
+
+        // 3. the checkout's own answer, for every project file it lists
+        var index = Effective.Of(checkout);
+        var projects = index.Projects.Select(p => index.Of(p, target)).ToList();
+        var unresolved = projects.Where(v => v.Why is not null).ToList();
+        // a file the reader could not vouch for, in the evaluation of a project the evidence holds a site for
+        foreach (var v in unresolved.Where(v => v.Unreadable && sites.Any(f => !settled.Contains(f) && f.Projects.Contains(v.Project, Fs.Identity))))
+            refusals?.Add($"{v.Project}: {v.Why} — refused");
+
+        // 4. a project's site claims the evidence row that stands there — at its line or the line its value stands
+        //    on, with its kind and version. Nothing is invented: a site the evidence holds no row for is named.
+        foreach (var v in projects)
+        {
+            if (v.Site is not { } s) continue;
+            var kind = s.Kind == "E2" ? "Directory.Packages.props" : s.Kind == "E3" ? "VersionOverride" : "Project";
+            var shared = !Fs.Identity.Equals(s.Path, v.Project);
+            var matching = sites.Where(f => Fs.Identity.Equals(f.Path, s.Path) && (f.Line == s.Line || f.Line == s.ValueLine) && f.ConstraintSource == kind && f.DeclaredConstraint == s.Version).ToList();
+            var claims = matching.Where(f => !settled.Contains(f)).ToList(); // a row already settled for another project at the same site needs no second outcome
+            if (matching.Count == 0)
             {
-                if (f.DeclaredConstraint.Length == 0) return true;
-                if (CheckoutEstablishes(checkout, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is not (string why, var notRead)) return true;
-                refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}");
-                if (notRead) refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — {why} — refused"); // a file the reader could not vouch for refuses the run
-                return false;
+                // the evidence knows the site but not its line: the evidence gap ConstraintKind names, never an invented location
+                if (everything.Any(f => f.Line is null && Fs.Identity.Equals(f.Path, s.Path) && f.ConstraintSource == kind && f.DeclaredConstraint == s.Version)) { unlocated++; continue; }
+                refused.Add($"{s.At} {s.Version} — the site {(shared ? "a project" : v.Project)} resolves {target} through is not in the evidence; rescan");
+                refusals?.Add($"stale evidence: the site {s.At} {s.Version} that {(shared ? "a project" : v.Project)} resolves {target} through is not in the evidence — refused");
+                continue;
             }
-            projects += refs.Any(f => f.DeclaredConstraint.Length > 0) ? 1 : 0;
-            refs.RemoveAll(f => !Established(f));
-            if (refused.Count > 0 && !refs.Any(f => f.DeclaredConstraint.Length > 0)) projectsRefused++; // every versioned site this project held was refused
-            Fact? owner = mine.LastOrDefault(f => f.ConstraintSource == "VersionOverride")
-                ?? mine.LastOrDefault()
-                ?? refs.LastOrDefault(f => f.ConstraintSource == "VersionOverride")
-                ?? refs.LastOrDefault(f => f.DeclaredConstraint.Length > 0)
-                ?? pin;
-            if (owner is not null) owners.Add(owner);
-            foreach (var f in refs.Concat(mine).Where(f => f != owner && f.Line is not null && f.DeclaredConstraint.Length > 0))
-                kept.Add($"{Site(f)} {f.DeclaredConstraint} — superseded for {project} by {Site(owner!)}");
-            kept.AddRange(refused);
-            allRefused.AddRange(refused);
-        }
-        return (owners.GroupBy(f => (f.Path, f.Line, f.ConstraintSource, f.DeclaredConstraint)).Select(g => g.First()).ToList(), kept, unlocated, (allRefused, projects > 0 && projectsRefused == projects));
-    }
-
-    // A scan that does not state the operation leaves Include= and Update= indistinguishable in the evidence;
-    // the checkout does not. An Include is a declaration. An Update modifies an item the project must declare
-    // before it — earlier in the same project file, or in the Directory.Build.props the project imports. An
-    // Update of anything else changes no resolved version. A project that imports other files is not guessed at.
-    // Where the scan DOES state the operation, the checkout at the evidence revision must state the same one.
-    // null: established. Otherwise (why, notRead): the site is refused; `notRead` when the checkout's reader could not vouch for the file at all
-    static (string? Why, bool NotRead) CheckoutEstablishes(BoundCheckout checkout, Fact f, Func<string, int, bool> known)
-    {
-        if (f.Line is not int line) return (null, false);
-        // every read below goes through the checkout's reader: a refused, missing or unverified file is a refusal, never a pass
-        var site = checkout.Read(f.Path);
-        if (!site.Read) return (site.Why == SiteText.Missing ? "the file does not exist in the checkout at the evidence revision" : "not read — " + site.Why, true);
-        if (f.Format == "packages.config") return (null, false);
-        var stated = line >= 1 && line <= site.Lines.Length ? OperationAt(site.Lines[line - 1], f) : null;
-        if (f.Operation is not null && stated is not null && stated != f.Operation) return ($"the checkout states {stated} where the evidence states {f.Operation} — rescan", false);
-        var operation = f.Operation ?? stated;
-        if (operation is null) return (null, false); // neither or both at this line, and nothing stated: the site verifier decides
-        if (operation == "Include")
-        {
-            // stale evidence: a later Update in the same file sets the version the scan holds no row for
-            var lines = site.Lines;
-            for (var i = line; i < lines.Length; i++)
-                if (Supersedes(lines[i], f.PackageId) && !known(f.Path, i + 1)) return ($"its version is superseded in the checkout by {f.Path}:{i + 1} — a site the scan holds no row for; rescan", false);
-            return (null, false);
-        }
-        var owner = f.Projects.FirstOrDefault();
-        var isProject = owner is not null && Path.GetExtension(owner).ToLowerInvariant() is ".csproj" or ".vbproj";
-        var projectRel = isProject ? owner! : f.Path;
-        var project = checkout.Read(projectRel);
-        if (!project.Read) return ((isProject ? $"the owning project {owner} — " : "the project file — ") + project.Why, true);
-        var sameFile = string.Equals(projectRel, f.Path, StringComparison.OrdinalIgnoreCase);
-        if (Declares(project.Lines, f.PackageId, sameFile ? line : int.MaxValue)) return (null, false);
-        // MSBuild imports the Directory.Build.props nearest above the project and stops at the first it finds
-        for (var dir = RelDir(projectRel); dir is not null; dir = dir.Length == 0 ? null : RelDir(dir))
-        {
-            var props = checkout.Read(dir.Length == 0 ? "Directory.Build.props" : dir + "/Directory.Build.props");
-            if (!props.Read) { if (props.Why == SiteText.Missing) continue; return ($"Directory.Build.props above the project — {props.Why}", true); }
-            return Declares(props.Lines, f.PackageId, int.MaxValue) ? (null, false)
-                : ("Update of a package this project does not declare (no Include before it in the project file or in its Directory.Build.props)", false);
-        }
-        return project.Lines.Any(l => l.Contains("<Import ", StringComparison.OrdinalIgnoreCase))
-            ? ("Update whose base declaration cannot be established (the project imports files ua does not follow)", false)
-            : ("Update of a package this project does not declare (no Include before it in the project file and no Directory.Build.props)", false);
-    }
-
-    // the directory a repository-relative file sits in; "" is the repository root
-    static string RelDir(string rel)
-    {
-        var i = rel.LastIndexOf('/');
-        return i < 0 ? "" : rel[..i];
-    }
-
-    // the operation of the PackageReference element naming the package on this line — null when the line is none
-    static string? OperationAt(string line, Fact f)
-    {
-        var include = line.IndexOf($"Include=\"{f.PackageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Include='{f.PackageId}'", StringComparison.OrdinalIgnoreCase) >= 0;
-        var update = line.IndexOf($"Update=\"{f.PackageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Update='{f.PackageId}'", StringComparison.OrdinalIgnoreCase) >= 0;
-        if (include == update) return null; // both or neither: the site verifier decides
-        return include ? "Include" : "Update";
-    }
-
-    // an Update of the package on this line that sets a version
-    static bool Supersedes(string line, string packageId)
-        => (line.IndexOf($"Update=\"{packageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Update='{packageId}'", StringComparison.OrdinalIgnoreCase) >= 0)
-           && (line.Contains("Version=", StringComparison.OrdinalIgnoreCase) || line.Contains("<Version", StringComparison.OrdinalIgnoreCase));
-
-    // does any PackageReference on the first `beforeLine` lines Include the package (a semicolon list counts)?
-    static bool Declares(string[] lines, string packageId, int beforeLine)
-    {
-        for (var i = 0; i < Math.Min(lines.Length, Math.Max(beforeLine - 1, 0)); i++)
-        {
-            var l = lines[i];
-            if (!l.Contains("PackageReference", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var mark in new[] { "Include=\"", "Include='" })
+            if (claims.Count == 0) continue;
+            if (shared && (unresolved.Count > 0 || index.ListingGaps.Count > 0))
             {
-                for (var idx = l.IndexOf(mark, StringComparison.OrdinalIgnoreCase); idx >= 0; idx = l.IndexOf(mark, idx + mark.Length, StringComparison.OrdinalIgnoreCase))
-                {
-                    var end = l.IndexOf(l[idx + mark.Length - 1], idx + mark.Length);
-                    if (end > idx && l[(idx + mark.Length)..end].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(id => string.Equals(id, packageId, StringComparison.OrdinalIgnoreCase))) return true;
-                }
+                // a site outside any project's own file may govern every project: one that is not settled blocks it
+                var why = unresolved.Count > 0
+                    ? $"{unresolved[0].Project}'s use of {target} is not established ({unresolved[0].Why})" + (unresolved.Count > 1 ? $", and {unresolved.Count - 1} more project(s) are unresolved" : "")
+                    : "the checkout's project files could not all be listed (" + index.ListingGaps[0] + ")";
+                refused.Add($"{s.At} {s.Version} — the site is shared, and {why}");
+                foreach (var c in claims) settled.Add(c);
+                continue;
             }
+            foreach (var c in claims) { owners.Add(c); settled.Add(c); }
         }
-        return false;
+
+        // 5. every site left is kept or refused, and says which project and why
+        foreach (var f in sites.Where(f => !settled.Contains(f)))
+        {
+            // evidence and checkout disagree about what stands at the site — nothing there, the same thing twice, or
+            // another operation than the evidence states: stale evidence, and the run does not read as a clean
+            // "nothing to do". What stands there once, stating what the evidence states, is read on.
+            var at = index.At(f.Path, f.Line!.Value, target);
+            var op = at.Count == 1 ? at[0].Op : "";
+            if (at.Count == 0)
+            { Refuse(f, "the checkout at the evidence revision names no " + target + " there; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout at the evidence revision names no {target} there — refused"); continue; }
+            if (at.Count > 1 && at.GroupBy(e => (e.Item, e.Op)).Any(g => g.Count() > 1))
+            { Refuse(f, $"the checkout names {target} at that line as {string.Join(" and then ", at.Select(e => e.Item + " " + e.Op))}: no single site is there; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout names the package more than once at that line — refused"); continue; }
+            if (f.Operation is not null && op.Length > 0 && op != f.Operation)
+            { Refuse(f, $"the checkout states {op} where the evidence states {f.Operation}; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout states {op} where the evidence states {f.Operation} — refused"); continue; }
+            // what the scan states of a site ua has no reviewed reading of — a guard, a removal — is kept as that
+            if (f.OperationReason is { } reason && reason != "modification")
+            { Refuse(f, $"the scan states {reason} for this site and ua has no reviewed reading of it" + (f.Guards is null ? "" : $" (guards: {f.Guards})")); continue; }
+            var named = f.Projects.Select(p => projects.FirstOrDefault(v => Fs.Identity.Equals(v.Project, p))).OfType<Effective.Verdict>().ToList();
+            var broken = named.FirstOrDefault(v => v.Why is not null);
+            if (broken is not null) { Refuse(f, $"{broken.Project}: {broken.Why}"); continue; }
+            var through = named.FirstOrDefault(v => v.Site is not null);
+            if (through?.Site is { } other)
+            { Keep(f, (named.Count == 1 ? through.Project + " resolves" : named.Count + " project(s) resolve") + $" {target} through {other.At}, not here"); continue; }
+            // nothing the evidence names is in effect for any project: the checkout does not establish the site
+            var detail = named.FirstOrDefault(v => v.Detail is not null);
+            Refuse(f, detail?.Detail ?? (unresolved.Count > 0
+                ? $"no project in the checkout is established to resolve {target} through it ({unresolved.Count} project(s) unresolved)"
+                : $"no project in the checkout resolves {target} through it"));
+        }
+        var ownerRows = owners.DistinctBy(Key, Fs.Identity).ToList();
+        return (ownerRows, kept, unlocated, (refused, refused.Count > 0 && kept.Count == 0 && ownerRows.Count == 0));
     }
 
     static string ConstraintKind(Engine engine, string repo, string target)

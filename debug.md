@@ -240,6 +240,11 @@ an ecosystem other than NuGet. (4) A historical snapshot and a new snapshot of o
 be ingested together: a site both describe is one row, the one that states more, whichever
 directory was read first. Scan files are never rewritten.
 
+(2) was replaced later the same day. The order above was ua's guess from the rows, and it edited
+sites that moved no resolved version. Which site a project's resolution goes through is now read
+from the verified checkout in MSBuild's evaluation order, or refused by name — see WHICH SITE A
+PROJECT RESOLVES THROUGH, below.
+
 READ BACK TO THE AGENT: the counts and the site kinds — never package or repository names.
 An apply manifest written by an older build has no `not edited:` or `audit only` note: rebuild
 the manifest from the same evidence with this build first.
@@ -485,6 +490,82 @@ Verdicts:
   Nothing was written a second time.
 - `working tree is dirty — commit or stash first` (push, exit 7) means the same thing for push:
   push never mixes with uncommitted changes.
+
+## WHICH SITE A PROJECT RESOLVES THROUGH — read from the checkout, or refused by name (2026-12-20)
+
+`ua apply`, `ua update` and `ua push` no longer pick a site from the rows (the first central pin,
+else path then line). They read the checkout, in MSBuild's evaluation order, for the element that
+sets the version in effect (docs/contracts/ua-dependency-graph-v0.md §27). Where that cannot be
+read from the files, the site is refused — file, line and reason.
+
+What follows from it, in three lines:
+- An edit lands on the element that moves the resolved version: not the `Update` a
+  `VersionOverride` outranks, not the declaration in whichever imported file sorts last, not the
+  root pin when a nested one governs.
+- A conditional reference, a package declared or pinned twice, a removed or `Target`-scoped
+  declaration, an unknown SDK or an import ua cannot follow is refused by name. The repository's
+  other sites are still edited.
+- A central pin, or any site outside a project's own file, is edited only when every project in the
+  checkout is settled for that package. One project that is not blocks that site, by name.
+
+READ BACK TO THE AGENT: the exit code and the lines a command prints — never package or
+repository names beyond what the operator typed.
+
+Start from a fresh clone at the scanned revision, as in THE CHECKOUT AND `ua apply --repo` — not a
+checkout an earlier section's step has written into.
+
+```powershell
+$ua = "C:\ua\UpgradeAuthority.dll"; $fx = "C:\ua-estate\fixture"; $repos = "C:\repos"; $cache = "C:\ua-estate\compat-cache"
+
+# 0) which site each project resolves the package through — the edits and the note, from a clone at the scanned revision
+dotnet $ua apply $fx --repo $repos\svc --out C:\ua-estate\apply\svc
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\apply\svc\apply.v1.json -Raw | ConvertFrom-Json).waves.units | ForEach-Object { "$($_.action) | $(@($_.edits).Count) edit(s) | note: $($_.note)"; $_.edits | ForEach-Object { "   $($_.kind)  $($_.path):$($_.line)  $($_.oldVersion) -> $($_.newVersion)" } }
+
+# 1) ONE project's references made conditional, committed, and the evidence taken again at the new commit:
+#    the central pin is refused by name — it may govern that project — and the other project's own site is still an edit.
+#    (.NET's own file calls on both sides: UTF-8 without a BOM on every PowerShell)
+$a = git -C $repos\svc rev-parse HEAD
+$p = "$repos\svc\src\Api\Api.csproj"
+[System.IO.File]::WriteAllText($p, ([System.IO.File]::ReadAllText($p) -replace '<ItemGroup>', '<ItemGroup Condition=" ''$(UsePackages)'' == ''true'' ">'))
+git -C $repos\svc commit -qam "one project's references made conditional"
+$b = git -C $repos\svc rev-parse HEAD
+Copy-Item $fx C:\ua-estate\fixture-cond -Recurse
+Get-ChildItem C:\ua-estate\fixture-cond -Recurse -File | ForEach-Object { [System.IO.File]::WriteAllText($_.FullName, ([System.IO.File]::ReadAllText($_.FullName) -replace $a, $b)) }
+dotnet $ua apply C:\ua-estate\fixture-cond --repo $repos\svc --out C:\ua-estate\apply\svc-cond
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\apply\svc-cond\apply.v1.json -Raw | ConvertFrom-Json).waves.units | ForEach-Object { "$($_.action) | $(@($_.edits).Count) edit(s) | note: $($_.note)"; $_.edits | ForEach-Object { "   $($_.kind)  $($_.path):$($_.line)  $($_.oldVersion) -> $($_.newVersion)" } }
+
+# 2) evidence that does not describe the site the checkout resolves through — the run refuses, by name, and writes nothing
+Copy-Item C:\ua-estate\fixture-cond C:\ua-estate\fixture-stale -Recurse
+Get-ChildItem C:\ua-estate\fixture-stale -Recurse -Filter package-evidence.v0.json | ForEach-Object { [System.IO.File]::WriteAllText($_.FullName, ([System.IO.File]::ReadAllText($_.FullName) -replace '0\.9\.0', '0.9.1')) }
+dotnet $ua apply C:\ua-estate\fixture-stale --repo $repos\svc --out C:\ua-estate\apply\svc-stale
+"exit: $LASTEXITCODE"
+"output directory there: $(Test-Path C:\ua-estate\apply\svc-stale)"
+```
+
+Verdicts:
+- Step 0 exits 0 and lists two edits — the central pin one project takes its version from (`E2`)
+  and the `VersionOverride` in the other project's own file (`E3`).
+- Step 1 exits 0 with one edit. Its note reads
+  `no edit: <file>:<line> <version> — <project>: the package's Include at <site> is conditional (Condition=…) — whether it is in effect is not established`.
+  The pin is not edited; the other project's own site is.
+- Step 2 exits 6, prints
+  `error: stale evidence: the site <file>:<line> <version> that <project> resolves <package> through is not in the evidence — refused`,
+  and writes no output directory: the scan does not describe what the checkout holds. Rescan.
+- `… — the site is shared, and <project>'s use of <package> is not established (<reason>)`: more
+  than one project resolves the package through a site that one of them cannot settle.
+- `… no declaration of the package is in effect where the Update at <site> is evaluated`: that
+  `Update` has nothing to change. `… its only declaration (<site>) is inside a Target` says why.
+- `… the package is declared twice …` or `… pinned twice …`: MSBuild keeps both and NuGet resolves
+  from the lowest, so no single site is the one. Remove the duplicate first.
+- `… is conditional`, `… is not a literal`, `… uses Choose`, `… an import ua cannot follow`, `… an
+  import that is not in the checkout`, `… uses an SDK ua does not read`: the repository decides its
+  versions in a way ua does not read. Nothing there is edited.
+- `error: stale evidence: <file>:<line> <version> — the checkout at the evidence revision names no
+  <package> there — refused` (and the two beside it: the package named twice at that line, or
+  another operation there than the scan states): the scan and the checkout disagree about the
+  site. Rescan.
 
 ## The estate scan loop
 

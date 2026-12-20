@@ -5305,12 +5305,14 @@ public static class Program
                 Push.Git(dir, "rev-parse HEAD", out var amSha, out _);
                 amHead[leaf] = amSha.Trim();
             }
+            // each row names the line its element stands on (the references sit from line 3): a site is an edit only
+            // where the evidence puts it
             var amFacts = new List<string>
             {
                 "{\"repo\":\"am-api\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net11.0\",\"line\":3,\"path\":\"am-api.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
-                "{\"repo\":\"am-consumer1\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":4,\"path\":\"am-consumer1.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
-                "{\"repo\":\"am-consumer1\",\"packageId\":\"Contoso.Json\",\"declaredConstraint\":\"11.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":5,\"path\":\"am-consumer1.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
-                "{\"repo\":\"am-consumer2\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":4,\"path\":\"am-consumer2.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
+                "{\"repo\":\"am-consumer1\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":3,\"path\":\"am-consumer1.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
+                "{\"repo\":\"am-consumer1\",\"packageId\":\"Contoso.Json\",\"declaredConstraint\":\"11.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":4,\"path\":\"am-consumer1.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
+                "{\"repo\":\"am-consumer2\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":3,\"path\":\"am-consumer2.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
             };
             for (var i = 0; i < amFacts.Count; i++) // each repository's rows state the commit its checkout is at
                 foreach (var (leaf, sha) in amHead)
@@ -5984,7 +5986,9 @@ public static class Program
         // ---- apply: the files are the proof. The locator accepts Include= and Update= alike (correct for a real
         // site); what stops the edit is that an unqualified row never reaches the manifest ----
         string[] Csproj(params string[] refs) => ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <ItemGroup>", .. refs.Select(r => $"    {r}"), "  </ItemGroup>", "</Project>", ""];
-        string[] Pins() => ["<Project>", "  <ItemGroup>", $"    <PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", "  </ItemGroup>", "</Project>", ""];
+        // central package management is ON, as a restorable repository has it: NuGet reads the switch wherever the
+        // evaluation sets it, so it stands after the pins and the pins keep their lines
+        string[] Pins() => ["<Project>", "  <ItemGroup>", $"    <PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", "  </ItemGroup>", "  <PropertyGroup>", "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", "  </PropertyGroup>", "</Project>", ""];
         string Checkout(string repo, params (string Rel, string[] Lines)[] files)
         {
             var dir = Path.Combine(root, "checkouts", repo);
@@ -5999,7 +6003,9 @@ public static class Program
         {
             var perRepo = FixtureFor(repo, "lib-producer"); // one checkout maps one repo's edits (the apply contract)
             var outDir = Path.Combine(root, "apply", repo); Directory.CreateDirectory(outDir);
-            if (Apply.Run(perRepo, Checkout(repo, files), outDir) != 0) throw new Exception($"apply exited non-zero for {repo}");
+            var rc = 0; var error = "";
+            error = StderrOf(() => rc = Apply.Run(perRepo, Checkout(repo, files), outDir));
+            if (rc != 0) throw new Exception($"apply exited {rc} for {repo}: {error.Trim()}");
             var doc = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, "apply.v1.json")));
             return doc.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == repo)
                 .Select(u => (u.GetProperty("action").GetString() ?? "",
@@ -6032,9 +6038,9 @@ public static class Program
             // what does establish membership still owns a site — the pin edit for a declared versionless reference
             Expect("app-include-qualified", "app-include-qualified|Directory.Packages.props|3|1.0.0->2.0.0", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" />")), ("Directory.Packages.props", pins));
             // a lock row corroborates the reference and says nothing about the site. The scan did not state the operation, so the
-            // checkout does: an Update of a package the project does not declare edits nothing — refused, and named
+            // checkout does: an Update with no declaration in effect where it is evaluated edits nothing — refused, and named
             Expect("app-include-locked", "", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
-            ExpectNote("app-include-locked", "Update of a package this project does not declare", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
+            ExpectNote("app-include-locked", "no declaration of the package is in effect where the Update at src/App.csproj:6 is evaluated", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
             // the same evidence over a checkout that declares the reference: the Include is the site, and it is edited
             Expect("app-include-locked", "app-include-locked|src/App.csproj|6|1.0.0->2.0.0", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />")));
             // an Update is a site when the base declaration is found: earlier in the same project file, or in the Directory.Build.props it imports
@@ -6044,14 +6050,19 @@ public static class Program
             // a project that imports something ua cannot follow is not guessed at
             string[] updateWithUnfollowedImport = ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <Import Project=\"other.props\" />", "  <PackageReference Update=\"" + widget + "\" Version=\"1.0.0\" />", "</Project>", ""];
             Expect("app-include-locked", "", ("src/App.csproj", updateWithUnfollowedImport));
-            ExpectNote("app-include-locked", "cannot be established", ("src/App.csproj", updateWithUnfollowedImport));
-            // stale evidence: the scan holds one row, the checkout holds a later Update that supersedes it — never edited on the scan's word
-            Expect("app-include-locked", "", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
-            ExpectNote("app-include-locked", "superseded in the checkout by src/App.csproj:7", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
+            ExpectNote("app-include-locked", "an import that is not in the checkout at the evidence revision (src/other.props)", ("src/App.csproj", updateWithUnfollowedImport));
+            // stale evidence: the scan holds one row, the checkout holds a later Update that supersedes it — never edited on the
+            // scan's word, and the run refuses: the site the project resolves through is one the evidence holds no row for
+            try { Edits("app-include-locked", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />"))); bad.Add("a later Update the scan holds no row for was not refused"); }
+            catch (Exception ex)
+            {
+                if (!ex.Message.Contains("exited 6", StringComparison.Ordinal) || !ex.Message.Contains("stale evidence: the site src/App.csproj:7 1.1.0 that src/App.csproj resolves Example.Widget through is not in the evidence", StringComparison.Ordinal))
+                    bad.Add($"a later Update the scan holds no row for must refuse the run by name (got {ex.Message})");
+            }
             // one project resolves the package through ONE site — the Update that supersedes the Include. It is the site edited; the Include is kept and named
             Expect("app-include-update-qualified", "app-include-update-qualified|src/App.csproj|7|1.1.0->2.0.0",
                 ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
-            ExpectNote("app-include-update-qualified", "not edited: src/App.csproj:6 1.0.0 — superseded for src/App.csproj by src/App.csproj:7",
+            ExpectNote("app-include-update-qualified", "not edited: src/App.csproj:6 1.0.0 — src/App.csproj resolves Example.Widget through src/App.csproj:7, not here",
                 ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
             Expect("app-include-update-locked", "app-include-update-locked|src/App.csproj|7|1.1.0->2.0.0",
                 ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
@@ -6318,7 +6329,9 @@ public static class Program
                     var perRepo = Path.Combine(root, "fixtures-1036", "apply-" + repo); Directory.CreateDirectory(perRepo);
                     if (Ingest.Run([.. scans, ScanDir("lib-producer")], perRepo, Path.Combine(sidecars, "producer-evidence.v0.json"), ownership, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero for {repo}");
                     var outDir = Path.Combine(root, "apply-1036", repo); Directory.CreateDirectory(outDir);
-                    if (Apply.Run(perRepo, Checkout(repo, files), outDir) != 0) throw new Exception($"apply exited non-zero for {repo}");
+                    var rcApply = 0; var errorApply = "";
+                    errorApply = StderrOf(() => rcApply = Apply.Run(perRepo, Checkout(repo, files), outDir));
+                    if (rcApply != 0) throw new Exception($"apply exited {rcApply} for {repo}: {errorApply}");
                     var doc = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, "apply.v1.json")));
                     return doc.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == repo)
                         .Select(u => (u.GetProperty("action").GetString() ?? "",
@@ -6333,7 +6346,7 @@ public static class Program
                 string[] centralPins = ["<Project>", "  <PropertyGroup>", "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", "  </PropertyGroup>", "  <ItemGroup>", $"    <PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", "  </ItemGroup>", "</Project>", ""];
                 Want("edit t-plain", EditsOf("t-plain", ("src/App.csproj", declared)), "src/App.csproj|6|1.0.0->2.0.0");
                 Want("edit t-update", EditsOf("t-update", ("src/App.csproj", declaredAndUpdated)), "src/App.csproj|7|1.1.0->2.0.0");
-                if (!FirstNote("t-update", ("src/App.csproj", declaredAndUpdated)).Contains("not edited: src/App.csproj:6 1.0.0 — superseded for src/App.csproj by src/App.csproj:7", StringComparison.Ordinal))
+                if (!FirstNote("t-update", ("src/App.csproj", declaredAndUpdated)).Contains("not edited: src/App.csproj:6 1.0.0 — src/App.csproj resolves Example.Widget through src/App.csproj:7, not here", StringComparison.Ordinal))
                     bad.Add($"the superseded Include must be kept and named (note [{FirstNote("t-update", ("src/App.csproj", declaredAndUpdated))}])");
                 // the Update is audit-only as a row and the version's site as an edit: the note says both
                 if (!FirstNote("t-update", ("src/App.csproj", declaredAndUpdated)).Contains("audit only, never consumer evidence: src/App.csproj:7 Update (modification; version site for src/App.csproj)", StringComparison.Ordinal))
@@ -6422,7 +6435,8 @@ public static class Program
         BindScan("b-own", "src/App.csproj");
         BindScan("b-other", "src/Other.csproj");
         var ownBind = Path.Combine(sidecars, "ownership-bind.json");
-        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "p-include", "p-orphan", "p-drift", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "p-include", "p-orphan", "p-drift",
+                "w-imports", "w-import", "w-thisdir", "w-override", "w-override-cpm", "w-override-order", "w-nested", "w-cond", "w-removed", "w-target", "w-dbt", "w-dbp", "w-shared", "w-pindup", "w-cpmversion", "w-pincase", "w-sdk", "w-fancy", "w-choose", "w-link", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
         string BindFixture(string name, params string[] repos)
         {
             var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
@@ -6786,6 +6800,226 @@ public static class Program
             if (bad.Count > 0) throw new Exception($"{bad.Count} row check(s) wrong: " + string.Join("; ", bad));
         });
 
+        // ---- item 2: which site a project's resolution goes through. Read from the verified checkout in MSBuild's own
+        // evaluation order — every rule measured against MSBuild and a real restore — or refused by name. A site is an
+        // edit only when it is THE site a project resolves the package through.
+        {
+            string[] Group(params string[] items) => ["  <ItemGroup>", .. items.Select(i => "    " + i), "  </ItemGroup>"];
+            string[] SdkProj(params string[] body) => ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", .. body, "</Project>", ""];
+            string[] Props(params string[] body) => ["<Project>", .. body, "</Project>", ""];
+            string[] PinFile(params string[] pins) => ["<Project>", "  <PropertyGroup>", "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>", "  </PropertyGroup>", .. Group(pins), "</Project>", ""]; // the pins sit from line 6
+            string Include(string version = "", string? extra = null, string id = widget) => $"<PackageReference Include=\"{id}\"{(version.Length > 0 ? $" Version=\"{version}\"" : "")}{extra} />";
+            string Update(string version = "", string? extra = null) => $"<PackageReference Update=\"{widget}\"{(version.Length > 0 ? $" Version=\"{version}\"" : "")}{extra} />";
+            // a reference row the scan states (owner and site may differ), and an operation row it keeps for audit
+            string RefAt(string repo, string file, int line, string version, string? project = null, string? versionOverride = null, string? declaration = null, string extractor = legacy, string id = widget)
+            {
+                var props = new Dictionary<string, string>();
+                if (version.Length > 0) props["version"] = version;
+                if (versionOverride is not null) props["versionOverride"] = versionOverride;
+                if (declaration is not null) props["syntheticDeclaration"] = declaration;
+                return Row(repo, "PackageReferenced", file, line, id, props, "ProjectFileExtractor", extractor, project);
+            }
+            string OpAt(string repo, string file, int line, string project, string version = "", string? versionOverride = null)
+            {
+                var props = new Dictionary<string, string> { ["operation"] = "Update", ["reason"] = "modification", ["dependencyScope"] = "unknown" };
+                if (version.Length > 0) props["version"] = version;
+                if (versionOverride is not null) props["versionOverride"] = versionOverride;
+                return Row(repo, "NuGetPackageOperation", file, line, widget, props, "ProjectFileExtractor", capable, project);
+            }
+            void Consumer(string repo, string project, string? lockfile = null, string id = widget)
+            {
+                lockfile ??= project[..project.LastIndexOf('/')] + "/packages.lock.json"; // a lock file sits in its project's own directory, as NuGet writes it
+                Scan(repo, [.. File.ReadAllLines(Path.Combine(ScanDir(repo), "facts.ndjson")), Lock(repo, lockfile, 5, id, "1.0.0", "direct"), ProjectAt(repo, project), Targets(repo, project, "net8.0")]);
+            }
+            // what ua apply --repo does with the repository's evidence and this checkout: its edits, its note, and its exit
+            (string Edits, string Note, int Exit, string Error) Run(string repo, params (string Rel, string[] Lines)[] files)
+            {
+                var outDir = Path.Combine(root, "apply-owner", repo);
+                var rc = 0;
+                var error = StderrOf(() => rc = Apply.Run(BindFixture("owner-" + repo, repo), Checkout(repo, files), outDir));
+                if (rc != 0) return ("", "", rc, error);
+                var units = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "apply.v1.json"))).RootElement.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == repo).ToList();
+                return (string.Join(" ; ", units.SelectMany(u => u.GetProperty("edits").EnumerateArray()).Select(e => $"{e.GetProperty("path")}:{e.GetProperty("line")} {e.GetProperty("oldVersion")}->{e.GetProperty("newVersion")}")),
+                        string.Join(" | ", units.Select(u => u.TryGetProperty("note", out var n) ? n.GetString() ?? "" : "")), 0, "");
+            }
+            const string conditional = "  <ItemGroup Condition=\" '$(UseWidget)' == 'true' \">";
+            var sharedPin = PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", "<PackageVersion Include=\"Example.Other\" Version=\"1.0.0\" />");
+
+            // ---- the seven shapes that reproduced against the committed engine (each a reported edit that moved nothing),
+            // and what stands in for them: a named refusal, or the one site the project really resolves through ----
+            Case("ownership-refused (a site is an edit only when it is THE site a project resolves the package through, as the verified checkout shows it in MSBuild's evaluation order; where that cannot be established the site is refused by name — two imported declarations, a VersionOverride outranked by a later Update Version, a root pin that does not govern, a conditional, removed or Target-scoped declaration, a Version beside a pin, a duplicate pin, an SDK or an import ua cannot read, and a shared pin with one project unresolved)", () =>
+            {
+                var bad = new List<string>();
+                void Want(string what, (string Edits, string Note, int Exit, string Error) got, string edits, params string[] note)
+                {
+                    if (got.Exit != 0) { bad.Add($"{what}: apply exited {got.Exit} — {got.Error}"); return; }
+                    if (got.Edits != edits) bad.Add($"{what}: edits [{got.Edits}] (want [{edits}])");
+                    foreach (var text in note) if (!got.Note.Contains(text, StringComparison.Ordinal)) bad.Add($"{what}: the note must say [{text}] (got [{got.Note}])");
+                }
+                // two imported declarations: MSBuild keeps both items and NuGet resolves from the LOWEST, whichever file is imported last
+                Scan("w-imports", RefAt("w-imports", "src/Shared/A.props", 3, "1.1.0", "src/App/App.csproj"), RefAt("w-imports", "src/Shared/B.props", 3, "1.2.0", "src/App/App.csproj"));
+                Consumer("w-imports", "src/App/App.csproj");
+                Want("two imported declarations", Run("w-imports",
+                    ("src/App/App.csproj", SdkProj("  <Import Project=\"..\\Shared\\A.props\" />", "  <Import Project=\"..\\Shared\\B.props\" />")),
+                    ("src/Shared/A.props", Props(Group(Include("1.1.0")))), ("src/Shared/B.props", Props(Group(Include("1.2.0"))))),
+                    "", "declared twice", "src/Shared/A.props:3 1.1.0", "src/Shared/B.props:3 1.2.0");
+                // Include VersionOverride, then an ordinary Update Version: the item keeps both and restore asks for the override
+                foreach (var (repo, files, rows) in new (string, (string Rel, string[] Lines)[], string[])[]
+                {
+                    ("w-override", [("src/App.csproj", SdkProj(Group(Include("", $" VersionOverride=\"1.1.0\""), Update("1.2.0"))))],
+                        [RefAt("w-override", site, 6, "", site, versionOverride: "1.1.0", declaration: "include", extractor: capable), OpAt("w-override", site, 7, site, "1.2.0")]),
+                    ("w-override-cpm", [("src/App.csproj", SdkProj(Group(Include("", $" VersionOverride=\"1.1.0\""), Update("1.2.0")))), ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />"))],
+                        [RefAt("w-override-cpm", site, 6, "", site, versionOverride: "1.1.0", declaration: "include", extractor: capable), OpAt("w-override-cpm", site, 7, site, "1.2.0"), Pin("w-override-cpm", "Directory.Packages.props", 6, widget, "1.0.0")]),
+                })
+                {
+                    Scan(repo, rows); Consumer(repo, site);
+                    Want(repo, Run(repo, files), $"{site}:6 1.1.0->2.0.0", $"{site}:7 1.2.0");
+                }
+                // a nested Directory.Packages.props governs the project; the root pin does not
+                Scan("w-nested", RefAt("w-nested", "src/sub/App.csproj", 6, ""), Pin("w-nested", "Directory.Packages.props", 6, widget, "1.0.0"), Pin("w-nested", "src/sub/Directory.Packages.props", 6, widget, "1.5.0"));
+                Consumer("w-nested", "src/sub/App.csproj");
+                Want("a nested pin governs", Run("w-nested", ("src/sub/App.csproj", SdkProj(Group(Include()))), ("src/sub/Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.5.0\" />")), ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />"))),
+                    "src/sub/Directory.Packages.props:6 1.5.0->2.0.0", "Directory.Packages.props:6 1.0.0");
+                // the base of an Update is conditional, removed, or inside a Target: nothing is in effect where the Update is evaluated
+                Scan("w-cond", RefAt("w-cond", site, 6, "1.0.0"), RefAt("w-cond", site, 9, "1.1.0"));
+                Consumer("w-cond", site);
+                Want("a conditional declaration", Run("w-cond", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", conditional, "    " + Include("1.0.0"), "  </ItemGroup>", .. Group(Update("1.1.0")), "</Project>", ""])),
+                    "", "conditional", $"{site}:6 1.0.0", $"{site}:9 1.1.0");
+                Scan("w-removed", RefAt("w-removed", site, 6, "1.0.0"), RefAt("w-removed", site, 10, "1.1.0"));
+                Consumer("w-removed", site);
+                Want("a removed declaration", Run("w-removed", (site, SdkProj(["  <ItemGroup>", "    " + Include("1.0.0"), $"    <PackageReference Remove=\"{widget}\" />", "  </ItemGroup>", .. Group(Update("1.1.0"))]))),
+                    "", "removed", $"{site}:10 1.1.0");
+                Scan("w-target", RefAt("w-target", site, 6, "1.0.0"), RefAt("w-target", site, 9, "1.1.0"));
+                Consumer("w-target", site);
+                Want("a declaration inside a Target", Run("w-target", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <Target Name=\"Late\">", "    " + Include("1.0.0"), "  </Target>", .. Group(Update("1.1.0")), "</Project>", ""])),
+                    "", "inside a Target", $"{site}:9 1.1.0");
+                // a Version on the reference beside a central pin: restore refuses it (NU1008); a package pinned twice: NuGet takes the lowest
+                Scan("w-cpmversion", RefAt("w-cpmversion", site, 6, "1.1.0"), Pin("w-cpmversion", "Directory.Packages.props", 6, widget, "1.0.0"));
+                Consumer("w-cpmversion", site);
+                Want("a Version under central package management", Run("w-cpmversion", (site, SdkProj(Group(Include("1.1.0")))), ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />"))),
+                    "", "under central package management", $"{site}:6 1.1.0");
+                Scan("w-pindup", RefAt("w-pindup", site, 6, ""), Pin("w-pindup", "Directory.Packages.props", 6, widget, "1.0.0"), Pin("w-pindup", "Directory.Packages.props", 7, widget, "1.5.0"));
+                Consumer("w-pindup", site);
+                Want("a package pinned twice", Run("w-pindup", (site, SdkProj(Group(Include()))), ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageVersion Include=\"{widget}\" Version=\"1.5.0\" />"))),
+                    "", "pinned twice", "Directory.Packages.props:6 1.0.0", "Directory.Packages.props:7 1.5.0");
+                // a Choose picks its branches by conditions ua does not read
+                Scan("w-choose", RefAt("w-choose", site, 8, "1.0.0"));
+                Consumer("w-choose", site);
+                Want("a Choose", Run("w-choose", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <Choose>", "    <When Condition=\" '$(UseWidget)' == 'true' \">", "      <ItemGroup>", "        " + Include("1.0.0"), "      </ItemGroup>", "    </When>", "  </Choose>", "</Project>", ""])),
+                    "", "uses Choose", $"{site}:8 1.0.0");
+                // an SDK ua does not read may add package references; an import written with a property cannot be followed
+                Scan("w-sdk", RefAt("w-sdk", site, 6, "1.0.0"));
+                Consumer("w-sdk", site);
+                Want("an SDK ua does not read", Run("w-sdk", (site, ["<Project Sdk=\"MSTest.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", .. Group(Include("1.0.0")), "</Project>", ""])),
+                    "", "SDK ua does not read (MSTest.Sdk)", $"{site}:6 1.0.0");
+                Scan("w-fancy", RefAt("w-fancy", site, 7, "1.0.0"));
+                Consumer("w-fancy", site);
+                Want("an import ua cannot follow", Run("w-fancy", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <Import Project=\"$(SolutionDir)build\\common.props\" />", .. Group(Include("1.0.0")), "</Project>", ""])),
+                    "", "cannot follow", $"{site}:7 1.0.0");
+                // a shared pin with one project unresolved is blocked; a site inside another project's own file is still an edit
+                Scan("w-shared", RefAt("w-shared", "src/A/A.csproj", 6, ""), RefAt("w-shared", "src/B/B.csproj", 6, ""), RefAt("w-shared", "src/C/C.csproj", 6, "", versionOverride: "1.0.0"), Pin("w-shared", "Directory.Packages.props", 6, widget, "1.0.0"));
+                Consumer("w-shared", "src/A/A.csproj"); Consumer("w-shared", "src/B/B.csproj"); Consumer("w-shared", "src/C/C.csproj");
+                Want("a shared pin with an unresolved project", Run("w-shared",
+                    ("Directory.Packages.props", sharedPin),
+                    ("src/A/A.csproj", SdkProj(Group(Include()))),
+                    ("src/B/B.csproj", ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", conditional, "    " + Include(), "  </ItemGroup>", "</Project>", ""]),
+                    ("src/C/C.csproj", SdkProj(Group(Include("", $" VersionOverride=\"1.0.0\""))))),
+                    "src/C/C.csproj:6 1.0.0->2.0.0", "shared", "src/B/B.csproj", "Directory.Packages.props:6 1.0.0");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} ownership check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("ownership-established (the site a project really resolves the package through is the one edited, in MSBuild's evaluation order — a declaration in a followed import, written from the importing file's own directory too; a later VersionOverride; an Update in Directory.Build.targets, which applies, and not one in Directory.Build.props, which does not; a central pin bound by NuGet identity) — the same before and after this round", () =>
+            {
+                var bad = new List<string>();
+                void Want(string what, (string Edits, string Note, int Exit, string Error) got, string edits, params string[] note)
+                {
+                    if (got.Exit != 0) { bad.Add($"{what}: apply exited {got.Exit} — {got.Error}"); return; }
+                    if (got.Edits != edits) bad.Add($"{what}: edits [{got.Edits}] (want [{edits}])");
+                    foreach (var text in note) if (!got.Note.Contains(text, StringComparison.Ordinal)) bad.Add($"{what}: the note must say [{text}] (got [{got.Note}])");
+                }
+                foreach (var (repo, import) in new[] { ("w-import", "..\\Shared\\A.props"), ("w-thisdir", "$(MSBuildThisFileDirectory)..\\Shared\\A.props") })
+                {
+                    Scan(repo, RefAt(repo, "src/Shared/A.props", 3, "1.1.0", "src/App/App.csproj"));
+                    Consumer(repo, "src/App/App.csproj");
+                    Want(repo, Run(repo, ("src/App/App.csproj", SdkProj($"  <Import Project=\"{import}\" />")), ("src/Shared/A.props", Props(Group(Include("1.1.0"))))),
+                        "src/Shared/A.props:3 1.1.0->2.0.0");
+                }
+                // a later Update sets the metadata in effect: VersionOverride outranks the Version the declaration carries
+                Scan("w-override-order", RefAt("w-override-order", site, 6, "1.0.0", site, declaration: "include", extractor: capable), OpAt("w-override-order", site, 7, site, versionOverride: "1.1.0"));
+                Consumer("w-override-order", site);
+                Want("a later VersionOverride", Run("w-override-order", (site, SdkProj(Group(Include("1.0.0"), Update("", $" VersionOverride=\"1.1.0\""))))),
+                    $"{site}:7 1.1.0->2.0.0", $"{site}:6 1.0.0");
+                // Directory.Build.targets is imported after the project: its Update applies. Directory.Build.props is imported before it: its Update finds nothing.
+                Scan("w-dbt", RefAt("w-dbt", site, 6, "1.0.0"), RefAt("w-dbt", "Directory.Build.targets", 3, "1.1.0"));
+                Consumer("w-dbt", site);
+                Want("an Update in Directory.Build.targets", Run("w-dbt", (site, SdkProj(Group(Include("1.0.0")))), ("Directory.Build.targets", Props(Group(Update("1.1.0"))))),
+                    "Directory.Build.targets:3 1.1.0->2.0.0", $"{site}:6 1.0.0");
+                Scan("w-dbp", RefAt("w-dbp", "Directory.Build.props", 3, "1.1.0"), RefAt("w-dbp", site, 6, "1.0.0"));
+                Consumer("w-dbp", site);
+                Want("an Update in Directory.Build.props", Run("w-dbp", ("Directory.Build.props", Props(Group(Update("1.1.0")))), (site, SdkProj(Group(Include("1.0.0"))))),
+                    $"{site}:6 1.0.0->2.0.0", "Directory.Build.props:3 1.1.0");
+                // a central pin is bound by NuGet package identity — the files spell the id in lowercase and the package is
+                // Example.Widget — and a look-alike beside it is not touched. The evidence spells the id as the files do.
+                var lower = widget.ToLowerInvariant();
+                Scan("w-pincase", RefAt("w-pincase", site, 6, "", id: lower), Pin("w-pincase", "Directory.Packages.props", 6, lower, "1.0.0"));
+                Consumer("w-pincase", site, id: lower);
+                var pincase = Run("w-pincase", (site, SdkProj(Group(Include(id: lower)))),  ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{lower}\" Version=\"1.0.0\" />", "<PackageVersion Include=\"Example.Other\" Version=\"1.0.0\" />")));
+                Want("a central pin bound by identity", pincase, "Directory.Packages.props:6 1.0.0->2.0.0");
+                // the reading itself, asked directly of the checkout: the pin in either spelling, the look-alike never
+                var read = Effective.Of(new BoundCheckout(BoundCheckout.Canonicalize(Path.Combine(root, "checkouts", "w-pincase"), new RealCheckoutFiles())!, "w-pincase", new string('0', 39) + "1", "test", true, new RealCheckoutFiles()));
+                var bound = read.Of(site, widget.ToUpperInvariant());
+                if (bound.Site is not { Path: "Directory.Packages.props", Line: 6, Kind: "E2", Version: "1.0.0" } || bound.Why is not null) bad.Add($"a central pin bound by identity: the reading is {(bound.Site is { } bs ? $"{bs.At} {bs.Kind} {bs.Version}" : "no site")} {bound.Why} (want Directory.Packages.props:6 E2 1.0.0)");
+                if (read.Of(site, "Example.Other").Site is not null) bad.Add("a central pin bound by identity: the project was read as resolving Example.Other, which it does not reference");
+                if (read.Of(site, "Example.Widget.Extensions") is { Site: not null }) bad.Add("a central pin bound by identity: the look-alike was read as the package");
+                // a site in a file every project around it imports is reported as shared; one in a project's own file is not
+                string SharedOf(string repo)
+                {
+                    var all = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "apply-owner", repo, "apply.v1.json"))).RootElement.GetProperty("waves").EnumerateArray()
+                        .SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == repo).SelectMany(u => u.GetProperty("edits").EnumerateArray()).ToList();
+                    return all.Count == 1 ? (all[0].TryGetProperty("shared", out var shared) && shared.ValueKind == JsonValueKind.True ? "true" : "false") : $"{all.Count} edit(s)";
+                }
+                if (SharedOf("w-dbt") != "true") bad.Add($"an Update in Directory.Build.targets: an edit outside any project's own file must be reported as shared (got {SharedOf("w-dbt")})");
+                if (SharedOf("w-import") != "true") bad.Add($"a declaration in an imported file: an edit outside any project's own file must be reported as shared (got {SharedOf("w-import")})");
+                if (SharedOf("w-override-order") != "false") bad.Add($"a later VersionOverride: an edit in a project's own file is not shared (got {SharedOf("w-override-order")})");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} ownership check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("ownership-unlisted (a site outside every project's own file may govern any project, so it is an edit only when the checkout's project files could ALL be listed and every one of them read for the package: a linked directory ua does not follow blocks it by name, and the same tree without the link is an edit) — the rule and the reader's own account, asked directly", () =>
+            {
+                var bad = new List<string>();
+                Scan("w-link", RefAt("w-link", "src/A/A.csproj", 6, ""), Pin("w-link", "Directory.Packages.props", 6, widget, "1.0.0"));
+                Consumer("w-link", "src/A/A.csproj");
+                var engine = LoadEngine(BindFixture("owner-w-link", "w-link"));
+                var rows = engine.ApplyFacts("w-link").ToList();
+                string Outside = "linked is a link and was not followed";
+                // the repository: a central pin, one project that takes the package from it, and a directory that is a link to a tree outside it
+                var tree = Path.Combine(root, "plain", "w-link"); Directory.CreateDirectory(Path.Combine(tree, "src", "A"));
+                File.WriteAllLines(Path.Combine(tree, "Directory.Packages.props"), PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />"));
+                File.WriteAllLines(Path.Combine(tree, "src", "A", "A.csproj"), SdkProj(Group(Include())));
+                var outside = Path.Combine(root, "outside", "w-link"); Directory.CreateDirectory(outside);
+                File.WriteAllLines(Path.Combine(outside, "B.csproj"), SdkProj(Group(Include("1.5.0"))));
+                string? linked = null;
+                try { linked = Directory.CreateSymbolicLink(Path.Combine(tree, "linked"), outside)?.FullName; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine("note: ownership-unlisted: this platform does not let the suite create a symbolic link; the linked-directory check was not run"); }
+                BoundCheckout Bound() => new(BoundCheckout.Canonicalize(tree, new RealCheckoutFiles())!, "w-link", new string('0', 39) + "1", "test", true, new RealCheckoutFiles());
+                if (linked is not null)
+                {
+                    var gaps = Bound().ProjectListingGaps();
+                    if (!gaps.Contains(Outside, StringComparer.Ordinal)) bad.Add($"the reader must name the directory it did not follow (got [{string.Join(" | ", gaps)}])");
+                    var (owners, _, _, refused) = Apply.EffectiveOwners("w-link", widget, rows, [], Bound(), null);
+                    if (owners.Count != 0 || !refused.List.Any(r => r.StartsWith("Directory.Packages.props:6 1.0.0 — the site is shared, and the checkout's project files could not all be listed (" + Outside + ")", StringComparison.Ordinal)))
+                        bad.Add($"a shared pin is an edit while a project may hide behind a link (got {owners.Count} owner(s); refused [{string.Join(" | ", refused.List)}])");
+                    Directory.Delete(linked);
+                }
+                // the same tree with nothing left unfollowed: the one project resolves the package through the pin, and the pin is the edit
+                if (Bound().ProjectListingGaps().Count != 0) bad.Add($"a tree with no link and no unreadable directory must list whole (got [{string.Join(" | ", Bound().ProjectListingGaps())}])");
+                var (owners2, _, _, refused2) = Apply.EffectiveOwners("w-link", widget, rows, [], Bound(), null);
+                if (owners2.Count != 1 || owners2[0].Path != "Directory.Packages.props" || owners2[0].Line != 6 || refused2.List.Count != 0)
+                    bad.Add($"without the link the pin must be the one edit (got {owners2.Count} owner(s) [{string.Join(", ", owners2.Select(o => $"{o.Path}:{o.Line}"))}]; refused [{string.Join(" | ", refused2.List)}])");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} unlisted check(s) wrong: " + string.Join("; ", bad));
+            });
+        }
+
         // ---- item 3: one rule for every consumer of edit derivation. No verified checkout, no edit ----
         if (OperatingSystem.IsWindows()) Console.WriteLine("note: the one-rule cases run where the suite's shells are POSIX; skipped on Windows");
         else
@@ -6902,7 +7136,7 @@ public static class Program
                 {
                     Want("update, plan: the orphan Update", EditsOf(planText), "");
                     var planNote = NoteOf(planText);
-                    if (!planNote.Contains("refused, not edited: ", StringComparison.Ordinal) || !planNote.Contains($"{site}:6 1.0.0", StringComparison.Ordinal) || !planNote.Contains("does not declare", StringComparison.Ordinal)) bad.Add($"update must name the orphan Update as refused, with the site and the reason (got [{planNote}])");
+                    if (!planNote.Contains("refused, not edited: ", StringComparison.Ordinal) || !planNote.Contains($"{site}:6 1.0.0", StringComparison.Ordinal) || !planNote.Contains("no declaration of the package is in effect where the Update at src/App.csproj:6 is evaluated", StringComparison.Ordinal)) bad.Add($"update must name the orphan Update as refused, with the site and the reason (got [{planNote}])");
                     if (planNote.Contains("advisory", StringComparison.Ordinal)) bad.Add("a verified checkout leaves nothing advisory");
                     var (rcApply, applyText) = UpdateOf(apply: true, "u-orphan");
                     if (rcApply != 0 || applyText is null) bad.Add($"execution must run to its report (exit {rcApply})");
@@ -7434,12 +7668,12 @@ public static class Program
                 git.Answers[K("rev-parse", "--verify", "--end-of-options", "main^{commit}")] = (0, sha + "\n");
                 git.Answers[K("rev-parse", "--show-toplevel")] = (0, checkout + "\n");
                 git.Answers[K("remote", "get-url", "origin")] = (0, "https://example.invalid/org/repo.git\n");
-                git.Answers[K("ls-tree", sha, "--", "src/App.csproj")] = (0, "100644 blob 3333333333333333333333333333333333333333\tsrc/App.csproj\n");
-                git.Answers[K("ls-tree", sha, "--", "src/Link.csproj")] = (0, "120000 blob 4444444444444444444444444444444444444444\tsrc/Link.csproj\n"); // a link: an entry whose text is a path
-                git.Answers[K("ls-tree", sha, "--", "src/Sub")] = (0, "160000 commit 5555555555555555555555555555555555555555\tsrc/Sub\n"); // a submodule: a commit of another repository
+                git.Answers[K("ls-tree", sha, "--", ":(top,literal)src/App.csproj")] = (0, "100644 blob 3333333333333333333333333333333333333333\tsrc/App.csproj\n");
+                git.Answers[K("ls-tree", sha, "--", ":(top,literal)src/Link.csproj")] = (0, "120000 blob 4444444444444444444444444444444444444444\tsrc/Link.csproj\n"); // a link: an entry whose text is a path
+                git.Answers[K("ls-tree", sha, "--", ":(top,literal)src/Sub")] = (0, "160000 commit 5555555555555555555555555555555555555555\tsrc/Sub\n"); // a submodule: a commit of another repository
                 git.Answers[K("cat-file", "blob", sha + ":src/App.csproj")] = (0, project);
                 git.Answers[K("cat-file", "blob", sha + ":src/Link.csproj")] = (0, "../outside/App.csproj"); // never asked: a link is not followed
-                git.Answers[K("ls-tree", "-r", "--name-only", sha, "--", "src")] = (0, "src/App.csproj\nsrc/Other.fsproj\nsrc/notes.txt\n");
+                git.Answers[K("ls-tree", "-r", "--name-only", sha, "--", ":(top,literal)src")] = (0, "src/App.csproj\nsrc/Other.fsproj\nsrc/notes.txt\n");
                 string? Named(string origin) => origin.Contains("example.invalid/org/repo", StringComparison.Ordinal) ? "org/repo" : null;
                 (string? Revision, string Why) At(string repo) => (sha, "");
                 (string? Revision, string Why) None(string repo) => (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
@@ -7484,6 +7718,13 @@ public static class Program
                 if (string.Join(",", listed.Select(x => x.Relative)) != "src/App.csproj,src/Other.fsproj") bad.Add($"the commit's project files were not listed through git ({string.Join(",", listed.Select(x => x.Relative ?? x.Why))})");
                 try { c.Write(c.Resolve("src/App.csproj").Absolute!, "x"); bad.Add("a commit's tree accepted a write"); }
                 catch (Exception ex) when (ex is InvalidOperationException) { }
+                // what the listing could not know is the tree's own account, asked of git each time: a link and a
+                // submodule are named; a listing git could not make is a gap in itself — never an empty tree
+                git.Answers[K("ls-tree", "-r", "-z", sha)] = (0, "100644 blob 3333333333333333333333333333333333333333\tsrc/App.csproj\u0000120000 blob 4444444444444444444444444444444444444444\tsrc/Link\u0000160000 commit 5555555555555555555555555555555555555555\tsrc/Sub\u0000");
+                var gaps = c.ProjectListingGaps();
+                if (string.Join(" | ", gaps) != "src/Link is a link and was not followed | src/Sub is a submodule and was not read") bad.Add($"the listing's gaps must name the link and the submodule (got [{string.Join(" | ", gaps)}])");
+                git.Answers[K("ls-tree", "-r", "-z", sha)] = (128, "");
+                if (c.ProjectListingGaps().Count != 1 || !c.ProjectListingGaps()[0].StartsWith("the commit's tree could not be listed", StringComparison.Ordinal)) bad.Add($"a listing git could not make must be one gap (got [{string.Join(" | ", c.ProjectListingGaps())}])");
                 File.WriteAllText(appFull, project);
 
                 // ---- refusals, each by name and before anything of the tree is read ----
