@@ -125,6 +125,63 @@ public sealed class Fact
     [JsonPropertyName("projects")] public List<string> Projects { get; set; } = new();
     [JsonPropertyName("commitSha")] public string CommitSha { get; set; } = "";
     [JsonPropertyName("path")] public string Path { get; set; } = "";
+    // Declaration eligibility (2026-12-19): is this row EVIDENCE OF MEMBERSHIP (the repo consumes
+    // the package) or only edit-site metadata? Ingest writes it on every row (Eligibility below).
+    // It is absent on operator-authored evidence (a person asserting a reference) and on files a
+    // pre-qualification ingest wrote; readers default those by the file's source.
+    [JsonPropertyName("eligibility")] public string? Eligibility { get; set; }
+}
+
+// Declaration eligibility — the ONE rule for "does this package-evidence row establish that the
+// repo consumes the package?" Ingest decides it; every reader (planner, apply, graph, registry,
+// the update layer) asks here, so no surface can re-derive a consumer from an edit site.
+//
+// Why it exists: the project-file scanner collapses <PackageReference Include="X"/> and
+// <PackageReference Update="X"/> into one fact with no operation on the row (TraceMap #1026).
+// An orphan Update modifies nothing, yet the row is byte-identical to a real reference — so a
+// scanner row alone cannot establish consumption. It can when the scanner's contract says the
+// row IS an eligible declaration (Ingest.ExplicitDeclaration — no extractor version is known to
+// qualify yet), or when an independent resolved DIRECT dependency corroborates it.
+//
+// Fail closed: a row with no eligibility in scanner output reads UNQUALIFIED, never a consumer.
+// Operator-authored evidence (anything not written by the scanner path) asserts its references
+// and stays a declaration — the flattening defect only ever entered through the scanner.
+public static class Eligibility
+{
+    public const string Declared = "declared";           // an explicit eligible declaration
+    public const string Corroborated = "corroborated";   // operation not stated by the scanner; a resolved direct dependency establishes membership
+    public const string Unqualified = "unqualified";     // neither: edit-site metadata only
+    public const string Derived = "derived";             // a central pin: membership is carried by the reference rows citing it
+
+    public const string ScannerSource = "tracemap-ingest";
+
+    // what drift.v1 and audit.v1 call a pin behind an unqualified row, and why it reads unclassified
+    // there — one sentence in both reports (audit pins its reason vocabulary exactly)
+    public const string UnqualifiedPinEvidence = "declaration-unqualified";
+    public const string UnqualifiedPinReason = "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update";
+
+    public static string Of(Fact fact, string? source)
+    {
+        if (!string.IsNullOrEmpty(fact.Eligibility)) return fact.Eligibility!;
+        if (!string.Equals(source, ScannerSource, StringComparison.Ordinal)) return Declared;
+        // scanner output written before qualification existed: a packages.config entry is always
+        // a real reference (that format has no modification operation); nothing else is
+        return fact.Format == "packages.config" ? Declared : Unqualified;
+    }
+
+    // a row that establishes membership on its own
+    public static bool IsConsumerEvidence(Fact fact, string? source) => Of(fact, source) is Declared or Corroborated;
+
+    // The consumer rows of one evidence file: declarations, corroborated rows, and the central
+    // pins they cite. Everything else is edit-site metadata (kept on disk, never a consumer).
+    public static List<Fact> ConsumerFacts(PackageEvidence evidence)
+    {
+        var rows = evidence.Facts;
+        var cites = rows.Where(f => IsConsumerEvidence(f, evidence.Source))
+            .Select(f => (Repo: f.Repo, Pkg: f.PackageId.ToLowerInvariant())).ToHashSet();
+        return rows.Where(f => IsConsumerEvidence(f, evidence.Source)
+            || (Of(f, evidence.Source) == Derived && f.Format == "cpm" && cites.Contains((f.Repo, f.PackageId.ToLowerInvariant())))).ToList();
+    }
 }
 
 public sealed class ScanCoverage

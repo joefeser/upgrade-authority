@@ -13,7 +13,8 @@
         "src/App/App.csproj"
       ],
       "commitSha": "afb7999a7b8195e40f28aa9cdb8c9f502dc302f6",
-      "path": "src/App/App.csproj"
+      "path": "src/App/App.csproj",
+      "eligibility": "corroborated"
     }
   ],
   "scanCoverage": [

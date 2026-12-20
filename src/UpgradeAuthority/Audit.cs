@@ -161,6 +161,15 @@ public static class Audit
                 NoteSpelling(pinSpell, f.PackageId);
                 rows.Add((repo, f.PackageId, f.DeclaredConstraint, "declared-pin"));
             }
+        // declaration eligibility: a row that cannot establish membership is not a declared pin, but it
+        // IS an observation — reported as unclassified (lowest precedence), never silently absent
+        foreach (var (repo, facts) in engine.UnqualifiedView)
+            foreach (var f in facts)
+            {
+                if (f.Format == "cpm" || !Apply.IsExactPin(f.DeclaredConstraint)) continue;
+                NoteSpelling(pinSpell, f.PackageId); // the pin tier: a package seen only through such rows keeps the site's spelling
+                rows.Add((repo, f.PackageId, f.DeclaredConstraint, Eligibility.UnqualifiedPinEvidence));
+            }
         if (skippedNull > 0) Console.Error.WriteLine($"note: {skippedNull} lockfile row(s) with no resolved version skipped — unevidenced resolution never counts");
         string SpellingOf(string key) =>
             lockSpell.TryGetValue(key, out var ls) && ls.Count > 0 ? ls.Min!
@@ -197,7 +206,8 @@ public static class Audit
                 {
                     var r = grp.OrderBy(x => x.Evidence == "lockfile" ? 0 : x.Evidence == "deps.json" ? 1 : 2).First();
                     var inst = new AuditInstallation { Repo = r.Repo, Version = r.Version, Evidence = r.Evidence };
-                    if (isExportGap && !gapHasPayload) { inst.Status = "unclassified"; inst.Reason = ExportGapReason; }
+                    if (r.Evidence == Eligibility.UnqualifiedPinEvidence) { inst.Status = "unclassified"; inst.Reason = Eligibility.UnqualifiedPinReason; }
+                    else if (isExportGap && !gapHasPayload) { inst.Status = "unclassified"; inst.Reason = ExportGapReason; }
                     else
                     {
                         var listed = adv.VulnerableVersions?.FirstOrDefault(v => ListMatches(v, r.Version));

@@ -2,9 +2,9 @@
 
 ## Summary
 - Delta: Newtonsoft.Json updated 12.0.3 → 13.0.3 (nuget)
-- Repositories: 4 affected · 0 not-affected · 0 unknown
+- Repositories: 3 affected · 0 not-affected · 1 unknown
 - Version disagreements: 2 — see Uncertainty
-- Waves: 2 (2 ready, 0 conditional, 0 provisional)
+- Waves: 1 (1 ready, 0 conditional, 0 provisional)
 
 ## Waves
 
@@ -12,26 +12,22 @@
 - Prerequisites:
   - Newtonsoft.Json 13.0.3 available from the public feed (Newtonsoft.Json declared external via producer-evidence.v0; stated, not verified live)
 - **billing** · assumed-same-repo
-- **corelib** (publishes Contoso.Core) · assumed-same-repo
 - **shipping** · assumed-same-repo
-
-### Wave 2 — ready
-- Prerequisites:
-  - corelib publishes Contoso.Core rebuilt against Newtonsoft.Json 13.0.3 (stated, not verified live)
 - **svc** · assumed-same-repo
 
 ## Repositories
 | Repo | Classification | Ownership | Action | Evidence | Confidence | Why |
 |---|---|---|---|---|---|---|
 | billing | affected | self | executable | package-evidence.v0, lockfile-rows.v2 | declared ×1 | transitive path billing -> Contoso.Payments -> Newtonsoft.Json evidenced by billing's lockfile rows (Newtonsoft.Json transitive via Contoso.Payments) |
-| corelib | affected | self | executable | package-evidence.v0, producer-evidence.v0 | declared ×1 | direct reference to Newtonsoft.Json (src/Core.csproj); produces Contoso.Core — bump + republish flows the update; Newtonsoft.Json attribution: DECLARED external via producer-evidence.v0 externalPackages (evidence-backed, not inferred from producer absence — absence alone means unknown, per F3a) |
 | shipping | affected | self | executable | package-evidence.v0, lockfile-rows.v2 | declared ×1 | transitive path shipping -> Contoso.Payments -> Newtonsoft.Json evidenced by shipping's lockfile rows (Newtonsoft.Json transitive via Contoso.Payments) |
 | svc | affected | self | executable | package-evidence.v0, lockfile-rows.v2 | declared ×1 | transitive path svc -> Contoso.Core -> Newtonsoft.Json evidenced by svc's lockfile rows (Newtonsoft.Json transitive via Contoso.Core) |
+| corelib | unknown | self | unknown | package-evidence.v0 | declared ×1 | classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence |
 
 ## Uncertainty
 
 ### Gaps
 - **Newtonsoft.Json producer**: Newtonsoft.Json is declared external via producer-evidence.v0 externalPackages — attribution is evidence-backed; no scanner/advisory input is claimed (V0 does not ingest scanners)
+- **corelib declaration not qualified**: 1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the scan's project-file extractor did not distinguish PackageReference Include from Update, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency
 - **svc coverage (lockfile-evidenced)**: scan gaps on NuGet lockfile analysis reported `packages-lock-group-unsupported`. — svc is affected via lockfile-evidenced transitive exposure; the gaps qualify how much additional work is unknown, they do not erase the evidenced exposure
 
 ### Findings

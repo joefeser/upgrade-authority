@@ -8,9 +8,9 @@
   "summary": {
     "packagesObserved": 4,
     "behind": 1,
-    "current": 2,
+    "current": 1,
     "ahead": 1,
-    "unclassified": 4,
+    "unclassified": 5,
     "unknownFeedPackages": 1
   },
   "packages": [
@@ -107,16 +107,17 @@
       "latest": "3.1.1",
       "statuses": {
         "behind": 0,
-        "current": 2,
+        "current": 1,
         "ahead": 0,
-        "unclassified": 0
+        "unclassified": 1
       },
       "installations": [
         {
           "repo": "cleanrepo",
           "version": "3.1.1",
-          "evidence": "declared-pin",
-          "status": "current"
+          "evidence": "declaration-unqualified",
+          "status": "unclassified",
+          "reason": "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update"
         },
         {
           "repo": "svc",

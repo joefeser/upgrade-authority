@@ -70,7 +70,7 @@ public static class Packet
             {
                 ("humanRequest", HumanRequestConst),
                 ("sourceRefs", SortedSet(wave.ReleaseUnits.Select(u => u.Repo)
-                    .Concat(engine.FactsView.Keys.Concat(engine.LockRowsView.Keys).Select(r => $"scan:{r}")).ToArray())), // PR9 r1: only repos with ingested scan evidence — never ownership-only names
+                    .Concat(engine.FactsView.Keys.Concat(engine.UnqualifiedView.Keys).Concat(engine.LockRowsView.Keys).Select(r => $"scan:{r}")).ToArray())), // PR9 r1: only repos with ingested scan evidence — never ownership-only names (a repo whose rows are all unqualified declarations was scanned too)
             }),
             ("requestedScope", SortedSet(wave.ReleaseUnits.SelectMany(u => new[] { u.Repo }.Concat(u.Packages)).ToArray())),
             ("loopPolicy", new List<(string, object)>

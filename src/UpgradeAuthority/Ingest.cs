@@ -48,6 +48,15 @@ public static class Ingest
         [JsonPropertyName("knownGaps")] public List<string>? KnownGaps { get; set; }
     }
 
+    // ---- the scanner's corrected contract (TraceMap #1026): the ONE integration point ----
+    // Given a project-file row's extractor version and its properties: "include" when the row IS an
+    // explicit eligible declaration, "update" when it is a modification site, null when the row
+    // carries no such statement. NO extractor version is known to qualify today — the pinned
+    // project-file/0.4.2 collapses Include and Update into one row — so the default answers null
+    // for everything and every scanner row reads unqualified. When the scanner ships its contract
+    // this delegate is where UA learns it; nothing about that contract is guessed here first.
+    internal static Func<string?, IReadOnlyDictionary<string, JsonElement>?, string?> ExplicitDeclaration { get; set; } = (_, _) => null; // (extractorVersion, properties)
+
     internal static string NormalizeRepoBasic(string repo) => NormBasic(repo); // SPEC-014: shared normalization
     static string NormBasic(string repo)
     {
@@ -58,6 +67,8 @@ public static class Ingest
         if (r.EndsWith(".git")) r = r[..^4];
         return r.TrimEnd('/');
     }
+
+    static string? ExtractorOf(TmFact f) => f.Evidence?.ExtractorVersion is { ValueKind: JsonValueKind.String } ev ? ev.GetString() : null; // which scanner version read the row (a non-string reads as absent)
 
     static string? Prop(TmFact f, params string[] keys)
     {
@@ -263,6 +274,37 @@ public static class Ingest
             return s.Projects.TryGetValue(projectPath, out var tfms) ? tfms : s.Projects[projectPath] = new(StringComparer.OrdinalIgnoreCase);
         }
         var deferredUnevidenced = new List<(string Repo, string Pkg, string FactId)>(); // resolved after the CPM pin correlation — see the gap-deferral note in the loop
+        // ---- declaration eligibility (TraceMap #1026; Eligibility in Models.cs) ----
+        // The project-file scanner collapses <PackageReference Include="X"/> and <PackageReference
+        // Update="X"/> into one row that carries no operation, so a row alone cannot establish that the
+        // repo consumes the package (an orphan Update modifies nothing). Membership is established only
+        // by (1) the scanner's own corrected contract stating an eligible declaration, or (2) something
+        // independent of the operation: a resolved DIRECT dependency for the same repo and package
+        // (a transitive resolution is not consumption), or a declared reference for the same repo and
+        // package — the Update of an item the repo really does reference. Everything else is
+        // edit-site metadata: kept on disk, never a consumer, never an edit.
+        var explicitIncludes = new HashSet<TmFact>();
+        var declaredRefs = new HashSet<(string Repo, string Pkg)>();
+        var resolvedDirect = new HashSet<(string Repo, string Pkg)>();
+        foreach (var (f, manifest, dir) in allFacts)
+        {
+            if (f.FactType != "PackageReferenced") continue;
+            var mk = Prop(f, "manifestKind");
+            var pkg = Prop(f, "packageName", "package", "name");
+            if (string.IsNullOrEmpty(pkg)) continue;
+            if (mk == "packages.lock.json" || mk == "deps.json")
+            {
+                if (Prop(f, "dependencyRelation") == "direct") resolvedDirect.Add((RepoKey(f, manifest), pkg.ToLowerInvariant()));
+                continue;
+            }
+            if (mk != "packages.config" && ExplicitDeclaration(ExtractorOf(f), f.Properties) == "include")
+            {
+                explicitIncludes.Add(f);
+                declaredRefs.Add((RepoKey(f, manifest), pkg.ToLowerInvariant()));
+            }
+        }
+        var unqualifiedRows = new Dictionary<string, List<string>>();          // repo → the packages its unqualified rows name
+        var unqualifiedExtractors = new Dictionary<string, SortedSet<string>>(); // repo → the extractor versions that could not state the operation
         foreach (var (f, manifest, dir) in allFacts)
         {
             if (f.FactType == "TargetFrameworkDeclared")
@@ -315,6 +357,20 @@ public static class Ingest
             if (ecosystem is not null && ecosystem != "nuget")
             { ingestGaps.Add($"skipped fact {f.FactId}: ecosystem '{ecosystem}' not supported in V0 (nuget only)"); repoIngestGaps.Add((key, $"ecosystem '{ecosystem}' not supported")); continue; }
 
+            // what makes this row evidence of MEMBERSHIP (see the eligibility note above the loop)
+            string eligibility;
+            if (mk == "packages.config") eligibility = Eligibility.Declared; // that format has no modification operation — an entry is a reference
+            else if (explicitIncludes.Contains(f)) eligibility = Eligibility.Declared;
+            else if (resolvedDirect.Contains((key, pkg.ToLowerInvariant())) || declaredRefs.Contains((key, pkg.ToLowerInvariant()))) eligibility = Eligibility.Corroborated;
+            else
+            {
+                eligibility = Eligibility.Unqualified; // edit-site metadata only — kept, never a consumer
+                if (!unqualifiedRows.TryGetValue(key, out var uqPackages)) unqualifiedRows[key] = uqPackages = new();
+                uqPackages.Add(pkg);
+                if (ExtractorOf(f) is { } extractor)
+                    (unqualifiedExtractors.TryGetValue(key, out var extractorSet) ? extractorSet : unqualifiedExtractors[key] = extractorSet = new(StringComparer.Ordinal)).Add(extractor);
+            }
+
             var version = Prop(f, "version");
             var versionOverrideEarly = Prop(f, "versionOverride");
             string constraint;
@@ -335,7 +391,7 @@ public static class Ingest
                 // probably all of the repos"). Redacted (hashed) versions carry their own marker.
                 var vh = Prop(f, "versionHash");
                 constraint = vh is not null ? $"redacted:{vh.Replace("version-hash:", "")}" : "";
-                if (constraint == "") deferredUnevidenced.Add((key, pkg!, f.FactId!));
+                if (constraint == "" && eligibility != Eligibility.Unqualified) deferredUnevidenced.Add((key, pkg!, f.FactId!)); // an unqualified row is not consumer evidence: its own diagnostic below covers it
             }
             else constraint = version;
 
@@ -365,6 +421,7 @@ public static class Ingest
                 Tfm = tfm, CommitSha = sha, Path = path,
                 Line = startLine, EndLine = endLine,
                 Projects = mk == "packages.config" ? new List<string>() : new List<string> { path }, // the reference lives in this project file
+                Eligibility = eligibility,
             };
             if (!evidence.TryGetValue(key, out var list)) evidence[key] = list = new();
             // SPEC-009 §3a occurrence-preserving dedup: same package twice in one project
@@ -374,6 +431,19 @@ public static class Ingest
         }
         foreach (var kv in evidence) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId + "\0" + a.Path + "\0" + Ord2(a.Line) + "\0" + Ord2(a.EndLine), b.PackageId + "\0" + b.Path + "\0" + Ord2(b.Line) + "\0" + Ord2(b.EndLine)));
         static string Ord2(int? n) => n?.ToString() ?? "";
+
+        // The diagnostic, one per repo — never silent. These rows are on disk as edit-site metadata,
+        // but they are not consumer evidence until the repo is rescanned with an extractor that states
+        // the operation, or a resolved direct dependency corroborates them. Coverage cannot read clean
+        // over them: a repo that loses a consumer this way must not look like clean coverage.
+        foreach (var (repo, packages) in unqualifiedRows.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            var names = packages.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            var extractors = unqualifiedExtractors.GetValueOrDefault(repo) is { Count: > 0 } ex ? string.Join(", ", ex) : "no extractor version on the row";
+            repoIngestGaps.Add((repo, $"{packages.Count} package reference(s) cannot establish consumption ({string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" … +{names.Count - 6} more" : "")}) — the scan's project-file extractor ({extractors}) does not distinguish PackageReference Include from Update; not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct dependency"));
+        }
+        if (unqualifiedRows.Count > 0)
+            Console.Error.WriteLine($"note: {unqualifiedRows.Values.Sum(v => v.Count)} package reference row(s) in {unqualifiedRows.Count} repo(s) cannot establish consumption — the scanner does not distinguish PackageReference Include from Update; they are edit-site metadata only until a qualifying rescan or a resolved direct dependency (see each repo's coverage)");
 
         // ---- central package management pins (SPEC-009 §3a) ----
         // CentralPackageVersionDeclared facts map onto the CPM fact shape the planner already speaks (F7).
@@ -393,15 +463,19 @@ public static class Ingest
                 version = null; // hashed/unsafe versions never become constraints
             if (string.IsNullOrEmpty(version)) { ingestGaps.Add($"central pin fact {f.FactId}: pin version not evidenced — {pkg}"); repoIngestGaps.Add((key, $"central pin version not evidenced: {pkg}")); continue; }
 
-            var referenced = evidence.TryGetValue(key, out var repoFacts)
-                && repoFacts.Any(x => x.PackageId == pkg && x.ConstraintSource != "Directory.Packages.props");
+            // only a reference row that ESTABLISHES membership may consume a pin: an unqualified row
+            // (the scanner could not say Include from Update) leaves the pin unused
+            var referencingRows = evidence.TryGetValue(key, out var repoFacts)
+                ? repoFacts.Where(x => x.PackageId == pkg && x.ConstraintSource != "Directory.Packages.props" && Eligibility.IsConsumerEvidence(x, Eligibility.ScannerSource)).ToList()
+                : [];
+            var referenced = referencingRows.Count > 0;
             if (!referenced) { unusedPins++; ingestGaps.Add($"central pin {pkg} {version} in {key}: no non-lockfile reference consumes it — not emitted (an unused pin is not consumer evidence)"); repoIngestNotes.Add((key, $"unused central pin skipped: {pkg} {version} (no reference consumes it)")); continue; }
 
             var path = f.Evidence?.FilePath ?? "unknown-path";
             var startLine = f.Evidence?.StartLine;
             var endLine = f.Evidence?.EndLine;
             if (startLine is not null && endLine is not null && endLine == startLine) endLine = null;
-            var referencing = evidence[key].Where(x => x.PackageId == pkg && x.ConstraintSource != "Directory.Packages.props").Select(x => x.Path).Distinct().OrderBy(p2 => p2, StringComparer.Ordinal).ToList();
+            var referencing = referencingRows.Select(x => x.Path).Distinct().OrderBy(p2 => p2, StringComparer.Ordinal).ToList();
             pinEvidenced.Add((key, pkg.ToLowerInvariant())); // the pin IS the constraint for these references (NuGet CPM semantics)
             var fact = new Fact
             {
@@ -410,6 +484,7 @@ public static class Ingest
                 CommitSha = f.CommitSha == "unknown" ? null : f.CommitSha, Path = path,
                 Line = startLine, EndLine = endLine,
                 Projects = referencing, // fan-out: the projects whose references this pin feeds
+                Eligibility = Eligibility.Derived, // membership is carried by the reference rows that cite it
             };
             if (!evidence.TryGetValue(key, out var list)) evidence[key] = list = new();
             if (!list.Any(x => x.PackageId == pkg && x.Path == path && x.Line == startLine && x.DeclaredConstraint == version)) list.Add(fact); // occurrence-preserving (conditional duplicate pins)

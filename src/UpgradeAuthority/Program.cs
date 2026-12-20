@@ -912,6 +912,10 @@ public static class Program
             Directory.Delete(tmp, true);
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL ingest-svc-e2e: {ex.Message}"); }
+
+        // declaration eligibility (TraceMap #1026) — its own method so a red-check can point at these cases alone
+        try { DeclarationEligibilitySelfTest(m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); }); }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL declaration-eligibility-setup: {ex.Message}"); }
         finally { if (Directory.Exists(e2eTmp)) Directory.Delete(e2eTmp, true); }
 
         // archived.v0 exclusion (live 2026-10-22: the synthetic estate's archived repo was scheduled in
@@ -1707,14 +1711,18 @@ public static class Program
                 var scratchG = Path.Combine(Path.GetTempPath(), "ua-g15c-" + Guid.NewGuid().ToString("N")[..8]);
                 CopyDir(Path.Combine(richG, "scans", "svc"), scratchG);
                 File.AppendAllText(Path.Combine(scratchG, "facts.ndjson"),
-                    "{\"factId\":\"fact-nopin0001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App.csproj\",\"startLine\":9,\"endLine\":9},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoPin.Package\",\"version\":\"\"}}\n");
+                    "{\"factId\":\"fact-nopin0001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App.csproj\",\"startLine\":9,\"endLine\":9},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoPin.Package\",\"version\":\"\"}}\n" +
+                    "{\"factId\":\"fact-nopinlock1\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App/packages.lock.json\",\"startLine\":9,\"endLine\":9,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"NoPin.Package\",\"version\":\"1.0.0\",\"resolvedVersion\":\"1.0.0\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/App/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}\n" +
+                    "{\"factId\":\"fact-nolock001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App.csproj\",\"startLine\":10,\"endLine\":10},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoLock.Package\",\"version\":\"\"}}\n");
                 var outG = Path.Combine(Path.GetTempPath(), "ua-g15c-out-" + Guid.NewGuid().ToString("N")[..8]);
                 if (Ingest.Run(new[] { scratchG }, outG, Path.Combine(richG, "sidecars", "producer-evidence.v0.json"), Path.Combine(richG, "sidecars", "ownership.v0.json"), Path.Combine(richG, "sidecars", "delta.json")) != 0) throw new Exception("nopin ingest failed");
                 var covG = JsonDocument.Parse(File.ReadAllText(Path.Combine(outG, "input", "package-evidence.v0.json"))).RootElement.GetProperty("scanCoverage")[0];
                 var gapsG = string.Join("\n", covG.GetProperty("gaps").EnumerateArray().Select(g2 => g2.GetString()));
                 if (!gapsG.Contains("constraint not evidenced: NoPin.Package")) throw new Exception("a versionless reference with no central pin must stay an honest gap: " + gapsG);
+                // ...but a versionless row nothing corroborates is NOT consumer evidence: it raises the not-qualified diagnostic, never a constraint gap
+                if (!gapsG.Contains("cannot establish consumption (NoLock.Package)") || gapsG.Contains("constraint not evidenced: NoLock.Package")) throw new Exception("an uncorroborated versionless row must read not-qualified, not 'constraint not evidenced': " + gapsG);
                 ForceDelete(scratchG); ForceDelete(outG);
-                Console.WriteLine("ok   gap-scope-nopin-residual (versionless + no pin = honest gap)"); pass++;
+                Console.WriteLine("ok   gap-scope-nopin-residual (versionless + no pin = honest gap once a resolved dependency corroborates the row; an uncorroborated row = not qualified, never a constraint gap)"); pass++;
             }
             Directory.Delete(sv, true);
 
@@ -1889,7 +1897,8 @@ public static class Program
             Directory.CreateDirectory(r.ScanOutDir);
             var n = string.IsNullOrEmpty(r.RepoName) ? Path.GetFileName(r.RepoPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) : r.RepoName;
             File.WriteAllText(Path.Combine(r.ScanOutDir, "facts.ndjson"),
-                $"{{\"factId\":\"fact-stub-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App.csproj\",\"startLine\":4,\"endLine\":4}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packagereference\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\"}}}}\n");
+                $"{{\"factId\":\"fact-stub-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App.csproj\",\"startLine\":4,\"endLine\":4}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packagereference\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\"}}}}\n" +
+                $"{{\"factId\":\"fact-stub-lock-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/packages.lock.json\",\"startLine\":5,\"endLine\":5,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\",\"resolvedVersion\":\"12.0.3\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/App/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}}}\n");
             File.WriteAllText(Path.Combine(r.ScanOutDir, "scan-manifest.json"),
                 $"{{\"scanId\":\"scan-stub\",\"repoName\":\"{n}\",\"remoteUrl\":null,\"branch\":\"main\",\"commitSha\":\"{r.HeadSha}\",\"scannerVersion\":\"stub\",\"buildStatus\":\"Succeeded\",\"knownGaps\":[]}}\n");
             return 0;
@@ -2859,16 +2868,22 @@ public static class Program
             if (!emitted.SequenceEqual(wanted) || emitted.Length != 1) throw new Exception($"emitted {emitted.Length} candidates, expected exactly the golden set");
             foreach (var f in emitted)
                 if (File.ReadAllText(Path.Combine(emit18, f)) != File.ReadAllText(Path.Combine(goldenDeltas, f))) throw new Exception($"emitted {f} differs from golden");
-            // summary table pinned by the spec (verified against the committed scans)
+            // summary table pinned by the spec (verified against the committed scans). cleanrepo's Serilog site
+            // moved from current to unclassified with declaration eligibility: its extractor (project-file/0.2.0)
+            // does not state the operation and no resolved row corroborates it (graph contract §21)
             var doc18 = JsonDocument.Parse(canon1).RootElement;
             var sum18 = doc18.GetProperty("summary");
             if (sum18.GetProperty("packagesObserved").GetInt32() != 4 || sum18.GetProperty("behind").GetInt32() != 1
-                || sum18.GetProperty("current").GetInt32() != 2 || sum18.GetProperty("ahead").GetInt32() != 1
-                || sum18.GetProperty("unclassified").GetInt32() != 4 || sum18.GetProperty("unknownFeedPackages").GetInt32() != 1)
+                || sum18.GetProperty("current").GetInt32() != 1 || sum18.GetProperty("ahead").GetInt32() != 1
+                || sum18.GetProperty("unclassified").GetInt32() != 5 || sum18.GetProperty("unknownFeedPackages").GetInt32() != 1)
                 throw new Exception("summary table drifted: " + sum18.GetRawText());
-            var declPin18 = doc18.GetProperty("packages").EnumerateArray().First(p => p.GetProperty("packageId").GetString() == "Serilog")
-                .GetProperty("installations").EnumerateArray().Single(i => i.GetProperty("evidence").GetString() == "declared-pin");
-            if (declPin18.GetProperty("repo").GetString() != "cleanrepo" || declPin18.GetProperty("status").GetString() != "current") throw new Exception("cleanrepo declared-pin survivor wrong");
+            var serilog18 = doc18.GetProperty("packages").EnumerateArray().First(p => p.GetProperty("packageId").GetString() == "Serilog")
+                .GetProperty("installations").EnumerateArray().ToList();
+            var unq18 = serilog18.Single(i => i.GetProperty("evidence").GetString() == Eligibility.UnqualifiedPinEvidence);
+            if (unq18.GetProperty("repo").GetString() != "cleanrepo" || unq18.GetProperty("status").GetString() != "unclassified"
+                || unq18.GetProperty("reason").GetString() != Eligibility.UnqualifiedPinReason) throw new Exception("cleanrepo unqualified declaration row wrong");
+            if (serilog18.Any(i => i.GetProperty("repo").GetString() == "cleanrepo" && i.GetProperty("status").GetString() != "unclassified"))
+                throw new Exception("a declared pin the scan could not qualify must never be compared with the feed");
             Directory.Delete(emit18, true);
             Console.WriteLine("ok   drift-golden (F-drift bytes + deltas + determinism + pinned summary)"); pass++;
         }
@@ -5214,6 +5229,389 @@ public static class Program
 
         Console.WriteLine(fail == 0 ? $"SELFTEST PASS ({pass} cases)" : $"SELFTEST FAIL ({fail} failing)");
         return fail == 0 ? 0 : 1;
+    }
+
+    // ---- declaration eligibility (TraceMap #1026): PackageReference Include versus Update ----
+    // The project-file scanner collapses Include and Update into one row that carries no operation.
+    // These cases hand-write rows in exactly the pinned scanner's shape (project-file/0.4.2), run
+    // them through the real ingest, the planner, apply and the graph, and assert the consumer rule
+    // (Eligibility in Models.cs; docs/schemas/input-schemas.md §3): an unqualified row is edit-site
+    // metadata — it never establishes a consumer, activates a pin, adds rule b/d, becomes a declared
+    // edge or authorizes an edit. Membership comes from an explicit declaration, or from an
+    // independent resolved direct dependency, and from nothing else.
+    static void DeclarationEligibilitySelfTest(Action<string> ok, Action<string> fail)
+    {
+        void Case(string name, Action body)
+        {
+            try { body(); ok(name); }
+            catch (Exception ex) { fail($"{name}: {ex.Message}"); }
+        }
+        var root = Path.Combine(Path.GetTempPath(), "ua-declelig-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        const string legacy = "project-file/0.4.2";            // the pinned extractor: no operation on the row
+        const string capable = "project-file/0.0.0-synthetic"; // a SYNTHETIC qualifying extractor — UA knows no real one yet
+        const string widget = "Example.Widget";
+        var seq = 0;
+        // one scanner row, byte-for-byte the pinned shape (properties are strings, identity is synthetic)
+        string Row(string repo, string type, string file, int line, string pkg, Dictionary<string, string> props, string extractorId, string extractor, string? projectPath = null)
+        {
+            var p = new Dictionary<string, string>
+            {
+                ["dependencyGroup"] = type == "CentralPackageVersionDeclared" ? "PackageVersion" : type == "PackageProduced" ? "PackageProduced" : "PackageReference",
+                ["dependencyScope"] = "runtime", ["ecosystem"] = "nuget", ["manifestKind"] = "csproj", ["package"] = pkg, ["packageManager"] = "nuget",
+                ["packageName"] = pkg, ["sourceKind"] = "build-file", ["surfaceKind"] = "package-config", ["targetFramework"] = "",
+            };
+            foreach (var (k, v) in props) p[k] = v;
+            return JsonSerializer.Serialize(new
+            {
+                factId = $"fact-{++seq:D20}", scanId = $"scan-{repo}", repo, commitSha = "0000000000000000000000000000000000000001", projectPath,
+                factType = type, ruleId = "project.file.v1", evidenceTier = "Tier2Structural", sourceSymbol = (string?)null, targetSymbol = pkg,
+                contractElement = (string?)null,
+                evidence = new { filePath = file, startLine = line, endLine = line, snippetHash = (string?)null, extractorId, extractorVersion = extractor },
+                properties = p,
+            });
+        }
+        string Ref(string repo, string file, int line, string pkg, string version, string extractor, string manifestKind = "csproj", string? versionOverride = null, string? declaration = null)
+        {
+            var props = new Dictionary<string, string>();
+            if (version.Length > 0) props["version"] = version;
+            if (versionOverride is not null) props["versionOverride"] = versionOverride;
+            if (manifestKind != "csproj") { props["manifestKind"] = manifestKind; props["sourceKind"] = "manifest"; }
+            if (declaration is not null) props["syntheticDeclaration"] = declaration; // TEST-ONLY: the real contract is TraceMap #1026's to define
+            return Row(repo, "PackageReferenced", file, line, pkg, props, manifestKind == "packages.config" ? "PackagesConfigExtractor" : "ProjectFileExtractor", extractor);
+        }
+        string Lock(string repo, string file, int line, string pkg, string resolved, string relation) => Row(repo, "PackageReferenced", file, line, pkg, new()
+        {
+            ["dependencyGroup"] = "lockfile", ["dependencyRelation"] = relation, ["lockfilePath"] = file, ["lockfileHash"] = "00000000000000000000000000000000",
+            ["manifestKind"] = "packages.lock.json", ["resolvedVersion"] = resolved, ["sourceKind"] = "lockfile", ["targetFramework"] = "net8.0", ["version"] = resolved,
+        }, "NuGetLockfileExtractor", "nuget-lockfile/0.1.0");
+        string Pin(string repo, string file, int line, string pkg, string version) => Row(repo, "CentralPackageVersionDeclared", file, line, pkg, new() { ["manifestKind"] = "Directory.Packages.props", ["version"] = version }, "ProjectFileExtractor", legacy);
+        string Produced(string repo, string file, int line, string pkg) => Row(repo, "PackageProduced", file, line, pkg, new() { ["packageIdProvenance"] = "declared", ["projectPath"] = file, ["version"] = "1.0.0" }, "ProjectFileExtractor", legacy, file);
+        string Scan(string repo, params string[] rows)
+        {
+            var dir = Path.Combine(root, "scans", repo); Directory.CreateDirectory(dir);
+            File.WriteAllLines(Path.Combine(dir, "facts.ndjson"), rows);
+            File.WriteAllText(Path.Combine(dir, "scan-manifest.json"), JsonSerializer.Serialize(new
+            {
+                scanId = $"scan-{repo}", repoName = repo, remoteUrl = (string?)null, branch = "main", commitSha = "0000000000000000000000000000000000000001",
+                scannerVersion = "synthetic", analysisLevel = "Level1SemanticAnalysisReduced", buildStatus = "Succeeded",
+                solutions = Array.Empty<string>(), projects = Array.Empty<string>(), targetFrameworks = Array.Empty<string>(), knownGaps = Array.Empty<string>(),
+            }));
+            return dir;
+        }
+        string ScanDir(string repo) => Path.Combine(root, "scans", repo);
+        var allRepos = new[] { "app-orphan", "app-include-update", "app-include-locked", "app-transitive-locked", "app-cpm-orphan", "app-override-orphan", "app-include-qualified", "app-update-qualified", "app-include-update-qualified", "app-override-qualified", "app-two-projects", "legacy-pc", "app-orphan-core", "lib-producer" };
+        // ---- the witnesses, from the real reproduction: Include and Update are the SAME row to the scanner ----
+        Scan("app-orphan", Ref("app-orphan", "src/App.csproj", 6, widget, "1.0.0", legacy));                                   // an orphan Update (the row cannot say so)
+        Scan("app-include-update", Ref("app-include-update", "src/App.csproj", 6, widget, "1.0.0", legacy), Ref("app-include-update", "src/App.csproj", 7, widget, "1.1.0", legacy));
+        Scan("app-include-locked", Ref("app-include-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Lock("app-include-locked", "src/App/packages.lock.json", 5, widget, "1.0.0", "direct"));
+        Scan("app-transitive-locked", Ref("app-transitive-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Lock("app-transitive-locked", "src/App/packages.lock.json", 5, widget, "1.0.0", "transitive")); // transitive is NOT direct consumption
+        Scan("app-cpm-orphan", Ref("app-cpm-orphan", "src/App.csproj", 6, widget, "", legacy), Ref("app-cpm-orphan", "src/App.csproj", 7, "Example.Other", "", legacy),
+            Pin("app-cpm-orphan", "Directory.Packages.props", 3, widget, "1.0.0"), Pin("app-cpm-orphan", "Directory.Packages.props", 4, "Example.Other", "2.0.0")); // versionless rows: the pin correlation is what would give them a version
+        Scan("app-override-orphan", Ref("app-override-orphan", "src/App.csproj", 6, widget, "", legacy, versionOverride: "9.9.9"), Pin("app-override-orphan", "Directory.Packages.props", 3, widget, "1.0.0"));
+        // ---- what DOES establish membership ----
+        Scan("app-include-qualified", Ref("app-include-qualified", "src/App.csproj", 6, widget, "", capable, declaration: "include"), Pin("app-include-qualified", "Directory.Packages.props", 3, widget, "1.0.0"));
+        Scan("app-include-update-qualified", Ref("app-include-update-qualified", "src/App.csproj", 6, widget, "1.0.0", capable, declaration: "include"), Ref("app-include-update-qualified", "src/App.csproj", 7, widget, "1.1.0", capable, declaration: "update")); // a real Include plus its Update
+        Scan("app-override-qualified", Ref("app-override-qualified", "src/App.csproj", 6, widget, "", capable, versionOverride: "9.9.9", declaration: "include"));
+        Scan("app-two-projects", Ref("app-two-projects", "src/A.csproj", 6, widget, "1.0.0", capable, declaration: "include"), Ref("app-two-projects", "src/B.csproj", 6, widget, "1.0.0", capable, declaration: "update")); // two projects: the Include in A establishes the repo's membership
+        // ---- a capable scanner that says "update" is a modification site only, with nothing to modify ----
+        Scan("app-update-qualified", Ref("app-update-qualified", "src/App.csproj", 6, widget, "9.9.9", capable, declaration: "update"));
+        // ---- unrelated legacy formats keep working ----
+        Scan("legacy-pc", Ref("legacy-pc", "src/packages.config", 3, "Example.Json", "12.0.3", legacy, "packages.config"));
+        // ---- the producer-driven path ----
+        Scan("app-orphan-core", Ref("app-orphan-core", "src/App.csproj", 6, "Example.Core", "1.0.0", legacy));
+        Scan("lib-producer", Produced("lib-producer", "src/Widget.csproj", 4, widget), Produced("lib-producer", "src/Core.csproj", 4, "Example.Core"));
+        var sidecars = Path.Combine(root, "sidecars"); Directory.CreateDirectory(sidecars);
+        File.WriteAllText(Path.Combine(sidecars, "ownership.v0.json"), JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = allRepos.Select(r => new { repo = r, team = "team-apps" }).ToArray() }));
+        File.WriteAllText(Path.Combine(sidecars, "delta.json"), "{\"version\":\"package-delta.v1\",\"sourceRepo\":\"https://example.invalid/example/lib-producer.git\",\"sourceCommitSha\":\"0000000000000000000000000000000000000001\",\"changes\":[ {\"id\":\"pkg-widget\",\"packageName\":\"Example.Widget\",\"ecosystem\":\"nuget\",\"changeType\":\"updated\",\"oldVersion\":\"1.0.0\",\"newVersion\":\"2.0.0\"} ]}");
+        // the integration point for the scanner's corrected contract, pointed at the synthetic extractor for this test only
+        var priorDeclaration = Ingest.ExplicitDeclaration;
+        int IngestInto(string outDir, params string[] repos)
+        {
+            Ingest.ExplicitDeclaration = (extractor, props) => extractor == capable && props is not null && props.TryGetValue("syntheticDeclaration", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+            try
+            {
+                return Ingest.Run(repos.Select(ScanDir).ToArray(), outDir, Path.Combine(sidecars, "producer-evidence.v0.json"), Path.Combine(sidecars, "ownership.v0.json"), Path.Combine(sidecars, "delta.json"));
+            }
+            finally { Ingest.ExplicitDeclaration = priorDeclaration; }
+        }
+        string FixtureFor(params string[] repos)
+        {
+            var dir = Path.Combine(root, "fixtures", string.Join("+", repos)); Directory.CreateDirectory(dir);
+            if (IngestInto(dir, repos.Length == 0 ? [.. allRepos] : repos) != 0) throw new Exception($"ingest exited non-zero ({string.Join("+", repos)})");
+            return dir;
+        }
+        var fixture = FixtureFor();
+        var readOpts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        PackageEvidence EvidenceOf(string dir) => JsonSerializer.Deserialize<PackageEvidence>(File.ReadAllText(Path.Combine(dir, "input", "package-evidence.v0.json")), readOpts) ?? throw new Exception("package-evidence missing");
+        // "source=eligibility" for every row of one (repo, package), by constraint source — the row's whole shape
+        string Shape(PackageEvidence evidence, string repo, string pkg) => string.Join(",", evidence.Facts.Where(f => f.Repo == repo && f.PackageId.Equals(pkg, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.ConstraintSource, StringComparer.Ordinal).ThenBy(f => f.Line ?? 0).Select(f => $"{f.ConstraintSource}={f.Eligibility ?? "ABSENT"}"));
+        ScanCoverage? CoverageOf(PackageEvidence evidence, string repo) => evidence.ScanCoverage.FirstOrDefault(c => c.Repo == repo);
+
+        Case("declaration-eligibility-ingest (an unqualified row is edit-site metadata: not a consumer, not a pin activator; membership needs an explicit declaration or a resolved direct dependency; packages.config unaffected)", () =>
+        {
+            var e = EvidenceOf(fixture);
+            var bad = new List<string>();
+            void Expect(string repo, string pkg, string want)
+            {
+                var got = Shape(e, repo, pkg);
+                if (got != want) bad.Add($"{repo} x {pkg}: {got} (want {want})");
+            }
+            // the scanner could not state the operation, and nothing else speaks: unqualified — and no pin is activated by it
+            Expect("app-orphan", widget, "Project=unqualified");
+            Expect("app-include-update", widget, "Project=unqualified,Project=unqualified");
+            Expect("app-cpm-orphan", widget, "Project=unqualified");
+            Expect("app-cpm-orphan", "Example.Other", "Project=unqualified");
+            Expect("app-override-orphan", widget, "VersionOverride=unqualified");
+            Expect("app-transitive-locked", widget, "Project=unqualified");                                  // a transitive resolution is not direct consumption
+            Expect("app-orphan-core", "Example.Core", "Project=unqualified");
+            Expect("app-update-qualified", widget, "Project=unqualified");                                   // a capable scanner says: modification site only
+            // membership established: an explicit declaration, or an independent resolved DIRECT dependency
+            Expect("app-include-locked", widget, "Project=corroborated");
+            Expect("app-include-qualified", widget, "Directory.Packages.props=derived,Project=declared");
+            Expect("app-include-update-qualified", widget, "Project=declared,Project=corroborated");        // the Include carries the repo's membership; its Update is a site
+            Expect("app-override-qualified", widget, "VersionOverride=declared");
+            Expect("app-two-projects", widget, "Project=declared,Project=corroborated");                             // two projects: the Include in A establishes the repo
+            Expect("legacy-pc", "Example.Json", "packages.config=declared");                                 // packages.config has no modification operation
+            // the diagnostic: one per repo, never silent — and no "constraint not evidenced" gap for a row that is not consumer evidence
+            var orphanCoverage = CoverageOf(e, "app-orphan");
+            if (orphanCoverage is null || orphanCoverage.Status != "gaps" || orphanCoverage.Gaps.Count != 1
+                || !orphanCoverage.Gaps[0].Contains("cannot establish consumption", StringComparison.Ordinal) || !orphanCoverage.Gaps[0].Contains(widget, StringComparison.Ordinal)
+                || !orphanCoverage.Gaps[0].Contains(legacy, StringComparison.Ordinal))
+                bad.Add($"app-orphan coverage must carry ONE not-qualified diagnostic naming the package and the extractor (got {orphanCoverage?.Status}: [{string.Join(" | ", orphanCoverage?.Gaps ?? [])}])");
+            var cpmCoverage = CoverageOf(e, "app-cpm-orphan");
+            if (cpmCoverage is null || cpmCoverage.Gaps.Count != 1 || cpmCoverage.Gaps[0].Contains("constraint not evidenced", StringComparison.Ordinal))
+                bad.Add($"app-cpm-orphan must carry only the not-qualified diagnostic, no constraint gap (got [{string.Join(" | ", cpmCoverage?.Gaps ?? [])}])");
+            if (cpmCoverage is not null && !(cpmCoverage.Notes ?? []).Any(n => n.Contains("unused central pin skipped: Example.Widget", StringComparison.Ordinal)))
+                bad.Add($"the pin the orphan row used to activate must read as unused (notes: [{string.Join(" | ", cpmCoverage?.Notes ?? [])}])");
+            foreach (var clean in new[] { "app-include-qualified", "app-include-locked", "app-two-projects", "legacy-pc" })
+                if (CoverageOf(e, clean) is { Status: not "complete" } c) bad.Add($"{clean} has no unqualified row and must stay complete (got {c.Status}: [{string.Join(" | ", c.Gaps)}])");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} ingest check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Plan PlanOf(string dir) => LoadEngine(dir).BuildPlan();
+        string ClassOf(Plan plan, string repo) => plan.Repos.FirstOrDefault(r => r.Repo == repo)?.Classification ?? "(absent)";
+
+        Case("declaration-eligibility-plan (an unqualified row adds neither rule b nor the producer-driven rule, and the plan says so; a declared or corroborated row still does)", () =>
+        {
+            var plan = PlanOf(fixture);
+            var bad = new List<string>();
+            foreach (var repo in new[] { "app-orphan", "app-include-update", "app-cpm-orphan", "app-override-orphan", "app-update-qualified", "app-orphan-core" })
+            {
+                if (ClassOf(plan, repo) == "affected") bad.Add($"{repo} must NOT be affected from an unqualified row (got affected)");
+                if (ClassOf(plan, repo) == "not-affected") bad.Add($"{repo} lost a declaration it cannot qualify: that is unknown, never clean not-affected");
+            }
+            // a transitive lock row is independent evidence the defect never touched: the transitive rule still applies, the direct one does not
+            var transitive = plan.Repos.FirstOrDefault(r => r.Repo == "app-transitive-locked");
+            if (transitive is null || transitive.Classification != "affected" || transitive.Reasons.Any(r => r.Contains("direct reference to", StringComparison.Ordinal)))
+                bad.Add($"app-transitive-locked must be affected through its transitive resolution only (got {transitive?.Classification}: {string.Join(" | ", transitive?.Reasons ?? [])})");
+            foreach (var repo in new[] { "app-include-locked", "app-include-qualified", "app-include-update-qualified", "app-override-qualified", "app-two-projects", "lib-producer" })
+                if (ClassOf(plan, repo) != "affected") bad.Add($"{repo} must be affected (got {ClassOf(plan, repo)})");
+            var qualified = plan.Repos.FirstOrDefault(r => r.Repo == "app-two-projects");
+            if (qualified is null || !qualified.Reasons.Any(r => r.Contains("direct reference to Example.Widget", StringComparison.Ordinal))) bad.Add($"a declared row must carry the direct-reference reason (got {string.Join(" | ", qualified?.Reasons ?? [])})");
+            // the uncertainty: every repo holding an unqualified row naming the target is named, with the fix
+            foreach (var (repo, pkg) in new[] { ("app-orphan", widget), ("app-cpm-orphan", widget), ("app-orphan-core", "Example.Core") })
+            {
+                var gap = plan.Uncertainty.Gaps.FirstOrDefault(g => g.Subject.StartsWith($"{repo} declaration", StringComparison.Ordinal));
+                if (gap is null || !gap.Detail.Contains(pkg, StringComparison.Ordinal) || !gap.Detail.Contains("cannot establish consumption", StringComparison.Ordinal) || !gap.Detail.Contains("rescan", StringComparison.OrdinalIgnoreCase))
+                    bad.Add($"the plan must carry a not-qualified uncertainty for {repo} naming {pkg} and the rescan (got {gap?.Subject}: {gap?.Detail})");
+            }
+            if (plan.Uncertainty.Gaps.Any(g => g.Subject.StartsWith("app-include-qualified declaration", StringComparison.Ordinal) || g.Subject.StartsWith("app-include-locked declaration", StringComparison.Ordinal)))
+                bad.Add("a declared or corroborated row raises no uncertainty");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} plan check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        // ---- apply: the files are the proof. The locator accepts Include= and Update= alike (correct for a real
+        // site); what stops the edit is that an unqualified row never reaches the manifest ----
+        string[] Csproj(params string[] refs) => ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <ItemGroup>", .. refs.Select(r => $"    {r}"), "  </ItemGroup>", "</Project>", ""];
+        string[] Pins() => ["<Project>", "  <ItemGroup>", $"    <PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", "  </ItemGroup>", "</Project>", ""];
+        string Checkout(string repo, params (string Rel, string[] Lines)[] files)
+        {
+            var dir = Path.Combine(root, "checkouts", repo);
+            foreach (var (rel, lines) in files) { var full = Path.Combine(dir, rel); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllLines(full, lines); }
+            return dir;
+        }
+        List<string> Edits(string repo, params (string Rel, string[] Lines)[] files)
+        {
+            var perRepo = FixtureFor(repo, "lib-producer"); // one checkout maps one repo's edits (the apply contract)
+            var outDir = Path.Combine(root, "apply", repo); Directory.CreateDirectory(outDir);
+            if (Apply.Run(perRepo, Checkout(repo, files), outDir) != 0) throw new Exception($"apply exited non-zero for {repo}");
+            var doc = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, "apply.v1.json")));
+            return doc.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray())
+                .SelectMany(u => u.GetProperty("edits").EnumerateArray().Select(e => $"{u.GetProperty("repo").GetString()}|{e.GetProperty("path").GetString()}|{e.GetProperty("line").GetInt32()}|{e.GetProperty("oldVersion").GetString()}->{e.GetProperty("newVersion").GetString()}")).ToList();
+        }
+        var pins = Pins();
+
+        Case("declaration-eligibility-apply (an unqualified row authorizes no edit — csproj, VersionOverride or the pin it used to activate; a declared or corroborated site still edits, Update= included)", () =>
+        {
+            var bad = new List<string>();
+            void Expect(string repo, string want, params (string Rel, string[] Lines)[] files)
+            {
+                try { var got = string.Join(" ; ", Edits(repo, files)); if (got != want) bad.Add($"{repo}: [{got}] (want [{want}])"); }
+                catch (Exception ex) { bad.Add($"{repo}: {ex.Message}"); }
+            }
+            Expect("app-orphan", "", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
+            Expect("app-include-update", "", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
+            Expect("app-cpm-orphan", "", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" />")), ("Directory.Packages.props", pins));
+            Expect("app-override-orphan", "", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" VersionOverride=\"9.9.9\" />")), ("Directory.Packages.props", pins));
+            Expect("app-update-qualified", "", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"9.9.9\" />")));
+            Expect("app-orphan-core", "", ("src/App.csproj", Csproj("<PackageReference Update=\"Example.Core\" Version=\"1.0.0\" />")));
+            // what does establish membership still edits — the pin edit for a declared versionless reference, the csproj site for a corroborated one
+            Expect("app-include-qualified", $"app-include-qualified|Directory.Packages.props|3|1.0.0->2.0.0", ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" />")), ("Directory.Packages.props", pins));
+            Expect("app-include-locked", "app-include-locked|src/App.csproj|6|1.0.0->2.0.0", ("src/App.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
+            Expect("app-include-update-qualified", $"app-include-update-qualified|src/App.csproj|6|1.0.0->2.0.0 ; app-include-update-qualified|src/App.csproj|7|1.1.0->2.0.0",
+                ("src/App.csproj", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageReference Update=\"{widget}\" Version=\"1.1.0\" />")));
+            if (bad.Count > 0) throw new Exception($"{bad.Count} apply check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("declaration-eligibility-graph (no declared edge from an unqualified row; an explicit unknown instead — declared and corroborated rows still emit)", () =>
+        {
+            var graph = JsonSerializer.Deserialize<JsonElement>(Graph.Write(Graph.Build(LoadEngine(fixture), fixture)));
+            bool DeclaredFrom(string repo, string pkg) => graph.GetProperty("dependencies").EnumerateArray()
+                .Any(d => d.GetProperty("relation").GetString() == "declared" && d.GetProperty("from").GetProperty("repo").GetString() == repo && d.GetProperty("to").GetProperty("packageId").GetString() == pkg);
+            var unknowns = graph.GetProperty("unknowns").EnumerateArray().ToList();
+            bool UnknownFor(string repo, string pkg) => unknowns.Any(u => u.GetProperty("kind").GetString() == "declaration-unqualified" && u.GetProperty("subject").GetString() == repo
+                && u.GetProperty("packages").EnumerateArray().Any(p => p.GetString() == pkg) && u.GetProperty("detail").GetString()!.Contains(pkg, StringComparison.Ordinal));
+            var bad = new List<string>();
+            foreach (var (repo, pkg) in new[] { ("app-orphan", widget), ("app-include-update", widget), ("app-cpm-orphan", widget), ("app-override-orphan", widget), ("app-transitive-locked", widget), ("app-update-qualified", widget), ("app-orphan-core", "Example.Core") })
+            {
+                if (DeclaredFrom(repo, pkg)) bad.Add($"a declared edge from the unqualified row {repo} -> {pkg}");
+                if (!UnknownFor(repo, pkg)) bad.Add($"no declaration-unqualified unknown for {repo} naming {pkg} in its packages member");
+            }
+            // the member belongs to this kind alone, and the kind has one unknown per repository — a consumer reads it without prose
+            if (unknowns.Any(u => u.GetProperty("kind").GetString() != "declaration-unqualified" && u.TryGetProperty("packages", out _))) bad.Add("packages belongs to declaration-unqualified alone");
+            var unqualifiedSubjects = unknowns.Where(u => u.GetProperty("kind").GetString() == "declaration-unqualified").Select(u => u.GetProperty("subject").GetString()).ToList();
+            if (unqualifiedSubjects.Distinct().Count() != unqualifiedSubjects.Count) bad.Add("one declaration-unqualified unknown per repository");
+            if (!DeclaredFrom("app-include-qualified", widget) || !DeclaredFrom("app-include-locked", widget) || !DeclaredFrom("app-include-update-qualified", widget) || !DeclaredFrom("legacy-pc", "Example.Json"))
+                bad.Add("a declared or corroborated row must still emit its declared edge");
+            foreach (var clean in new[] { "app-include-qualified", "app-include-locked", "app-include-update-qualified", "app-two-projects", "legacy-pc", "lib-producer" })
+                if (unknowns.Any(u => u.GetProperty("kind").GetString() == "declaration-unqualified" && u.GetProperty("subject").GetString() == clean)) bad.Add($"{clean} has no unqualified row and must raise no such unknown");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} graph check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("declaration-eligibility-reader (a file a pre-qualification ingest wrote — no eligibility on any row — reads fail-closed; operator-authored evidence is unchanged)", () =>
+        {
+            // take the qualified fixture and strip the member from every row: that IS what an older ingest wrote
+            var node = JsonNode.Parse(File.ReadAllText(Path.Combine(fixture, "input", "package-evidence.v0.json")))!.AsObject();
+            foreach (var f in node["facts"]!.AsArray()) f!["eligibility"] = null;
+            string Rewritten(string name, string source)
+            {
+                var dir = Path.Combine(root, "readers", name); Directory.CreateDirectory(Path.Combine(dir, "input"));
+                foreach (var file in new[] { "producer-evidence.v0.json", "ownership.v0.json", "delta.json" }) File.Copy(Path.Combine(fixture, "input", file), Path.Combine(dir, "input", file));
+                node["source"] = source;
+                File.WriteAllText(Path.Combine(dir, "input", "package-evidence.v0.json"), node.ToJsonString());
+                return dir;
+            }
+            var stale = Rewritten("stale", Eligibility.ScannerSource);
+            var authored = Rewritten("authored", "fixture-declared");
+            var bad = new List<string>();
+            foreach (var repo in new[] { "app-orphan", "app-include-locked", "app-include-qualified", "app-cpm-orphan" })
+            {
+                var stalePlan = PlanOf(stale);
+                if (ClassOf(stalePlan, repo) == "affected") bad.Add($"scanner output without eligibility: {repo} must not be affected (re-ingest is the repair)");
+                if (!stalePlan.Uncertainty.Gaps.Any(g => g.Subject.StartsWith($"{repo} declaration", StringComparison.Ordinal))) bad.Add($"scanner output without eligibility: {repo} must still be named in the uncertainty");
+            }
+            var authoredPlan = PlanOf(authored);
+            foreach (var repo in new[] { "app-orphan", "app-include-locked", "app-include-qualified", "app-cpm-orphan" })
+                if (ClassOf(authoredPlan, repo) != "affected") bad.Add($"operator-authored evidence keeps its meaning: {repo} must be affected (got {ClassOf(authoredPlan, repo)})");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} reader check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("declaration-eligibility-reports (nothing disappears: drift and audit keep the row as unclassified, never compare it — in either direction — and keep the site's spelling; ua update refuses it; the sweep, the estate view and the compat-cache join name the repository they leave out; the repository stays on the engine's map)", () =>
+        {
+            var bad = new List<string>();
+            static IEnumerable<JsonElement> PackagesOf(JsonElement doc) => doc.GetProperty("packages").EnumerateArray();
+            static IEnumerable<JsonElement> InstallationsOf(IEnumerable<JsonElement> packages) => packages.SelectMany(p => p.GetProperty("findings").EnumerateArray()).SelectMany(f => f.GetProperty("installations").EnumerateArray());
+            void Want(string label, string got, string want) { if (got != want) bad.Add($"{label}: [{got}] (want [{want}])"); }
+            string Quiet(Action body) // the readers below say on stderr what they left out; that is part of what is asserted
+            {
+                var prior = Console.Error; var sw = new StringWriter();
+                try { Console.SetError(sw); body(); }
+                finally { Console.SetError(prior); }
+                return sw.ToString();
+            }
+            // ---- drift: an installation, never a comparison — not behind at 1.0.0, not ahead at 9.9.9 over a 2.0.0 feed ----
+            var feed = Path.Combine(root, "feed.json");
+            File.WriteAllText(feed, JsonSerializer.Serialize(new { schemaVersion = "feed-versions.v1", source = "operator-provided", packages = new[] { new { packageId = widget, version = "2.0.0" } } }));
+            var driftPackages = PackagesOf(JsonSerializer.Deserialize<JsonElement>(Drift.Run(fixture, feed, null, null).Item2!)).ToList();
+            var driftRows = driftPackages.Where(p => p.GetProperty("packageId").GetString() == widget).SelectMany(p => p.GetProperty("installations").EnumerateArray()).ToList();
+            string DriftStatus(string repo, string version) => string.Join(",", driftRows.Where(i => i.GetProperty("repo").GetString() == repo && i.GetProperty("version").GetString() == version).Select(i => $"{i.GetProperty("evidence")}/{i.GetProperty("status")}"));
+            Want("drift app-orphan 1.0.0", DriftStatus("app-orphan", "1.0.0"), "declaration-unqualified/unclassified");
+            Want("drift app-override-orphan 9.9.9", DriftStatus("app-override-orphan", "9.9.9"), "declaration-unqualified/unclassified");
+            Want("drift app-update-qualified 9.9.9", DriftStatus("app-update-qualified", "9.9.9"), "declaration-unqualified/unclassified");
+            Want("drift app-include-locked 1.0.0", DriftStatus("app-include-locked", "1.0.0"), "lockfile/behind");
+            Want("drift app-override-qualified 9.9.9", DriftStatus("app-override-qualified", "9.9.9"), "declared-pin/ahead");
+            Want("drift app-transitive-locked 1.0.0", DriftStatus("app-transitive-locked", "1.0.0"), "lockfile/behind"); // resolved evidence stands on its own
+            // ---- audit: the same, against advisories fixed in 2.0.0 — neither affected at 1.0.0 nor clean at 9.9.9 ----
+            var advisories = Path.Combine(root, "advisories.json");
+            File.WriteAllText(advisories, JsonSerializer.Serialize(new { schemaVersion = "advisory-versions.v1", source = "operator-provided", asOf = "2026-12-19", advisories = new[]
+            {
+                new { advisoryId = "GHSA-ex-0001", packageId = widget, ecosystem = "NuGet", fixedIn = "2.0.0", severity = "high" },
+                new { advisoryId = "GHSA-ex-0002", packageId = "Example.Core", ecosystem = "NuGet", fixedIn = "2.0.0", severity = "high" },
+            } }));
+            var (auditText, auditRc) = Audit.Run(fixture, advisories);
+            if (auditRc != 0 || auditText is null) throw new Exception($"audit exited {auditRc}");
+            var auditPackages = PackagesOf(JsonSerializer.Deserialize<JsonElement>(auditText)).ToList();
+            string AuditStatus(string pkg, string repo, string version) => string.Join(",", auditPackages.Where(p => p.GetProperty("packageId").GetString() == pkg)
+                .SelectMany(p => p.GetProperty("findings").EnumerateArray()).SelectMany(f => f.GetProperty("installations").EnumerateArray())
+                .Where(i => i.GetProperty("repo").GetString() == repo && i.GetProperty("version").GetString() == version).Select(i => $"{i.GetProperty("evidence")}/{i.GetProperty("status")}"));
+            Want("audit app-orphan 1.0.0", AuditStatus(widget, "app-orphan", "1.0.0"), "declaration-unqualified/unclassified");
+            Want("audit app-override-orphan 9.9.9", AuditStatus(widget, "app-override-orphan", "9.9.9"), "declaration-unqualified/unclassified");
+            Want("audit app-include-locked 1.0.0", AuditStatus(widget, "app-include-locked", "1.0.0"), "lockfile/affected");
+            Want("audit app-override-qualified 9.9.9", AuditStatus(widget, "app-override-qualified", "9.9.9"), "declared-pin/not-affected");
+            // Example.Core is seen ONLY through an unqualified site (no resolved row anywhere): still reported, in its site's spelling
+            Want("audit app-orphan-core 1.0.0", AuditStatus("Example.Core", "app-orphan-core", "1.0.0"), "declaration-unqualified/unclassified");
+            foreach (var (report, ids) in new[] { ("drift", driftPackages.Select(p => p.GetProperty("packageId").GetString()).ToList()), ("audit", auditPackages.Select(p => p.GetProperty("packageId").GetString()).ToList()) })
+                if (!ids.Contains("Example.Core") || ids.Contains("example.core")) bad.Add($"a package seen only through an unqualified row must keep its site spelling in {report} ({string.Join(",", ids)})");
+            foreach (var row in driftRows.Concat(InstallationsOf(auditPackages)).Where(i => i.GetProperty("evidence").GetString() == Eligibility.UnqualifiedPinEvidence))
+                if (row.GetProperty("reason").GetString() != Eligibility.UnqualifiedPinReason) bad.Add("a declaration-unqualified row must carry the one pinned reason");
+            // ---- ua update: a targeted update of such a repository says why there is nothing to move ----
+            (int Rc, string Stderr) Update(string repo)
+            {
+                int rc = 0;
+                var err = Quiet(() => rc = Upgrade.Update(new Upgrade.UpdateOptions(fixture, repo, Path.Combine(root, "no-checkouts"), Path.Combine(root, "unused-cache"), null, null, false, null, false)).Rc);
+                return (rc, err);
+            }
+            var refused = Update("app-orphan");
+            if (refused.Rc == 0 || !refused.Stderr.Contains("unqualified declaration", StringComparison.Ordinal)) bad.Add($"ua update must refuse a repository whose every row is unqualified (rc {refused.Rc}: {refused.Stderr.Trim()})");
+            if (Update("app-include-locked").Stderr.Contains("unqualified declaration", StringComparison.Ordinal)) bad.Add("ua update must not refuse a corroborated repository as unqualified");
+            // ---- the compat-cache join: usage is what live rows say, and the repository not counted is named ----
+            var cacheDir = Path.Combine(root, "join-cache");
+            var joinErr = Quiet(() => Upgrade.Join(cacheDir, fixture));
+            if (!joinErr.Contains("app-orphan", StringComparison.Ordinal)) bad.Add($"the join must name the repository it did not count ({joinErr.Trim()})");
+            var joined = CompatCache.Load(cacheDir, widget) ?? throw new Exception("the join wrote no cache file for the target");
+            foreach (var live in new[] { "app-include-locked", "app-include-qualified", "app-two-projects" })
+                if (!joined.UsedByRepos.Contains(live)) bad.Add($"the compat-cache join lost a live consumer: {live}");
+            foreach (var dead in new[] { "app-orphan", "app-cpm-orphan", "app-override-orphan", "app-update-qualified", "app-include-update" })
+                if (joined.UsedByRepos.Contains(dead) || joined.UsedVersions.Values.Any(v => v.Contains(dead))) bad.Add($"the compat-cache join counted an unqualified row as usage: {dead}");
+            // ---- the upgrade-plan layer's two drivers: the estate view and the sweep name what they leave out ----
+            string? viewText = null;
+            var viewErr = Quiet(() => viewText = Upgrade.View(new Upgrade.ViewOptions(fixture, Path.Combine(root, "unused-cache"), null, null, null)).Text);
+            if (viewText is null) bad.Add("the estate view produced no document");
+            else
+            {
+                if (!viewErr.Contains("app-orphan", StringComparison.Ordinal) || !viewErr.Contains("not in this view", StringComparison.Ordinal)) bad.Add($"the estate view must name the repository it left out ({viewErr.Trim()})");
+                using var viewDoc = JsonDocument.Parse(viewText);
+                if (viewDoc.RootElement.GetProperty("groups").EnumerateObject().SelectMany(g => g.Value.EnumerateArray()).Any(row => row.GetProperty("repos").EnumerateArray().Any(r => r.GetString() == "app-orphan")))
+                    bad.Add("the estate view must not present an unqualified row as a pin of its repository");
+            }
+            List<string> swept = [];
+            Quiet(() => swept = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(fixture, Path.Combine(root, "no-checkouts"), Path.Combine(root, "unused-cache"), null, null, false, Path.Combine(root, "all-max"))).Skipped);
+            if (!swept.Any(s => s.StartsWith("app-orphan (no live pin", StringComparison.Ordinal) && s.Contains("unqualified declaration", StringComparison.Ordinal)))
+                bad.Add($"the sweep must name the repository it has nothing to move ({string.Join(" | ", swept)})");
+            // ---- the engine's map: a repository is scanned whether or not its rows establish membership ----
+            if (!LoadEngine(fixture).AllReposView().Contains("app-orphan")) bad.Add("a repository whose every row is unqualified left the engine's map");
+            var (packetText, packetRc) = Packet.Run(fixture, 1);
+            if (packetRc != 0 || packetText is null) throw new Exception($"export-packet exited {packetRc}");
+            var sourceRefs = JsonSerializer.Deserialize<JsonElement>(packetText).GetProperty("sourceContext").GetProperty("sourceRefs").EnumerateArray().Select(x => x.GetString()).ToList();
+            if (!sourceRefs.Contains("scan:app-orphan")) bad.Add($"the task packet dropped a scanned repository from its source refs ({string.Join(",", sourceRefs)})");
+            var (manifestText, _, manifestRc) = Manifest.Run(fixture);
+            if (manifestRc != 0 || manifestText is null) throw new Exception($"export-campaign exited {manifestRc}");
+            var estateRepos = JsonSerializer.Deserialize<JsonElement>(manifestText).GetProperty("estate").GetProperty("repos").EnumerateArray().Select(x => x.GetString()).ToList();
+            if (!estateRepos.Contains("app-orphan")) bad.Add($"the campaign manifest dropped a scanned repository from the estate ({string.Join(",", estateRepos)})");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} report check(s) wrong: " + string.Join("; ", bad));
+        });
     }
 
     // deterministically "unsort" arrays (reverse) to simulate shuffled inputs

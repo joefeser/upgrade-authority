@@ -4,15 +4,15 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "9777c1a57c67ac3dc1b124e70cb5c7ab99e9033d63db6c393f1900eacb0a1f88"
+    "value": "07c567b987abfae947f00c321937a349043f4e9b97647bba0aaf4261362a0549"
   },
   "semanticDigest": {
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0/semantic",
-    "value": "d2b54cdf0053fcc3f899629f07cb7fb3cb892d4e576a2c6d119a128e70dc014d"
+    "value": "14738f76f332628660e918c78b549ac565aa90b4f9e7e272c30ae3d4c8aa9cd9"
   },
-  "generator": "1.0.0+57d048313b5895aae35bf16594726f304413050b",
+  "generator": "1.0.0+3839b2656b735efaacfa0c87e8398b24c0fd76cf",
   "snapshot": {
     "repos": [
       "billing",
@@ -24,7 +24,7 @@
       "delta.json": "e14d836e8e75a474195a8638511fa68cfc026ac2c9fdfc68bbabb0353d613bfc",
       "lockfile-rows.v2.json": "394f240b617be5fd111dd9666a2267c6119390913c2cc099b9ce9ad706cf129c",
       "ownership.v0.json": "bbf6937afe89b2a2b246bf5ddec9c6aad34be088dbf38b42d8f5b33e4637d10d",
-      "package-evidence.v0.json": "500d664ccb6f55bb819a96d148987d0b930a2103575dd5f969e1f41f6e5155bd",
+      "package-evidence.v0.json": "22ed04b9b4771e7ee078cacab8add3aac3c7214079408cfd210505220174460b",
       "producer-evidence.v0.json": "a541764e6415662a872e6e030ed4a7fc1cc8b88c4c2e1f29d11856a9dc8e7b37"
     }
   },
@@ -67,8 +67,8 @@
       "projects": [],
       "solutions": [],
       "coverage": {
-        "scan": "complete",
-        "scanGaps": 0,
+        "scan": "gaps",
+        "scanGaps": 1,
         "structure": "absent",
         "closureKinds": [],
         "closure": [],
@@ -243,24 +243,6 @@
         "commitSha": "5e1358d4dd17770f2d96b6faad675cb02ffc487c"
       },
       "declaredConstraint": "1.0.0",
-      "constraintSource": "Project"
-    },
-    {
-      "from": {
-        "repo": "corelib",
-        "projectPath": "src/Core.csproj"
-      },
-      "to": {
-        "packageId": "Newtonsoft.Json"
-      },
-      "relation": "declared",
-      "evidence": {
-        "kind": "package-reference",
-        "path": "src/Core.csproj",
-        "line": 7,
-        "commitSha": "6f0ad72f2c27a93081af9ea5b7a1483354d8565c"
-      },
-      "declaredConstraint": "13.0.1",
       "constraintSource": "Project"
     },
     {
@@ -618,6 +600,11 @@
     },
     {
       "kind": "scan-coverage",
+      "subject": "corelib",
+      "detail": "scan coverage records 1 package-relevant gap(s) - an observed edge still counts, an absent one proves nothing"
+    },
+    {
+      "kind": "scan-coverage",
       "subject": "svc",
       "detail": "scan coverage records 4 package-relevant gap(s) - an observed edge still counts, an absent one proves nothing"
     },
@@ -635,6 +622,14 @@
       "kind": "pack-dependency-unevidenced",
       "subject": "corelib/Contoso.Core",
       "detail": "no claim names a producing project with pack-dependency evidence - the dependency of this package on its siblings is unknown, not none"
+    },
+    {
+      "kind": "declaration-unqualified",
+      "subject": "corelib",
+      "packages": [
+        "Newtonsoft.Json"
+      ],
+      "detail": "1 package reference row(s) cannot establish consumption (Newtonsoft.Json) - the scan's project-file extractor did not distinguish PackageReference Include from Update, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"
     }
   ]
 }

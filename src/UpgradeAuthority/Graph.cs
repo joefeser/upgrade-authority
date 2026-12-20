@@ -1212,7 +1212,7 @@ public static class Graph
     // consumer reads; detail is prose for a human. producer-ambiguous carries one more member,
     // dimension, because the two things that can disagree call for different holds and a consumer
     // must not have to parse prose to tell them apart. ----
-    static readonly string[] UnknownKinds = { "structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial" };
+    static readonly string[] UnknownKinds = { "structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial", "declaration-unqualified" };
 
     static GArr BuildUnknowns(State st)
     {
@@ -1228,6 +1228,12 @@ public static class Graph
             if (structure is { Solutions.Count: > 0 } s)
                 list.Add(("solution-membership", repo, null, $"{s.Solutions.Count} solution(s) declared ({string.Join(", ", s.Solutions)}); project-to-solution membership is not evidenced by the scanner - the inventory is build-scope information only"));
             if (st.ClosureWhy.GetValueOrDefault(repo) is { } why) list.Add(("closure-coverage", repo, null, why)); // set by the same per-repo pass repos[] ran — the two can never disagree
+            // declaration eligibility (contract §21): a package row whose operation the scanner could not
+            // state emits no declared edge and no edit. The lost observation is reported here, so a
+            // consumer never reads the missing edge as an absence of reference.
+            var unqualified = e.UnqualifiedView.GetValueOrDefault(repo)?.Where(f => f.Format != "cpm").ToList();
+            if (unqualified is { Count: > 0 })
+                list.Add(("declaration-unqualified", repo, null, $"{unqualified.Count} package reference row(s) cannot establish consumption ({string.Join(", ", unqualified.Select(f => f.PackageId).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))}) - the scan's project-file extractor did not distinguish PackageReference Include from Update, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"));
             if (scan is null)
                 list.Add(("scan-coverage", repo, null, "no scan-coverage record exists for this repo - an observed edge still counts, an absent one proves nothing"));
             else if (scan.Status != "complete")
@@ -1275,6 +1281,14 @@ public static class Graph
             o.Set("kind", u.Kind);
             o.Set("subject", u.Subject);
             o.Opt("dimension", u.Dimension); // producer-ambiguous alone: WHAT disagrees — a consumer holds the case without parsing detail
+            if (u.Kind == "declaration-unqualified")
+            {
+                // WHICH packages sit behind unqualified rows, in their reported spelling — a consumer
+                // holds the case without parsing detail (the same reason dimension exists)
+                var ids = (e.UnqualifiedView.GetValueOrDefault(u.Subject) ?? []).Where(f => f.Format != "cpm").Select(f => f.PackageId)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Select(id => SpellingOf(st, id)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                o.Set("packages", new GArr().Strs(ids));
+            }
             o.Set("detail", u.Detail);
             arr.Add(o);
         }

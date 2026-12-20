@@ -34,6 +34,11 @@ public sealed class Engine
     readonly HashSet<string> _external = new(StringComparer.OrdinalIgnoreCase); // SPEC-021 §2(c)
     readonly Dictionary<string, string> _team = new();
     readonly Dictionary<string, List<Fact>> _facts = new();
+    // declaration eligibility (Eligibility in Models.cs): the package rows that are edit-site metadata
+    // only — they establish no membership, so they are kept OUT of _facts (every rule, apply's sites
+    // and the graph's declared edges read that index) and kept HERE so the plan and the graph can say
+    // what they could not establish. Never consulted by a planner rule.
+    readonly Dictionary<string, List<Fact>> _unqualified = new();
     readonly Dictionary<string, List<LockRow>> _lockRows = new();
     readonly Dictionary<string, ScanCoverage> _coverage = new();
     readonly Dictionary<(string Repo, string Pkg), string> _pubStatus = new();
@@ -63,6 +68,7 @@ public sealed class Engine
 
     // SPEC-018: drift reads the loaded inventory without planning — read-only views of the fused inputs.
     internal IReadOnlyDictionary<string, List<Fact>> FactsView => _facts;
+    internal IReadOnlyDictionary<string, List<Fact>> UnqualifiedView => _unqualified;
     internal IReadOnlyDictionary<string, List<LockRow>> LockRowsView => _lockRows;
 
     // SPEC-020: the registry reads the same fused evidence the planner sees (post-fusion producer
@@ -197,7 +203,19 @@ public sealed class Engine
             _pendingFreshness = null;
         }
         foreach (var o in ow.Ownerships) _team[Norm(o.Repo)] = o.Team;
-        foreach (var f in px.Facts) { f.Repo = Norm(f.Repo); f.Projects.Sort(StringComparer.Ordinal); (_facts.GetValueOrDefault(f.Repo) ?? (_facts[f.Repo] = new())).Add(f); }
+        // Declaration eligibility: only rows that establish membership are consumer evidence. A central
+        // pin (derived) rides along only when a reference that cites it qualifies; everything else is
+        // edit-site metadata. Fail-closed for files written before qualification existed (Eligibility.Of).
+        foreach (var f in px.Facts) f.Repo = Norm(f.Repo);
+        var citing = px.Facts.Where(f => Eligibility.IsConsumerEvidence(f, px.Source)).Select(f => (f.Repo, f.PackageId.ToLowerInvariant())).ToHashSet();
+        foreach (var f in px.Facts)
+        {
+            f.Projects.Sort(StringComparer.Ordinal);
+            var consumer = Eligibility.IsConsumerEvidence(f, px.Source)
+                || (f.Format == "cpm" && Eligibility.Of(f, px.Source) == Eligibility.Derived && citing.Contains((f.Repo, f.PackageId.ToLowerInvariant())));
+            (consumer ? (_facts.GetValueOrDefault(f.Repo) ?? (_facts[f.Repo] = new())) : (_unqualified.GetValueOrDefault(f.Repo) ?? (_unqualified[f.Repo] = new()))).Add(f);
+        }
+        foreach (var kv in _unqualified) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId, b.PackageId) is var c && c != 0 ? c : string.CompareOrdinal(a.Path, b.Path));
         foreach (var kv in _facts) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId + "\0" + a.Path, b.PackageId + "\0" + b.Path));
         foreach (var r in px.ScanCoverage) { r.Repo = Norm(r.Repo); r.Gaps.Sort(StringComparer.Ordinal); _coverage[r.Repo] = r; }
         // Insert in NORMALIZED-repo order: dict enumeration order is load-bearing (First() lookups in
@@ -258,7 +276,7 @@ public sealed class Engine
 
     IEnumerable<string> AllRepos()
     {
-        var all = new HashSet<string>(_produced.Keys.Concat(_facts.Keys).Concat(_team.Keys).Concat(_coverage.Keys).Concat(_producerRepos.Values.SelectMany(v => v)));
+        var all = new HashSet<string>(_produced.Keys.Concat(_facts.Keys).Concat(_unqualified.Keys).Concat(_team.Keys).Concat(_coverage.Keys).Concat(_producerRepos.Values.SelectMany(v => v))); // _unqualified: the repo surface is what was scanned — a repo whose every row is unqualified is still known, classified and reported
         foreach (var lf in _lockRepos) all.Add(lf.Repo);
         return all.OrderBy(r => r, StringComparer.Ordinal);
     }
@@ -1013,6 +1031,24 @@ public sealed class Engine
         // F1b release-coupling gap
         foreach (var repo in _produced.Keys.Where(VersioningDiffers).OrderBy(r => r, StringComparer.Ordinal))
             gaps.Add(new PlanGap { Subject = $"{repo} release coupling", Detail = VersioningGapDetail(repo) });
+        // declaration eligibility: a row that cannot establish membership never adds rule b or d — so a
+        // repo dropping out of a plan is explained here, never silent. One entry per repo whose
+        // unqualified rows name the target or a package an affected repo produces; rows naming other
+        // packages are covered by that repo's own coverage diagnostic.
+        var inScope = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Target };
+        foreach (var repo in affected) foreach (var pkg in ProducedOf(repo)) inScope.Add(pkg);
+        foreach (var (repo, rows) in _unqualified.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            var declarations = rows.Where(f => f.Format != "cpm").ToList();
+            var naming = declarations.Where(f => inScope.Contains(f.PackageId)).ToList();
+            if (naming.Count == 0) continue;
+            var sites = naming.Select(f => $"{f.PackageId} ({f.Path}:{f.Line})").Distinct(StringComparer.Ordinal).ToList();
+            gaps.Add(new PlanGap
+            {
+                Subject = $"{repo} declaration not qualified",
+                Detail = $"{declarations.Count} package reference row(s) cannot establish consumption: {string.Join(", ", sites)} — the scan's project-file extractor did not distinguish PackageReference Include from Update, so {repo} is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency",
+            });
+        }
         return gaps;
     }
 

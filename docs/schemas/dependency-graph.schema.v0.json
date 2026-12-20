@@ -1238,11 +1238,22 @@
             "producer-ambiguous",
             "producer-unknown",
             "pack-dependency-unevidenced",
-            "pack-dependency-partial"
+            "pack-dependency-partial",
+            "declaration-unqualified"
           ]
         },
         "subject": {
           "type": "string"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "declaration-unqualified alone — WHICH package ids sit behind the unqualified rows, in their reported spelling, so a consumer holds the case without parsing detail. Required when kind is declaration-unqualified and absent for every other kind."
         },
         "dimension": {
           "enum": [
@@ -1285,7 +1296,8 @@
                   "producer-contradiction",
                   "producer-unknown",
                   "pack-dependency-unevidenced",
-                  "pack-dependency-partial"
+                  "pack-dependency-partial",
+                  "declaration-unqualified"
                 ]
               }
             },
@@ -1297,6 +1309,52 @@
             "not": {
               "required": [
                 "dimension"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "declaration-unqualified"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "packages"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "structure-absent",
+                  "solution-membership",
+                  "closure-coverage",
+                  "scan-coverage",
+                  "producer-contradiction",
+                  "producer-ambiguous",
+                  "producer-unknown",
+                  "pack-dependency-unevidenced",
+                  "pack-dependency-partial"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "packages"
               ]
             }
           }

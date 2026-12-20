@@ -29,16 +29,30 @@ public static class Upgrade
         return 0;
     }
 
-    private static bool TryLoadEvidence(string fixtureDir, out PackageEvidence? evidence, out string error)
+    private static bool TryLoadEvidence(string fixtureDir, out PackageEvidence? evidence, out string error, out HashSet<string> unqualifiedOnly)
     {
-        evidence = null; error = "";
+        evidence = null; error = ""; unqualifiedOnly = new(StringComparer.Ordinal);
         var evidencePath = Path.Combine(Path.GetFullPath(fixtureDir), "input", "package-evidence.v0.json");
         if (!File.Exists(evidencePath)) { error = $"fixture has no input/package-evidence.v0.json: {fixtureDir}"; return false; }
         try { evidence = JsonSerializer.Deserialize<PackageEvidence>(File.ReadAllText(evidencePath), ReadOpts); }
         catch (JsonException ex) { error = $"package-evidence is not valid JSON: {ex.Message}"; return false; }
         if (evidence is null) { error = "package-evidence is empty"; return false; }
+        // Only rows that establish membership are live pins (Eligibility in Models.cs): an unqualified
+        // declaration is edit-site metadata and never a pin to move. Repos whose every row is such
+        // metadata are named, so a targeted update can say why it has nothing to do.
+        var every = evidence.Facts;
+        evidence.Facts = Eligibility.ConsumerFacts(evidence);
+        var live = evidence.Facts.Select(f => f.Repo).ToHashSet(StringComparer.Ordinal);
+        unqualifiedOnly = every.Select(f => f.Repo).Where(r => !live.Contains(r)).ToHashSet(StringComparer.Ordinal);
         return true;
     }
+
+    // the one wording for "this repository has no live pin" — the targeted refusal, the sweep's skip
+    // line, and the notes of the two readers that would otherwise simply not mention the repository
+    internal const string UnqualifiedOnlyNote = "every package row for it is an unqualified declaration (the scan could not distinguish PackageReference Include from Update); nothing to count until a qualifying rescan, or a resolved direct dependency corroborates a row — see the repo's coverage";
+
+    private static bool TryLoadEvidence(string fixtureDir, out PackageEvidence? evidence, out string error)
+        => TryLoadEvidence(fixtureDir, out evidence, out error, out _);
 
     internal static Dictionary<string, Pegs.Resolved> LoadPegs(string? master, string? estate)
     {
@@ -68,7 +82,9 @@ public static class Upgrade
     // (undetermined TFMs — onboarding territory) carrying InUse so the next probe preserves it.
     public static int Join(string cacheDir, string fixtureDir)
     {
-        if (!TryLoadEvidence(fixtureDir, out var evidence, out var error)) { Console.Error.WriteLine($"error: {error}"); return 1; }
+        if (!TryLoadEvidence(fixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return 1; }
+        if (unqualifiedOnly.Count > 0)
+            Console.Error.WriteLine($"note: {unqualifiedOnly.Count} repository(ies) are not counted as usage by this join ({string.Join(", ", unqualifiedOnly.Order(StringComparer.Ordinal))}) — {UnqualifiedOnlyNote}");
         Directory.CreateDirectory(cacheDir);
         var touched = new SortedDictionary<string, (Dictionary<string, SortedSet<string>> ByVersion, SortedSet<string> Repos)>(StringComparer.OrdinalIgnoreCase);
         foreach (var fact in evidence!.Facts)
@@ -247,7 +263,7 @@ public static class Upgrade
     {
         if (o.UpdateDotNet)
         { Console.Error.WriteLine("error: --update-dot-net is RESERVED in V0 — TFM-touching moves need compatibility proof plus an explicit hand (the brief: -keep-dot-net is the only V0 behavior)"); return (1, null); }
-        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error)) { Console.Error.WriteLine($"error: {error}"); return (1, null); }
+        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return (1, null); }
         var pegs = LoadPegs(o.MasterPegs, o.EstatePegs);
         // repo matching: the fixture's keys are FULL keys (host/org/repo-shaped) — the operator
         // knows the folder name. Accept the leaf form (unambiguous when only one key carries it;
@@ -267,6 +283,11 @@ public static class Upgrade
                     .Where(r => r.Contains(o.Repo, StringComparison.OrdinalIgnoreCase))
                     .Order(StringComparer.Ordinal).Take(5).ToList();
                 if (hints.Count == 0) hints = evidence.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(5).ToList();
+                if (unqualifiedOnly.Contains(o.Repo) || unqualifiedOnly.Any(r => RepoLeaf(r).Equals(o.Repo, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Console.Error.WriteLine($"error: repo '{o.Repo}' has no live pin in the fixture — {UnqualifiedOnlyNote}");
+                    return (1, null);
+                }
                 Console.Error.WriteLine($"error: repo '{o.Repo}' has no facts in the fixture. Closest fixture keys: {string.Join(", ", hints)}");
                 return (1, null);
             }
@@ -422,11 +443,13 @@ public static class Upgrade
 
     public static (int Rc, int Planned, int Applied, List<string> Skipped) UpdateAll(UpdateAllOptions o)
     {
-        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error)) { Console.Error.WriteLine($"error: {error}"); return (1, 0, 0, []); }
+        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return (1, 0, 0, []); }
         Directory.CreateDirectory(o.OutDir);
         var repos = evidence!.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var planned = 0; var applied = 0;
         var skipped = new List<string>();
+        // a repository whose every row is an unqualified declaration has nothing to move: the sweep names it here, never silent
+        skipped.AddRange(unqualifiedOnly.Order(StringComparer.Ordinal).Select(repo => $"{RepoLeaf(repo)} (no live pin — {UnqualifiedOnlyNote})"));
         foreach (var repo in repos)
         {
             var leaf = RepoLeaf(repo);
@@ -450,7 +473,9 @@ public static class Upgrade
 
     public static (int Rc, string? Text) View(ViewOptions o)
     {
-        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error)) { Console.Error.WriteLine($"error: {error}"); return (1, null); }
+        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return (1, null); }
+        if (unqualifiedOnly.Count > 0)
+            Console.Error.WriteLine($"note: {unqualifiedOnly.Count} repository(ies) have no live pin and are not in this view ({string.Join(", ", unqualifiedOnly.Order(StringComparer.Ordinal))}) — {UnqualifiedOnlyNote}");
         var pegs = LoadPegs(o.MasterPegs, o.EstatePegs);
         var repoTfms = LoadRepoTfms(o.FixtureDir); // the lockfile channel: where a repo's TFMs are actually evidenced
         // A pin applies to EVERY framework its repo targets: each fact expands into one row per

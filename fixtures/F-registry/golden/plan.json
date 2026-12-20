@@ -31,29 +31,6 @@
       ]
     },
     {
-      "repo": "corelib",
-      "classification": "affected",
-      "reasons": [
-        "direct reference to Newtonsoft.Json (src/Core.csproj); produces Contoso.Core — bump + republish flows the update",
-        "Newtonsoft.Json attribution: DECLARED external via producer-evidence.v0 externalPackages (evidence-backed, not inferred from producer absence — absence alone means unknown, per F3a)"
-      ],
-      "ownership": "self",
-      "actionType": "executable",
-      "evidenceKinds": [
-        "package-evidence.v0",
-        "producer-evidence.v0"
-      ],
-      "confidence": {
-        "rung": "declared",
-        "corroboration": 1
-      },
-      "scanNotes": [
-        "Compiler diagnostic category: CompilerDiagnostic. Native output was redacted.",
-        "analysisLevel: Level1SemanticAnalysisReduced",
-        "scan buildStatus: FailedOrPartial"
-      ]
-    },
-    {
       "repo": "shipping",
       "classification": "affected",
       "reasons": [
@@ -98,6 +75,27 @@
         "analysisLevel: Level1SemanticAnalysisReduced",
         "scan buildStatus: FailedOrPartial"
       ]
+    },
+    {
+      "repo": "corelib",
+      "classification": "unknown",
+      "reasons": [
+        "classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence"
+      ],
+      "ownership": "self",
+      "actionType": "unknown",
+      "evidenceKinds": [
+        "package-evidence.v0"
+      ],
+      "confidence": {
+        "rung": "declared",
+        "corroboration": 1
+      },
+      "scanNotes": [
+        "Compiler diagnostic category: CompilerDiagnostic. Native output was redacted.",
+        "analysisLevel: Level1SemanticAnalysisReduced",
+        "scan buildStatus: FailedOrPartial"
+      ]
     }
   ],
   "waves": [
@@ -114,26 +112,10 @@
           "basis": "assumed-same-repo"
         },
         {
-          "repo": "corelib",
-          "packages": [
-            "Contoso.Core"
-          ],
-          "basis": "assumed-same-repo"
-        },
-        {
           "repo": "shipping",
           "packages": [],
           "basis": "assumed-same-repo"
-        }
-      ]
-    },
-    {
-      "index": 2,
-      "status": "ready",
-      "prerequisites": [
-        "corelib publishes Contoso.Core rebuilt against Newtonsoft.Json 13.0.3 (stated, not verified live)"
-      ],
-      "releaseUnits": [
+        },
         {
           "repo": "svc",
           "packages": [],
@@ -148,6 +130,10 @@
       {
         "subject": "Newtonsoft.Json producer",
         "detail": "Newtonsoft.Json is declared external via producer-evidence.v0 externalPackages — attribution is evidence-backed; no scanner/advisory input is claimed (V0 does not ingest scanners)"
+      },
+      {
+        "subject": "corelib declaration not qualified",
+        "detail": "1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the scan's project-file extractor did not distinguish PackageReference Include from Update, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency"
       },
       {
         "subject": "svc coverage (lockfile-evidenced)",

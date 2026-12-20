@@ -81,7 +81,7 @@ function graphErrors(graphText, name) {
           buildMembership: (g.buildMembership ?? []).map(memberRow),
           publication: (g.publication ?? []).map(pubRow),
           releaseUnits: (g.releaseUnits ?? []).map(unitRow),
-          unknowns: (g.unknowns ?? []).map(u => ord(u, ["kind", "subject", "dimension", "detail"])),
+          unknowns: (g.unknowns ?? []).map(u => ord(u, ["kind", "subject", "dimension", "packages", "detail"])),
         };
         if (graphText !== JSON.stringify(canon, null, 2) + "\n") errs.push("graph non-canonical serialization bytes (closed key set, schema key order)");
         // (b) both digests, from this file's own JCS implementation
@@ -204,7 +204,7 @@ function graphErrors(graphText, name) {
         const unitRepos = (g.releaseUnits ?? []).map(u => u.repo);
         if (!sortedOrd(unitRepos)) errs.push("graph releaseUnits order");
         for (const u of g.releaseUnits ?? []) { if (u.basis !== "assumed-same-repo") errs.push("graph releaseUnit basis (the planner's model, unchanged)"); inSet(u.versioning?.status, ["unevidenced", "uniform", "differs"], "versioning status"); const majors = u.versioning.groups.map(x => x.major); if (u.versioning.status === "differs" !== (majors.length > 1)) errs.push("graph versioning status vs groups " + u.repo); const sizes = u.versioning.groups.map(x => x.packages.length); if (!sortedOrd(sizes.map(x => -x))) errs.push("graph versioning groups largest first " + u.repo); }
-        const unknownKinds = ["structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial"];
+        const unknownKinds = ["structure-absent", "solution-membership", "closure-coverage", "scan-coverage", "producer-contradiction", "producer-ambiguous", "producer-unknown", "pack-dependency-unevidenced", "pack-dependency-partial", "declaration-unqualified"];
         const uk = (g.unknowns ?? []).map(u => [unknownKinds.indexOf(u.kind), u.subject, u.dimension ?? "", u.detail]);
         if (uk.some(x => x[0] < 0)) errs.push("graph unknown kind outside the vocabulary");
         const ukSorted = [...uk].sort((a, b) => keyCmp(a.map(String), b.map(String)));
@@ -214,6 +214,26 @@ function graphErrors(graphText, name) {
         for (const u of g.unknowns ?? []) {
           if ((u.kind === "producer-ambiguous") !== (u.dimension !== undefined)) errs.push("graph dimension belongs to producer-ambiguous alone " + u.subject);
           if (u.dimension !== undefined) inSet(u.dimension, ["version", "publication-status"], "unknown dimension " + u.subject);
+          // WHICH packages sit behind unqualified declarations is a member on declaration-unqualified and on nothing else
+          if ((u.kind === "declaration-unqualified") !== (u.packages !== undefined)) errs.push("graph packages belongs to declaration-unqualified alone " + u.subject);
+          if (u.packages !== undefined && (!Array.isArray(u.packages) || u.packages.length < 1 || u.packages.some(x => typeof x !== "string" || !x) || new Set(u.packages.map(x => x.toLowerCase())).size !== u.packages.length)) errs.push("graph declaration-unqualified packages must be a non-empty list of distinct package ids " + u.subject);
+          // re-derived from the fixture's OWN input: the packages are exactly those with an unqualified non-pin row for the
+          // subject, and none of them carries a declared edge from it unless another row for the same package qualifies
+          if (u.kind === "declaration-unqualified") {
+            const pxp = join(fixturesDir, name, "input", "package-evidence.v0.json");
+            if (existsSync(pxp)) {
+              const px = JSON.parse(readFileSync(pxp, "utf8"));
+              const el = f => f.eligibility ?? (px.source === "tracemap-ingest" ? (f.format === "packages.config" ? "declared" : "unqualified") : "declared"); // the reader's fail-closed rule, spelled again
+              const rows = (px.facts ?? []).filter(f => f.repo === u.subject);
+              if (rows.length > 0) {
+                const held = new Set(rows.filter(f => f.format !== "cpm" && el(f) === "unqualified").map(f => f.packageId.toLowerCase()));
+                const listed = new Set((u.packages ?? []).map(x => x.toLowerCase()));
+                if (held.size !== listed.size || [...held].some(x => !listed.has(x))) errs.push("graph declaration-unqualified packages do not match the fixture's unqualified rows " + u.subject);
+                const live = new Set(rows.filter(f => ["declared", "corroborated"].includes(el(f))).map(f => f.packageId.toLowerCase()));
+                for (const id of held) if (!live.has(id) && (g.dependencies ?? []).some(e => e.relation === "declared" && e.from.repo === u.subject && e.to.packageId.toLowerCase() === id)) errs.push("graph a package held behind unqualified rows alone carries no declared edge " + u.subject + " " + id);
+              }
+            }
+          }
           // releaseUnits[] is the planner's observation, never a fallback: a version-disputed producer omits producedVersion on its own row
           if (u.dimension === "version" && (g.packages ?? []).every(p2 => p2.producers.every(pr => pr.repo + "/" + p2.packageId !== u.subject || "producedVersion" in pr))) errs.push("graph a version-disputed producer must omit producedVersion " + u.subject);
         }
@@ -402,7 +422,9 @@ for (const d of dirs) {
           if (JSON.stringify(rowKeys) !== JSON.stringify([...rowKeys].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1])))) errs.push("drift installations not sorted " + p.packageId);
           for (const r of rows) {
             if (!statuses.has(r.status)) errs.push("drift row status " + r.status);
-            if (!["lockfile", "declared-pin", "deps.json"].includes(r.evidence)) errs.push("drift row evidence " + r.evidence);
+            if (!["lockfile", "declared-pin", "deps.json", "declaration-unqualified"].includes(r.evidence)) errs.push("drift row evidence " + r.evidence);
+            // a declared pin behind an unqualified declaration is never compared with the feed
+            if (r.evidence === "declaration-unqualified" && r.status !== "unclassified") errs.push("drift a declaration-unqualified row reads unclassified " + p.packageId);
             if ((r.status === "unclassified") !== (r.reason != null)) errs.push("drift reason must ride unclassified rows only " + p.packageId);
           }
           nBehind += rows.filter(r => r.status === "behind").length;
@@ -459,7 +481,9 @@ for (const d of dirs) {
           const worst = new Map();
           for (const f2 of p2.findings) for (const i2 of f2.installations) {
             if (!statuses.has(i2.status)) errs.push("audit status " + i2.status);
-            if (!["lockfile", "deps.json", "declared-pin"].includes(i2.evidence)) errs.push("audit evidence " + i2.evidence);
+            if (!["lockfile", "deps.json", "declared-pin", "declaration-unqualified"].includes(i2.evidence)) errs.push("audit evidence " + i2.evidence);
+            // a declared pin behind an unqualified declaration is never compared with an advisory window
+            if (i2.evidence === "declaration-unqualified" && i2.status !== "unclassified") errs.push("audit a declaration-unqualified row reads unclassified");
             if ((i2.status === "unclassified") !== (i2.reason != null)) errs.push("audit reason rides unclassified rows only");
             if (i2.reason != null) {
               // EXACT value vocabulary (never a loose regex): A1/A2/A3 computed from the row's own
@@ -472,7 +496,8 @@ for (const d of dirs) {
               const ok = i2.reason === a1
                 || i2.reason.startsWith("advisory fixedIn ") && i2.reason.endsWith(" not a plain numeric pin")
                 || i2.reason.startsWith("both installed ") && i2.reason.includes(" and advisory fixedIn ") && i2.reason.endsWith(" not plain numeric pins")
-                || i2.reason === gap;
+                || i2.reason === gap
+                || i2.evidence === "declaration-unqualified" && i2.reason === "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update";
               if (!ok) errs.push("audit reason outside the pinned exact vocabulary: " + i2.reason.slice(0, 40));
             }
             const rank = i2.status === "affected" ? 2 : i2.status === "unclassified" ? 1 : 0;

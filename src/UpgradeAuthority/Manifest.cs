@@ -131,6 +131,7 @@ public static class Manifest
         var all = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in engine.ProducersView) all.Add(engine.RepoIdentity(p.Repo));
         foreach (var repo in engine.FactsView.Keys) all.Add(repo);
+        foreach (var repo in engine.UnqualifiedView.Keys) all.Add(repo); // scanned, but no row of it establishes consumption — still estate surface (Eligibility, Models.cs)
         foreach (var repo in engine.LockRowsView.Keys) all.Add(repo);
         foreach (var o in engine.OwnershipView) all.Add(engine.RepoIdentity(o.Repo));
         foreach (var c in engine.CoverageView) all.Add(engine.RepoIdentity(c.Repo));

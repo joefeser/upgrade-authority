@@ -30,7 +30,7 @@ public static class Drift
     {
         public string Repo = "";
         public string Version = "";
-        public string Evidence = ""; // "lockfile" | "declared-pin"
+        public string Evidence = ""; // "lockfile" | "deps.json" | "declared-pin" | "declaration-unqualified"
         public string Status = "";   // behind | current | ahead | unclassified | unknown-feed
         public string? Reason;       // D1/D2/D3, unclassified rows only
     }
@@ -218,6 +218,18 @@ public static class Drift
                 if (!pinSpellings.TryGetValue(f.PackageId, out var set)) pinSpellings[f.PackageId] = set = new SortedSet<string>(StringComparer.Ordinal);
                 set.Add(f.PackageId);
             }
+        // declaration eligibility: a row that cannot establish membership is not a declared pin, but it
+        // IS an observation. It is reported as unclassified (lowest precedence) so it never silently
+        // disappears from the report — an absent row would read as an absent installation.
+        foreach (var (repo, facts) in engine.UnqualifiedView)
+            foreach (var f in facts)
+            {
+                if (f.Format == "cpm" || !Apply.IsExactPin(f.DeclaredConstraint)) continue;
+                // its spelling still counts, at the pin tier: a package seen only through such rows keeps the site's spelling
+                if (!pinSpellings.TryGetValue(f.PackageId, out var set)) pinSpellings[f.PackageId] = set = new SortedSet<string>(StringComparer.Ordinal);
+                set.Add(f.PackageId);
+                rows.Add((repo, f.PackageId, f.DeclaredConstraint, Eligibility.UnqualifiedPinEvidence));
+            }
 
         var notedNull = 0;
         foreach (var (repo, lockRows) in engine.LockRowsView)
@@ -247,6 +259,15 @@ public static class Drift
                 if (r.Evidence is null) r = grp.First();
             {
                 var inst = new Installation { Repo = r.Repo, Version = r.Version, Evidence = r.Evidence };
+                if (r.Evidence == Eligibility.UnqualifiedPinEvidence)
+                {
+                    // never compared with the feed: the row does not establish that the repo installs the
+                    // package, so behind/current/ahead would each be a claim the evidence cannot carry
+                    inst.Status = "unclassified";
+                    inst.Reason = Eligibility.UnqualifiedPinReason;
+                    pkg.Installations.Add(inst);
+                    continue;
+                }
                 if (!latestById.TryGetValue(g.Key, out var latest))
                 {
                     inst.Status = "unknown-feed";

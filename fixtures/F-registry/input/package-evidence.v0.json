@@ -13,7 +13,8 @@
         "src/Core.csproj"
       ],
       "commitSha": "6f0ad72f2c27a93081af9ea5b7a1483354d8565c",
-      "path": "src/Core.csproj"
+      "path": "src/Core.csproj",
+      "eligibility": "unqualified"
     },
     {
       "repo": "svc",
@@ -27,7 +28,8 @@
         "src/Worker/Worker.csproj"
       ],
       "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1",
-      "path": "Directory.Packages.props"
+      "path": "Directory.Packages.props",
+      "eligibility": "derived"
     },
     {
       "repo": "svc",
@@ -40,7 +42,8 @@
         "src/Api/Api.csproj"
       ],
       "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1",
-      "path": "src/Api/Api.csproj"
+      "path": "src/Api/Api.csproj",
+      "eligibility": "corroborated"
     },
     {
       "repo": "svc",
@@ -53,7 +56,8 @@
         "src/Worker/Worker.csproj"
       ],
       "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1",
-      "path": "src/Worker/Worker.csproj"
+      "path": "src/Worker/Worker.csproj",
+      "eligibility": "corroborated"
     },
     {
       "repo": "svc",
@@ -66,7 +70,8 @@
         "src/Api/Api.csproj"
       ],
       "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1",
-      "path": "Directory.Packages.props"
+      "path": "Directory.Packages.props",
+      "eligibility": "derived"
     },
     {
       "repo": "svc",
@@ -79,7 +84,8 @@
         "src/Api/Api.csproj"
       ],
       "commitSha": "34ef184b551d2d532568b435de895a4d6e0b68b1",
-      "path": "src/Api/Api.csproj"
+      "path": "src/Api/Api.csproj",
+      "eligibility": "corroborated"
     },
     {
       "repo": "billing",
@@ -92,7 +98,8 @@
         "src/Api/Api.csproj"
       ],
       "commitSha": "5e1358d4dd17770f2d96b6faad675cb02ffc487c",
-      "path": "src/Api/Api.csproj"
+      "path": "src/Api/Api.csproj",
+      "eligibility": "corroborated"
     },
     {
       "repo": "shipping",
@@ -105,7 +112,8 @@
         "src/Worker/Worker.csproj"
       ],
       "commitSha": "cc05747ca4cdc2f2cdd38699cf6e0585d485c516",
-      "path": "src/Worker/Worker.csproj"
+      "path": "src/Worker/Worker.csproj",
+      "eligibility": "corroborated"
     }
   ],
   "scanCoverage": [
@@ -121,8 +129,10 @@
     },
     {
       "repo": "corelib",
-      "status": "complete",
-      "gaps": [],
+      "status": "gaps",
+      "gaps": [
+        "1 package reference(s) cannot establish consumption (Newtonsoft.Json) \u2014 the scan's project-file extractor (project-file/0.3.0) does not distinguish PackageReference Include from Update; not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct dependency"
+      ],
       "notes": [
         "Compiler diagnostic category: CompilerDiagnostic. Native output was redacted.",
         "analysisLevel: Level1SemanticAnalysisReduced",
