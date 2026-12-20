@@ -441,6 +441,15 @@ public static class Program
         if (Directory.Exists(dir)) Console.Error.WriteLine($"warning: selftest scratch dir left behind (OS will scrub): {dir}"); // never silent
     }
 
+    // A checkout of a test is a plain directory. It binds as an immutable tree at the revision the fixture's
+    // evidence names (contract §24): the descriptor is written after the test has laid the files out as it wants them.
+    internal static void BindSnapshot(string checkoutDir, string fixtureDir, string repo)
+    {
+        var (revision, why) = LoadEngine(fixtureDir).EvidenceRevision(repo);
+        if (revision is null) throw new Exception($"{repo}: {why}");
+        CheckoutBinding.WriteSnapshotDescriptor(checkoutDir, repo, revision);
+    }
+
     static void CopyDir(string src, string dst)
     {
         Directory.CreateDirectory(dst);
@@ -918,6 +927,10 @@ public static class Program
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL declaration-eligibility-setup: {ex.Message}"); }
         finally { if (Directory.Exists(e2eTmp)) Directory.Delete(e2eTmp, true); }
 
+        // checkout binding and the one reader (contract §24) — counting fakes over a real tree
+        try { CheckoutBoundarySelfTest(m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); }); }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL checkout-boundary-setup: {ex.Message}"); }
+
         // archived.v0 exclusion (live 2026-10-22: the synthetic estate's archived repo was scheduled in
         // a wave with an executable pin edit — impossible work). Contract: archived repos keep
         // classification/evidence, are excluded from waves, carry action archived-excluded + a named
@@ -1064,7 +1077,10 @@ public static class Program
         {
             var f13 = Path.Combine(fixturesRoot, "F13-apply-cpm-override");
             var out13 = Path.Combine(Path.GetTempPath(), "ua-apply13-" + Guid.NewGuid().ToString("N")[..8]);
-            var rcA = Apply.Run(f13, Path.GetFullPath(Path.Combine(fixturesRoot, "..", "testdata-ingest", "tracemap-rich", "sources", "svc")), out13);
+            var svc13 = Path.Combine(Path.GetTempPath(), "ua-apply13-repo-" + Guid.NewGuid().ToString("N")[..8]);
+            CopyDir(Path.Combine(fixturesRoot, "..", "testdata-ingest", "tracemap-rich", "sources", "svc"), svc13);
+            BindSnapshot(svc13, f13, "svc");
+            var rcA = Apply.Run(f13, svc13, out13);
             if (rcA != 0) throw new Exception($"apply exited {rcA}");
             var manifestGolden = File.ReadAllText(Path.Combine(f13, "golden", "apply.v1.json"));
             var manifestActual = File.ReadAllText(Path.Combine(out13, "apply.v1.json"));
@@ -1074,7 +1090,7 @@ public static class Program
             if (patchActual != patchGolden) throw new Exception("wave-1.patch differs from golden");
             if (!patchActual.Contains("Version=\"1.1.0\"") || !patchActual.Contains("VersionOverride=\"1.1.0\"")) throw new Exception("patch misses an expected edit");
             Console.WriteLine("ok   apply-F13 (manifest + verified patch goldens)"); pass++;
-            Directory.Delete(out13, true);
+            Directory.Delete(out13, true); Directory.Delete(svc13, true);
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL apply-F13: {ex.Message}"); }
 
@@ -1094,6 +1110,7 @@ public static class Program
             File.WriteAllText(Path.Combine(repoCopy, "src", "Worker", "Worker.csproj"),
                 File.ReadAllText(Path.Combine(repoCopy, "src", "Worker", "Worker.csproj")).Replace("VersionOverride=\"0.9.0\"", "VersionOverride=\"2.0.0\""));
             var outA = Path.Combine(Path.GetTempPath(), "ua-ahead-out-" + Guid.NewGuid().ToString("N")[..8]);
+            BindSnapshot(repoCopy, scratch, "svc");
             var rcB = Apply.Run(scratch, repoCopy, outA);
             var mText = File.ReadAllText(Path.Combine(outA, "apply.v1.json"));
             if (rcB != 0) throw new Exception($"exited {rcB}");
@@ -1115,6 +1132,7 @@ public static class Program
             File.WriteAllText(Path.Combine(repoCopy2, "Directory.Packages.props"),
                 File.ReadAllText(Path.Combine(repoCopy2, "Directory.Packages.props")).Replace("Version=\"1.0.0\"", "Version=\"9.9.9\""));
             var outS = Path.Combine(Path.GetTempPath(), "ua-stale-out-" + Guid.NewGuid().ToString("N")[..8]);
+            BindSnapshot(repoCopy2, f13c, "svc"); // the tree claims the evidence's revision while its pin says otherwise: stale evidence
             var rcC = Apply.Run(f13c, repoCopy2, outS);
             if (rcC != 6) throw new Exception($"exited {rcC}, expected 6");
             Console.WriteLine("ok   apply-stale-refusal (exit 6)"); pass++;
@@ -1131,6 +1149,7 @@ public static class Program
             File.WriteAllText(Path.Combine(repoCopy3, "Directory.Packages.props"),
                 "<Project>\n<ItemGroup><PackageVersion Include=\"Contoso.Core\" Version=\"1.0.0\" /><PackageVersion Include=\"Contoso.Core\" Version=\"1.0.0\" /></ItemGroup></Project>\n");
             var outM = Path.Combine(Path.GetTempPath(), "ua-amb-out-" + Guid.NewGuid().ToString("N")[..8]);
+            BindSnapshot(repoCopy3, f13d, "svc");
             var rcD = Apply.Run(f13d, repoCopy3, outM);
             if (rcD != 6) throw new Exception($"exited {rcD}, expected 6");
             Console.WriteLine("ok   apply-ambiguous-refusal (exit 6)"); pass++;
@@ -3427,7 +3446,10 @@ public static class Program
                 for (int i = covArr.Count - 1; i >= 0; i--) if (covArr[i]!["repo"]!.GetValue<string>() == other) covArr.RemoveAt(i);
                 File.WriteAllText(Path.Combine(scoped, "input", "package-evidence.v0.json"), px.ToJsonString());
                 var outR = Path.Combine(Path.GetTempPath(), "ua-pc21o-" + repo + "-" + Guid.NewGuid().ToString("N")[..8]);
-                var rc = Apply.Run(scoped, Path.Combine(richC, "sources", repo), outR);
+                var repoCopy21 = Path.Combine(Path.GetTempPath(), "ua-pc21-repo-" + repo + "-" + Guid.NewGuid().ToString("N")[..8]);
+                CopyDir(Path.Combine(richC, "sources", repo), repoCopy21); // a copy: the committed sources stay as committed
+                BindSnapshot(repoCopy21, scoped, repo);
+                var rc = Apply.Run(scoped, repoCopy21, outR);
                 if (rc != 0) throw new Exception($"{repo}: apply exited {rc}");
                 var patch = File.ReadAllText(Path.Combine(outR, "wave-1.patch"));
                 var golden = File.ReadAllText(Path.Combine(fc2, "golden", "patches", repo, "wave-1.patch"));
@@ -3442,7 +3464,8 @@ public static class Program
                     pxE["facts"]![0]!["path"] = "../outside.csproj";
                     File.WriteAllText(Path.Combine(sEsc, "input", "package-evidence.v0.json"), pxE.ToJsonString());
                     var outE = Path.Combine(Path.GetTempPath(), "ua-pc21-esco-" + Guid.NewGuid().ToString("N")[..8]);
-                    var rcE = Apply.Run(sEsc, Path.Combine(richC, "sources", "caseA"), outE);
+                    BindSnapshot(repoCopy21, sEsc, "caseA"); // a bound checkout: the refusal below is the path's, not an unbound checkout's
+                    var rcE = Apply.Run(sEsc, repoCopy21, outE);
                     if (rcE != 6) throw new Exception($"an escaping edit path must refuse (6), got {rcE}");
                     Directory.Delete(sEsc, true); if (Directory.Exists(outE)) Directory.Delete(outE, true);
                     // PR6 Codex r8: an ANCESTOR symlinked directory pointing outside must also refuse —
@@ -3454,6 +3477,7 @@ public static class Program
                     File.Copy(Path.Combine(richC, "sources", "caseA", "src", "App.csproj"), Path.Combine(outsideSrc, "App.csproj"));
                     var linkRepo = Path.Combine(Path.GetTempPath(), "ua-pc21-link-" + Guid.NewGuid().ToString("N")[..8]);
                     Directory.CreateDirectory(linkRepo);
+                    File.Copy(Path.Combine(richC, "sources", "caseA", "src", "App.csproj"), Path.Combine(linkRepo, "keep.txt")); // one ordinary file: the tree binds
                     var linkPath = Path.Combine(linkRepo, "linked-src");
                     try { Directory.CreateSymbolicLink(linkPath, outsideSrc); }
                     catch (Exception exS) when (exS is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
@@ -3468,6 +3492,7 @@ public static class Program
                     foreach (var fl in pxL["facts"]!.AsArray()) fl!["path"] = "linked-src/App.csproj";
                     File.WriteAllText(Path.Combine(sL, "input", "package-evidence.v0.json"), pxL.ToJsonString());
                     var outL = Path.Combine(Path.GetTempPath(), "ua-pc21-lo-" + Guid.NewGuid().ToString("N")[..8]);
+                    BindSnapshot(linkRepo, sL, "caseA"); // bound: the refusal is the link's, not an unbound checkout's
                     try
                     {
                         var rcL = Apply.Run(sL, linkRepo, outL);
@@ -3483,7 +3508,7 @@ public static class Program
                     skippedSymlinkPin:;
                 }
                 if (patch.Contains("Serilog") && patch.Contains("-    <PackageReference Include=\"Serilog")) throw new Exception("Serilog must not be edited");
-                Directory.Delete(scoped, true); Directory.Delete(outR, true);
+                Directory.Delete(scoped, true); Directory.Delete(outR, true); Directory.Delete(repoCopy21, true);
             }
             // PR6 Baz round 1: a same-line neighbor carrying the IDENTICAL version attribute is never
             // rewritten — patch generation replaces exactly the verified (line, column) occurrence
@@ -3502,6 +3527,7 @@ public static class Program
                 File.WriteAllText(Path.Combine(repoN, "src", "App.csproj"),
                     "<Project><ItemGroup><PackageReference Include=\"Serilog\" Version=\"12.0.3\" /><PackageReference Include=\"newtonsoft.json\" Version=\"12.0.3\" /></ItemGroup></Project>\n");
                 var outN = Path.Combine(Path.GetTempPath(), "ua-pc21s-" + Guid.NewGuid().ToString("N")[..8]);
+                BindSnapshot(repoN, sN, "caseA");
                 var rcN = Apply.Run(sN, repoN, outN);
                 if (rcN != 0) throw new Exception($"same-line apply exited {rcN}");
                 var patchN = File.ReadAllText(Path.Combine(outN, "wave-1.patch"));
@@ -5837,7 +5863,10 @@ public static class Program
         {
             var dir = Path.Combine(root, "checkouts", repo);
             if (Directory.Exists(dir)) Directory.Delete(dir, true); // a fresh checkout: nothing from an earlier call survives
+            Directory.CreateDirectory(dir);
             foreach (var (rel, lines) in files) { var full = Path.Combine(dir, rel); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllLines(full, lines); }
+            // a checkout of this suite is a plain directory: it binds as an immutable tree at the revision the scans name
+            CheckoutBinding.WriteSnapshotDescriptor(dir, repo, "0000000000000000000000000000000000000001");
             return dir;
         }
         List<(string Action, string Edits, string? Note)> Units(string repo, params (string Rel, string[] Lines)[] files)
@@ -6237,6 +6266,596 @@ public static class Program
             }
             if (bad.Count > 0) throw new Exception($"{bad.Count} contract-1036 check(s) wrong: " + string.Join("; ", bad));
         });
+
+
+        // ---- the checkout is bound before anything in it is read (contract §24) ----
+        // What follows goes through the real apply entry point. The reader itself — what it refuses, what it
+        // costs, what it hands back — is driven with counting fakes in CheckoutBoundarySelfTest.
+        const string placeholder = "0000000000000000000000000000000000000001";
+        (int Rc, string Err) Captured(Func<int> run)
+        {
+            var prior = Console.Error; var sw = new StringWriter();
+            Console.SetError(sw);
+            try { return (run(), sw.ToString()); }
+            finally { Console.SetError(prior); }
+        }
+        string ApplyText(string outDir) => File.ReadAllText(Path.Combine(outDir, "apply.v1.json"));
+        string EditsIn(string outDir) => string.Join(" ; ", JsonSerializer.Deserialize<JsonElement>(ApplyText(outDir)).GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray())
+            .SelectMany(u => u.TryGetProperty("edits", out var ed) ? ed.EnumerateArray() : (IEnumerable<JsonElement>)Array.Empty<JsonElement>())
+            .Select(x => $"{x.GetProperty("path").GetString()}|{x.GetProperty("line").GetInt32()}|{x.GetProperty("oldVersion").GetString()}->{x.GetProperty("newVersion").GetString()}"));
+        // a repository whose consumer evidence is a lock file beside a site the scan cannot name the operation of
+        void BindScan(string repo, string site) => Scan(repo, Ref(repo, site, 6, widget, "1.0.0", legacy), Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct"));
+        BindScan("b-snap", "src/App.csproj");
+        BindScan("b-out", "../outside.csproj");
+        BindScan("b-own", "src/App.csproj");
+        BindScan("b-other", "src/Other.csproj");
+        var ownBind = Path.Combine(sidecars, "ownership-bind.json");
+        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+        string BindFixture(string name, params string[] repos)
+        {
+            var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
+            if (Ingest.Run([.. repos.Select(ScanDir), ScanDir("lib-producer")], dir, Path.Combine(sidecars, "producer-evidence.v0.json"), ownBind, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero ({name})");
+            return dir;
+        }
+        var declaredLines = Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />");
+
+        Case("checkout-binding-unbound (a checkout that is neither a git repository at the evidence's revision nor a tree with a snapshot descriptor yields no edit: apply refuses by name, lists every candidate site as advisory, and writes nothing)", () =>
+        {
+            var bad = new List<string>();
+            var fixture = BindFixture("b-snap", "b-snap");
+            var dir = Checkout("b-snap", ("src/App.csproj", declaredLines));
+            File.Delete(Path.Combine(dir, CheckoutBinding.SnapshotFileName));
+            var outDir = Path.Combine(root, "apply-bind", "unbound");
+            var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
+            if (rc != Apply.RefusalExit) bad.Add($"an unbound checkout must refuse (6), got {rc}");
+            foreach (var text in new[] { "checkout not verified — the checkout is neither a git repository at a commit nor a tree with a verified snapshot descriptor; no edit is derived", "b-snap: advisory — the checkout is not verified, no edit is derived", "candidate sites: src/App.csproj:6 1.0.0" })
+                if (!err.Contains(text, StringComparison.Ordinal)) bad.Add($"the refusal must say [{text}] (got [{err.Trim()}])");
+            if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
+            if (File.ReadAllText(Path.Combine(dir, "src", "App.csproj")) != string.Join("\n", declaredLines) + "\n") bad.Add("the checkout was touched");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("checkout-binding-unverified-site (a site the verified checkout does not hold, or holds differently from its revision, is never an edit: apply refuses by name and writes nothing)", () =>
+        {
+            var bad = new List<string>();
+            var fixture = BindFixture("b-snap", "b-snap");
+            void RefusedBy(string what, string dir, string outDir, string reason)
+            {
+                var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
+                if (rc != Apply.RefusalExit) bad.Add($"[{what}] must refuse (6), got {rc}");
+                if (!err.Contains("stale evidence: src/App.csproj:6 1.0.0 — " + reason + " — refused", StringComparison.Ordinal)) bad.Add($"[{what}] the refusal must name the site and [{reason}] (got [{err.Trim()}])");
+                if (Directory.Exists(outDir)) bad.Add($"[{what}] a refusal wrote an output directory");
+            }
+            RefusedBy("a site the checkout does not hold", Checkout("b-snap"), Path.Combine(root, "apply-bind", "missing"), "the file does not exist in the checkout at the evidence revision");
+            // a file that is there but not as the evidence's revision has it
+            var changed = Checkout("b-snap", ("src/App.csproj", declaredLines));
+            File.WriteAllText(Path.Combine(changed, "src", "App.csproj"), string.Join("\n", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", "<!-- changed after the snapshot -->")));
+            RefusedBy("a site that differs from the verified revision", changed, Path.Combine(root, "apply-bind", "changed"), "not read — differs from the verified snapshot");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("checkout-binding-outside-site (a site path that leaves the checkout is refused unread, whatever the file beside the checkout says; none of it reaches any output)", () =>
+        {
+            var bad = new List<string>();
+            var fixture = BindFixture("b-out", "b-out");
+            var beside = Path.Combine(root, "checkouts", "outside.csproj"); // ../outside.csproj from inside the checkout
+            var run = 0;
+            foreach (var outsideLine in new[] { $"    <PackageReference Include=\"{widget}\" Version=\"1.0.0\" />", $"    <PackageReference Update=\"{widget}\" Version=\"1.0.0\" />" })
+            {
+                File.WriteAllText(beside, string.Join("\n", Csproj(outsideLine)));
+                var outDir = Path.Combine(root, "apply-bind", "outside-" + ++run);
+                var (rc, err) = Captured(() => Apply.Run(fixture, Checkout("b-out"), outDir));
+                var what = outsideLine.Contains("Include=", StringComparison.Ordinal) ? "an Include beside the checkout" : "an Update beside the checkout";
+                if (rc != Apply.RefusalExit) bad.Add($"[{what}] must refuse (6), got {rc}");
+                // the same refusal whatever the file beside the checkout says: none of it was read
+                if (!err.Contains("stale evidence: ../outside.csproj:6 1.0.0 — not read — the path is not a normalized repository-relative path — refused", StringComparison.Ordinal)) bad.Add($"[{what}] the refusal must say the path was not read (got [{err.Trim()}])");
+                if (Directory.Exists(outDir)) bad.Add($"[{what}] a refusal wrote an output directory");
+                if (File.ReadAllText(beside) != string.Join("\n", Csproj(outsideLine))) bad.Add($"[{what}] the file beside the checkout was touched");
+            }
+            if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("checkout-binding-one-repository (a bound checkout is read for its own repository alone: another repository's site is never looked up in it)", () =>
+        {
+            var bad = new List<string>();
+            var fixture = BindFixture("b-own+b-other", "b-own", "b-other");
+            // b-other's site as b-own's checkout happens to hold it: an Update, which would refuse the site were it read
+            var dir = Checkout("b-own", ("src/App.csproj", declaredLines), ("src/Other.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
+            var outDir = Path.Combine(root, "apply-bind", "two-repos");
+            var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
+            // b-other's site is not read, so nothing refuses it; the plan then carries edits for two repositories against one
+            // checkout — refused as before, before any patch is written
+            if (rc != 1 || !err.Contains("manifest carries edits for 2 repos", StringComparison.Ordinal)) bad.Add($"two repositories' edits against one checkout must be refused as before (got {rc}: {err.Trim()})");
+            if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
+            if (err.Contains("src/Other.csproj:6", StringComparison.Ordinal)) bad.Add($"the other repository's site was read through this checkout (got [{err.Trim()}])");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("checkout-binding-git (a real clone binds by its origin and HEAD: clean at the evidence's revision it edits; a moved HEAD, a relevant local change, an ignored file an edit is decided from, or an origin naming another repository each refuse by name and write nothing)", () =>
+        {
+            var bad = new List<string>();
+            if (OperatingSystem.IsWindows()) { Console.WriteLine("note: checkout-binding-git runs where the suite's shells are POSIX; skipped on Windows"); return; }
+            string Git(string dir, params string[] args)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("git", new[] { "-C", dir }.Concat(args)) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                var o = p.StandardOutput.ReadToEnd(); var e = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new Exception($"git {string.Join(' ', args)} exited {p.ExitCode}: {e.Trim()}");
+                return o;
+            }
+            string Clone(string name)
+            {
+                var gitRoot = Path.Combine(root, "git", name); Directory.CreateDirectory(gitRoot);
+                var bare = Path.Combine(gitRoot, name + ".git"); Git(gitRoot, "init", "-q", "--bare", bare);
+                var clone = Path.Combine(gitRoot, name); Git(gitRoot, "clone", "-q", bare, clone);
+                return clone;
+            }
+            string[] identity = ["-c", "user.name=ua-selftest", "-c", "user.email=ua@example.invalid"];
+            void Put(string clone, string rel, string[] lines) { var full = Path.Combine(clone, rel); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllLines(full, lines); }
+            void Drop(string path) { if (File.Exists(path)) File.Delete(path); }
+            string TakeRevision(string repo) // the scans of a repository state the commit its clone is at
+            {
+                var head = Git(Path.Combine(root, "git", repo, repo), "rev-parse", "HEAD").Trim();
+                foreach (var f in new[] { "facts.ndjson", "scan-manifest.json" }) File.WriteAllText(Path.Combine(ScanDir(repo), f), File.ReadAllText(Path.Combine(ScanDir(repo), f)).Replace(placeholder, head, StringComparison.Ordinal));
+                return head;
+            }
+            void RefusedBy(string what, string fixture, string clone, string outDir, string reason)
+            {
+                var (rc, err) = Captured(() => Apply.Run(fixture, clone, outDir));
+                if (rc != Apply.RefusalExit) bad.Add($"[{what}] must refuse (6), got {rc}");
+                if (!err.Contains(reason, StringComparison.Ordinal)) bad.Add($"[{what}] the refusal must say [{reason}] (got [{err.Trim()}])");
+                if (Directory.Exists(outDir)) bad.Add($"[{what}] a refusal wrote an output directory");
+            }
+
+            // ---- a clone at the evidence's revision ----
+            var clone = Clone("b-git");
+            Put(clone, "src/App.csproj", declaredLines); Put(clone, "README.md", ["# b-git"]);
+            Git(clone, [.. identity, "add", "-A"]); Git(clone, [.. identity, "commit", "-q", "-m", "init"]);
+            BindScan("b-git", "src/App.csproj"); TakeRevision("b-git");
+            var fixture = BindFixture("b-git", "b-git");
+            var outDir = Path.Combine(root, "apply-bind", "git");
+            if (Apply.Run(fixture, clone, outDir) != 0) bad.Add("a clean clone at the evidence's revision must edit (see the lines above)");
+            else if (!string.Equals(EditsIn(outDir), "src/App.csproj|6|1.0.0->2.0.0", StringComparison.Ordinal)) bad.Add($"the control run did not edit src/App.csproj:6 alone (got [{EditsIn(outDir)}])");
+            // a local change that is no file an edit is decided from does not block
+            Put(clone, "README.md", ["# b-git", "a local note"]);
+            var outNoise = Path.Combine(root, "apply-bind", "git-noise");
+            if (Apply.Run(fixture, clone, outNoise) != 0) bad.Add("a local change to a file no edit is decided from must not block binding");
+            Git(clone, "checkout", "--", "README.md");
+            // a relevant local change, staged or not
+            File.AppendAllText(Path.Combine(clone, "src", "App.csproj"), "<!-- local -->\n");
+            RefusedBy("a modified project file", fixture, clone, Path.Combine(root, "apply-bind", "git-drift"), "the working tree differs from HEAD where an edit is decided (src/App.csproj)");
+            Git(clone, [.. identity, "add", "src/App.csproj"]);
+            RefusedBy("a staged project file", fixture, clone, Path.Combine(root, "apply-bind", "git-staged"), "the working tree differs from HEAD where an edit is decided (src/App.csproj)");
+            Git(clone, "reset", "-q", "--hard", "HEAD");
+            // a relevant file HEAD does not know: untracked, or ignored by a rule of its own
+            Put(clone, "Directory.Build.props", ["<Project />"]);
+            RefusedBy("an untracked props file", fixture, clone, Path.Combine(root, "apply-bind", "git-untracked"), "the working tree differs from HEAD where an edit is decided (Directory.Build.props)");
+            Drop(Path.Combine(clone, "Directory.Build.props"));
+            var exclude = Path.Combine(clone, ".git", "info", "exclude");
+            File.AppendAllText(exclude, "src/Generated.props\n");
+            Put(clone, "src/Generated.props", ["<Project />"]);
+            RefusedBy("an ignored props file", fixture, clone, Path.Combine(root, "apply-bind", "git-ignored"), "the working tree differs from HEAD where an edit is decided (src/Generated.props)");
+            Drop(Path.Combine(clone, "src", "Generated.props"));
+            File.WriteAllText(exclude, File.ReadAllText(exclude).Replace("src/Generated.props\n", "", StringComparison.Ordinal));
+            // the revision moved, or the origin names another repository, or there is none
+            Git(clone, [.. identity, "commit", "-q", "--allow-empty", "-m", "moved"]);
+            var head = Git(clone, "rev-parse", "HEAD").Trim();
+            RefusedBy("a moved HEAD", fixture, clone, Path.Combine(root, "apply-bind", "git-moved"), $"the checkout is at {head[..12]}; the evidence was taken at");
+            Git(clone, "reset", "-q", "--hard", "HEAD~1");
+            Git(clone, "remote", "set-url", "origin", Path.Combine(root, "git", "other.git"));
+            RefusedBy("another repository's origin", fixture, clone, Path.Combine(root, "apply-bind", "git-other"), "no repository in the evidence is the one");
+            Git(clone, "remote", "remove", "origin");
+            RefusedBy("no origin", fixture, clone, Path.Combine(root, "apply-bind", "git-noorigin"), "the repository has no origin remote: its identity cannot be checked against the evidence");
+
+            // ---- a file the scanner saw in the working tree that HEAD does not hold, inside a directory ignored as a whole ----
+            var cloneX = Clone("b-gitx");
+            Put(cloneX, "README.md", ["# b-gitx"]);
+            Git(cloneX, [.. identity, "add", "-A"]); Git(cloneX, [.. identity, "commit", "-q", "-m", "init"]);
+            BindScan("b-gitx", "ignored-dir/x.csproj"); TakeRevision("b-gitx");
+            File.AppendAllText(Path.Combine(cloneX, ".git", "info", "exclude"), "ignored-dir/\n");
+            Put(cloneX, "ignored-dir/x.csproj", declaredLines);
+            var fixtureX = BindFixture("b-gitx", "b-gitx");
+            var outX = Path.Combine(root, "apply-bind", "git-ignored-site");
+            RefusedBy("a site HEAD does not hold", fixtureX, cloneX, outX, "stale evidence: ignored-dir/x.csproj:6 1.0.0 — not read — is not part of the revision the evidence was taken at — refused");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+    }
+
+    // ---- checkout binding and the one reader (docs/contracts/ua-dependency-graph-v0.md §24) ----
+    // Every case drives the boundary with fakes that count: a refused path must cost nothing — no probe,
+    // no read — and a file that is missing, refused or unverified never comes back as text.
+    sealed class CountingFiles : ICheckoutFiles
+    {
+        readonly RealCheckoutFiles real = new();
+        public readonly List<string> Calls = new();
+        public void Clear() => Calls.Clear();
+        public int ContentCalls => Calls.Count(c => c.StartsWith("exists:", StringComparison.Ordinal) || c.StartsWith("read:", StringComparison.Ordinal));
+        public bool DirectoryExists(string p) { Calls.Add("dir:" + p); return real.DirectoryExists(p); }
+        public bool FileExists(string p) { Calls.Add("exists:" + p); return real.FileExists(p); }
+        public byte[]? ReadAllBytes(string p) { Calls.Add("read:" + p); return real.ReadAllBytes(p); }
+        public IEnumerable<string> ProjectFiles(string p) { Calls.Add("list:" + p); return real.ProjectFiles(p); }
+        public void WriteAllText(string p, string text) { Calls.Add("write:" + p); real.WriteAllText(p, text); }
+        public string? LinkTarget(string p) { Calls.Add("link:" + p); return real.LinkTarget(p); }
+    }
+
+    // a git that answers from a script and remembers what it was asked
+    internal sealed class ScriptedGit : IGitProbe
+    {
+        public readonly Dictionary<string, (int Rc, string Out)> Answers = new(StringComparer.Ordinal);
+        public readonly List<string> Asked = new();
+        internal static string K(params string[] args) => string.Join("\u0001", args);
+        public (int Rc, string Out) Run(string dir, params string[] args)
+        {
+            var key = K(args);
+            Asked.Add(key);
+            return Answers.TryGetValue(key, out var answer) ? answer : (128, "");
+        }
+    }
+
+    static void CheckoutBoundarySelfTest(Action<string> ok, Action<string> fail)
+    {
+        void Case(string name, Action body)
+        {
+            try { body(); ok(name); }
+            catch (Exception ex) { fail($"{name}: {ex.Message}"); }
+        }
+        var root = Path.Combine(Path.GetTempPath(), "ua-bound-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            const string marker = "ZZ-OUTSIDE-MARKER-7f3a";
+            const string sha = "1111111111111111111111111111111111111111", other = "2222222222222222222222222222222222222222";
+            var checkout = Path.Combine(root, "repo");
+            var outside = Path.Combine(root, "outside");
+            Directory.CreateDirectory(Path.Combine(checkout, "src")); Directory.CreateDirectory(outside);
+            var project = "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"Example.Widget\" Version=\"1.0.0\" />\n  </ItemGroup>\n</Project>\n";
+            File.WriteAllText(Path.Combine(checkout, "src", "App.csproj"), project);
+            File.WriteAllText(Path.Combine(outside, "App.csproj"), $"<Project>{marker}</Project>\n");
+            var appFull = Path.Combine(checkout, "src", "App.csproj");
+            string Why(string? w) => w ?? "";
+
+            Case("checkout-reader-refuses (a path from evidence that is not a normalized repository-relative path inside the checkout is refused with a reason, and costs no filesystem call at all)", () =>
+            {
+                var files = new CountingFiles();
+                var reader = BoundCheckout.Contained(checkout, files);
+                var bad = new List<string>();
+                void Denied(string path, string shown)
+                {
+                    files.Clear();
+                    var (absolute, why) = reader.Resolve(path);
+                    var text = reader.Read(path);
+                    var lines = reader.Lines(path);
+                    if (absolute is not null || text.Read || text.Text is not null || lines.Length != 0) bad.Add($"[{shown}] came back resolved or as text");
+                    if (string.IsNullOrWhiteSpace(why) || string.IsNullOrWhiteSpace(Why(text.Why))) bad.Add($"[{shown}] refused without a reason");
+                    if (files.Calls.Count != 0) bad.Add($"[{shown}] cost {files.Calls.Count} filesystem call(s): {string.Join(" | ", files.Calls)}");
+                    if ((Why(why) + Why(text.Why)).Contains(marker, StringComparison.Ordinal)) bad.Add($"[{shown}] returned text from outside the checkout");
+                }
+                foreach (var (path, shown) in new (string, string)[]
+                {
+                    ("../outside/App.csproj", "../outside/App.csproj"), ("..", ".."), (".", "."), ("", "empty"), ("   ", "blank"),
+                    ("/etc/hosts", "/etc/hosts"), (outside, "an absolute path"), (Path.Combine(outside, "App.csproj"), "an absolute file"),
+                    ("src/../../outside/App.csproj", "src/../../outside"), ("src\\..\\..\\outside\\App.csproj", "backslash parent"),
+                    ("C:/x.csproj", "C:/x.csproj"), ("C:\\x.csproj", "C:\\x.csproj"), ("\\\\server\\share\\x.csproj", "\\\\server\\share"), ("//server/share/x.csproj", "//server/share"),
+                    ("src/./App.csproj", "src/./App.csproj"), ("src/App.csproj.", "trailing dot"), ("src/App.csproj ", "trailing space"), ("src /App.csproj", "space inside"),
+                    ("src/App.csproj\n", "newline"), ("src/App.csproj\r\n", "crlf"), ("src/App\u0000.csproj", "nul"), ("src/\u0085App.csproj", "C1 control"),
+                    ("file:stream", "a stream"), ("http://x/y.csproj", "a URL"), ("/", "root"), ("////", "slashes"),
+                }) Denied(path, shown);
+                if (OperatingSystem.IsWindows()) Denied("src/App.csproj:stream", "an alternate data stream");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} refused-path check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-reader-controls (an in-bound path reads with its own text, once; an alias of the same file is the same file; a missing file or a directory is not a read)", () =>
+            {
+                var files = new CountingFiles();
+                var reader = BoundCheckout.Contained(checkout, files);
+                var bad = new List<string>();
+                var text = reader.Read("src/App.csproj");
+                if (!text.Read || text.Text != project || text.Why is not null) bad.Add("the project file did not read with its own text");
+                if (text.Lines.Length != 5 || text.Lines[2].Contains("Example.Widget", StringComparison.Ordinal) != true) bad.Add("the lines of the file are not its lines");
+                var reads = files.ContentCalls;
+                var again = reader.Read("src/App.csproj");
+                if (!again.Read || files.ContentCalls != reads) bad.Add("a second read of one file must cost nothing");
+                if (reader.Read((string?)null).Read) bad.Add("a null path read");
+                if (reader.Read("src/App.csproj/").Text != project) bad.Add("a trailing separator is the same file and must read it");
+                var (absolute, why) = reader.Resolve("src/App.csproj");
+                if (absolute is null || why is not null || !reader.Holds(absolute!)) bad.Add("an in-bound path did not resolve inside the checkout");
+                if (!Fs.Identity.Equals(reader.Relative(absolute!), "src/App.csproj")) bad.Add("the relative path is not the evidence's");
+                files.Clear();
+                var missing = reader.Read("src/Missing.csproj");
+                if (missing.Read || missing.Text is not null || missing.Why != SiteText.Missing || missing.Lines.Length != 0) bad.Add($"a missing file is anything but a missing file ({missing.Why})");
+                var directory = reader.Read("src");
+                if (directory.Read || directory.Why != SiteText.Missing) bad.Add($"a directory read as a file ({directory.Why})");
+                if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal))) bad.Add("a missing file or a directory was read");
+                // a case-variant spelling is the same file exactly where the filesystem says so
+                var alias = reader.Read("SRC/APP.CSPROJ");
+                if (Fs.Identity == StringComparer.OrdinalIgnoreCase) { if (!alias.Read || alias.Text != project) bad.Add("on a case-insensitive filesystem the upper-case spelling is the same file"); }
+                else if (alias.Read) bad.Add("on a case-sensitive filesystem the upper-case spelling is another file");
+                var under = reader.ProjectFilesUnder("src");
+                if (under.Count != 1 || under[0].Relative != "src/App.csproj") bad.Add($"the project files below src are not src/App.csproj alone ({string.Join(", ", under.Select(u => u.Relative ?? u.Why))})");
+                var refusedDir = reader.ProjectFilesUnder("../outside");
+                if (refusedDir.Count != 1 || refusedDir[0].Relative is not null || string.IsNullOrWhiteSpace(refusedDir[0].Why)) bad.Add("a directory outside the checkout listed project files");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} control check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-reader-links (a link that leads outside the checkout — a directory, a file, or a chain through one inside it — is refused before anything beyond it is probed; a link that stays inside is the file it names)", () =>
+            {
+                var bad = new List<string>();
+                try
+                {
+                    Directory.CreateSymbolicLink(Path.Combine(checkout, "link-out"), outside);
+                    File.CreateSymbolicLink(Path.Combine(checkout, "src", "link-file.csproj"), Path.Combine(outside, "App.csproj"));
+                    File.CreateSymbolicLink(Path.Combine(checkout, "src", "alias.csproj"), "App.csproj");
+                    Directory.CreateSymbolicLink(Path.Combine(checkout, "src", "chain"), Path.Combine(checkout, "link-out"));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                {
+                    Console.WriteLine($"note: checkout-reader-links skipped on this platform ({ex.GetType().Name}) — symlink creation unavailable");
+                    return;
+                }
+                var files = new CountingFiles();
+                var reader = BoundCheckout.Contained(checkout, files);
+                void Escapes(string path)
+                {
+                    files.Clear();
+                    var (absolute, why) = reader.Resolve(path);
+                    var text = reader.Read(path);
+                    if (absolute is not null || text.Read || text.Text is not null) bad.Add($"[{path}] came back resolved or as text");
+                    if (Why(why) != "the path resolves outside the checkout" || Why(text.Why) != "the path resolves outside the checkout") bad.Add($"[{path}] refused for another reason ({why} / {text.Why})");
+                    if (files.ContentCalls != 0) bad.Add($"[{path}] was probed or read beyond the link: {string.Join(" | ", files.Calls)}");
+                    if (files.Calls.Any(c => !c.StartsWith("link:", StringComparison.Ordinal) || !c.StartsWith("link:" + reader.Root + Path.DirectorySeparatorChar, Fs.TextCompare)))
+                        bad.Add($"[{path}] something was probed that is not a path component inside the checkout: {string.Join(" | ", files.Calls)}");
+                }
+                Escapes("link-out/App.csproj");
+                Escapes("link-out");
+                Escapes("src/link-file.csproj");
+                Escapes("src/chain/App.csproj");
+                Escapes("link-out/deeper/still/App.csproj");
+                var alias = reader.Read("src/alias.csproj");
+                if (!alias.Read || alias.Text != project) bad.Add("a link to a file inside the checkout did not read that file");
+                var listed = reader.ProjectFilesUnder("src").Select(u => u.Relative).ToList();
+                if (!listed.SequenceEqual(new[] { "src/App.csproj" })) bad.Add($"the listing followed or listed a link ({string.Join(", ", listed)})");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} link check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            // ---- binding, with a scripted git and a counting filesystem ----
+            var canonical = BoundCheckout.Canonicalize(checkout, new RealCheckoutFiles())!;
+            var head = ScriptedGit.K("rev-parse", "HEAD"); var top = ScriptedGit.K("rev-parse", "--show-toplevel"); var origin = ScriptedGit.K("remote", "get-url", "origin");
+            var status = ScriptedGit.K("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching");
+            var tracked = ScriptedGit.K("ls-files", "--error-unmatch", "--", ":(top,literal,icase)src/App.csproj");
+            var diff = ScriptedGit.K("diff", "--quiet", "HEAD", "--", ":(top,literal,icase)src/App.csproj");
+            (string? Revision, string Why) RevisionOf(string repo) => repo == "org/repo" ? (sha, "") : (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
+            string? OriginOf(string o) => o.Contains("org/repo.git", StringComparison.Ordinal) ? "org/repo" : null;
+            ScriptedGit Happy()
+            {
+                var git = new ScriptedGit();
+                git.Answers[head] = (0, sha + "\n"); git.Answers[top] = (0, checkout + "\n"); git.Answers[origin] = (0, "git@example.invalid:org/repo.git\n");
+                git.Answers[status] = (0, "!! obj/\0"); git.Answers[tracked] = (0, "src/App.csproj\n"); git.Answers[diff] = (0, "");
+                return git;
+            }
+            (BoundCheckout? Checkout, string? Why) BindWith(ScriptedGit git, CountingFiles files) => CheckoutBinding.Bind(checkout, OriginOf, _ => null, RevisionOf, git, files);
+            void Refused(BoundCheckout? bound, string? why, CountingFiles files, string text)
+            {
+                var wrong = new List<string>();
+                if (bound is not null) wrong.Add("a checkout that cannot be bound came back bound");
+                if (string.IsNullOrWhiteSpace(why) || !Why(why).Contains(text, StringComparison.Ordinal)) wrong.Add($"the reason must name [{text}] (got [{Why(why)}])");
+                if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal))) wrong.Add($"content was read before the checkout was bound: {string.Join(" | ", files.Calls)}");
+                if (wrong.Count > 0) throw new Exception(string.Join("; ", wrong));
+            }
+
+            Case("checkout-bind-git (a git checkout binds to the one evidence repository its origin names when HEAD is the evidence's revision and nothing an edit is decided from differs from HEAD; otherwise it is refused by name and nothing in it is read)", () =>
+            {
+                var files = new CountingFiles();
+                var bound = BindWith(Happy(), files);
+                if (bound.Checkout is null) throw new Exception("a clean checkout at the evidence's revision did not bind: " + bound.Why);
+                var c = bound.Checkout;
+                if (!c.Verified || c.Repo != "org/repo" || c.Revision != sha || !c.How.StartsWith("git HEAD 111111111111", StringComparison.Ordinal) || c.Root != canonical) throw new Exception($"bound wrongly: {c.How} {c.Repo} {c.Revision} {c.Root}");
+                // irrelevant local changes are not an edit's business
+                foreach (var noise in new[] { " M README.md\0", "M  docs/guide.md\0", "?? notes.txt\0", "!! bin/app.dll\0", "!! obj/project.nuget.g.props\0", "!! obj/x.csproj.nuget.g.targets\0" })
+                {
+                    files.Clear();
+                    var git = Happy(); git.Answers[status] = (0, noise);
+                    var noiseBound = BindWith(git, files);
+                    if (noiseBound.Checkout is null) throw new Exception($"local change [{noise.Replace("\0", " ")}] is not where an edit is decided and must not block binding: {noiseBound.Why}");
+                }
+                // everything an edit is decided from
+                foreach (var drift in new[] { " M src/App.csproj\0", "M  src/App.csproj\0", "MM src/App.csproj\0", "AM src/New.csproj\0", "?? Directory.Build.props\0", "?? src/Worker/Worker.csproj\0", "?? global.json\0", "?? NuGet.Config\0", "?? src/packages.config\0", "?? src/packages.lock.json\0", "!! src/Generated.props\0", "!! Directory.Build.targets\0", "R  renamed.csproj\0old.csproj\0", " D src/App.csproj\0" })
+                {
+                    files.Clear();
+                    var git = Happy(); git.Answers[status] = (0, drift);
+                    var refused = BindWith(git, files);
+                    var path = drift.Substring(3).Split('\0')[0];
+                    var name = drift.StartsWith("R", StringComparison.Ordinal) ? "old.csproj" : path;
+                    Refused(refused.Checkout, refused.Why, files, name);
+                    if (!Why(refused.Why).Contains("the working tree differs from HEAD where an edit is decided", StringComparison.Ordinal)) throw new Exception($"[{drift.Replace("\0", " ")}] was refused for another reason: {refused.Why}");
+                }
+                // revision and identity
+                var table = new (string What, Action<ScriptedGit> Arrange, string Reason)[]
+                {
+                    ("HEAD moved", g => g.Answers[head] = (0, other + "\n"), "the checkout is at 222222222222; the evidence was taken at 111111111111"),
+                    ("a directory inside a repository", g => g.Answers[top] = (0, Path.Combine(checkout, "src") + "\n"), "the checkout is a part of a git repository, not the repository itself"),
+                    ("no origin", g => g.Answers[origin] = (128, ""), "the repository has no origin remote: its identity cannot be checked against the evidence"),
+                    ("another repository's origin", g => g.Answers[origin] = (0, "git@example.invalid:org/other.git\n"), "no repository in the evidence is the one 'git@example.invalid:org/other.git' names"),
+                    ("no commit yet", g => g.Answers[head] = (128, ""), "neither a git repository at a commit nor a tree with a verified snapshot descriptor"),
+                    ("a short HEAD", g => g.Answers[head] = (0, "1111111\n"), "neither a git repository at a commit nor a tree with a verified snapshot descriptor"),
+                    ("status failed", g => g.Answers[status] = (128, ""), "the working tree cannot be compared with HEAD"),
+                };
+                foreach (var (what, arrange, reason) in table)
+                {
+                    files.Clear();
+                    var git = Happy(); arrange(git);
+                    var refused = BindWith(git, files);
+                    Refused(refused.Checkout, refused.Why, files, reason);
+                }
+                files.Clear();
+                var spanning = CheckoutBinding.Bind(checkout, _ => "org/repo", _ => null, r => (null, $"the evidence of {r} spans revisions 111111111111, 222222222222: a checkout cannot be verified against both"), Happy(), files);
+                Refused(spanning.Checkout, spanning.Why, files, "spans revisions 111111111111, 222222222222");
+                files.Clear();
+                var noRevision = CheckoutBinding.Bind(checkout, OriginOf, _ => null, _ => (null, "the evidence of org/repo names no revision"), Happy(), files);
+                Refused(noRevision.Checkout, noRevision.Why, files, "names no revision");
+                files.Clear();
+                var absent = CheckoutBinding.Bind(Path.Combine(root, "no-such-dir"), OriginOf, _ => null, RevisionOf, Happy(), files);
+                Refused(absent.Checkout, absent.Why, files, "checkout not found");
+            });
+
+            Case("checkout-bind-git-reads (in a bound git checkout a file is read only when it is part of the evidence's revision and equal to it; the path is handed to git literally)", () =>
+            {
+                var bad = new List<string>();
+                var files = new CountingFiles();
+                var git = Happy();
+                var c = BindWith(git, files).Checkout ?? throw new Exception("did not bind: " + Why(BindWith(Happy(), files).Why));
+                var text = c.Read("src/App.csproj");
+                if (!text.Read || text.Text != project) bad.Add("a tracked, unchanged file did not read with its own text");
+                if (!git.Asked.Contains(tracked) || !git.Asked.Contains(diff)) bad.Add($"git was not asked whether the file is part of HEAD and equal to it ({string.Join(" | ", git.Asked)})");
+                if (!git.Asked.Any(a => a.Contains(":(top,literal,icase)src/App.csproj", StringComparison.Ordinal))) bad.Add("the path did not reach git as a literal, case-folded pathspec");
+                files.Clear();
+                if (c.Read("src/App.csproj").Read && files.ContentCalls != 0) bad.Add("a second read must cost nothing");
+                foreach (var (what, arrange, reason) in new (string, Action<ScriptedGit>, string)[]
+                {
+                    ("not in HEAD", g => g.Answers[tracked] = (1, ""), "is not part of the revision the evidence was taken at"),
+                    ("differs from HEAD", g => g.Answers[diff] = (1, ""), "differs from the revision the evidence was taken at"),
+                })
+                {
+                    files.Clear();
+                    var g2 = Happy(); arrange(g2);
+                    var c2 = BindWith(g2, files).Checkout ?? throw new Exception("did not bind");
+                    var refused = c2.Read("src/App.csproj");
+                    if (refused.Read || refused.Text is not null || Why(refused.Why) != reason) bad.Add($"[{what}] came back as text or for another reason ({refused.Why})");
+                    if (files.Calls.Any(x => x.StartsWith("read:", StringComparison.Ordinal))) bad.Add($"[{what}] was read before it was shown to be unverifiable");
+                }
+                if (bad.Count > 0) throw new Exception($"{bad.Count} read check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-bind-snapshot (a tree with a snapshot descriptor binds without git — to the evidence repository it names, at the evidence's revision — and reads only the files it lists, by digest; otherwise it is refused by name)", () =>
+            {
+                var bad = new List<string>();
+                var tree = Path.Combine(root, "tree");
+                Directory.CreateDirectory(Path.Combine(tree, "src"));
+                File.WriteAllText(Path.Combine(tree, "src", "App.csproj"), project);
+                string? Named(string name) => name == "https://example.invalid/org/repo.git" ? "org/repo" : null;
+                (BoundCheckout? Checkout, string? Why) BindTree(CountingFiles files) => CheckoutBinding.Bind(tree, _ => null, Named, RevisionOf, new ScriptedGit(), files);
+                var descriptor = Path.Combine(tree, CheckoutBinding.SnapshotFileName);
+                void Want(string what, CountingFiles files, string? why, BoundCheckout? bound)
+                {
+                    if (bound is not null || string.IsNullOrWhiteSpace(why) || !Why(why).Contains(what, StringComparison.Ordinal)) bad.Add($"[{what}] was refused for another reason or came back bound ({Why(why)})");
+                    // the descriptor itself is the one file binding reads: it is what names the repository and the revision
+                    if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal) && !c.EndsWith("/" + CheckoutBinding.SnapshotFileName, StringComparison.Ordinal))) bad.Add($"[{what}] content was read before the tree was bound: {string.Join(" | ", files.Calls)}");
+                }
+                // the descriptor is written over the tree as it stands
+                CheckoutBinding.WriteSnapshotDescriptor(tree, "https://example.invalid/org/repo.git", sha);
+                var files0 = new CountingFiles();
+                var git0 = new ScriptedGit();
+                var bound = CheckoutBinding.Bind(tree, _ => null, Named, RevisionOf, git0, files0);
+                var c = bound.Checkout ?? throw new Exception("a tree with a matching descriptor did not bind: " + Why(bound.Why));
+                if (!c.Verified || c.Repo != "org/repo" || c.Revision != sha || !c.How.StartsWith("snapshot .ua-snapshot.json", StringComparison.Ordinal)) bad.Add($"bound wrongly: {c.How}");
+                if (git0.Asked.Count != 0) bad.Add("git was asked about a tree that carries a snapshot descriptor");
+                if (c.Read("src/App.csproj").Text != project) bad.Add("a listed, digest-equal file did not read with its own text");
+                var outsideText = c.Read("../outside/App.csproj");
+                if (outsideText.Read || outsideText.Text is not null) bad.Add("a path outside the tree read");
+                try { c.Write(appFull, "x"); bad.Add("a verified snapshot accepted a write"); }
+                catch (Exception ex) when (ex is InvalidOperationException) { }
+                // a file that changed after the descriptor was written
+                File.WriteAllText(Path.Combine(tree, "src", "App.csproj"), project.Replace("1.0.0", "9.9.9", StringComparison.Ordinal));
+                var files1 = new CountingFiles();
+                var changed = (BindTree(files1).Checkout ?? throw new Exception("did not bind")).Read("src/App.csproj");
+                if (changed.Read || changed.Text is not null || Why(changed.Why) != "differs from the verified snapshot") bad.Add($"a file that differs from the snapshot read ({changed.Why})");
+                if (changed.Text?.Contains("9.9.9", StringComparison.Ordinal) == true) bad.Add("the changed text came back");
+                File.WriteAllText(Path.Combine(tree, "src", "App.csproj"), project);
+                // a file the snapshot does not list
+                File.WriteAllText(Path.Combine(tree, "src", "New.csproj"), project);
+                var files2 = new CountingFiles();
+                var unlisted = (BindTree(files2).Checkout ?? throw new Exception("did not bind")).Read("src/New.csproj");
+                if (unlisted.Read || unlisted.Text is not null || Why(unlisted.Why) != "is in the checkout but not part of the verified snapshot") bad.Add($"an unlisted file read ({unlisted.Why})");
+                File.Delete(Path.Combine(tree, "src", "New.csproj"));
+                // a listed file that is gone
+                var treeApp = Path.Combine(tree, "src", "App.csproj");
+                File.Move(treeApp, treeApp + ".away");
+                var files3 = new CountingFiles();
+                var gone = (BindTree(files3).Checkout ?? throw new Exception("did not bind")).Read("src/App.csproj");
+                File.Move(treeApp + ".away", treeApp);
+                if (gone.Read || gone.Why != SiteText.Missing) bad.Add($"a listed file that is gone read ({gone.Why})");
+                // the descriptor itself
+                string Descriptor() => File.ReadAllText(descriptor);
+                var original = Descriptor();
+                void WithDescriptor(string json, string what)
+                {
+                    File.WriteAllText(descriptor, json);
+                    var f = new CountingFiles();
+                    var refused = BindTree(f);
+                    File.WriteAllText(descriptor, original);
+                    Want(what, f, refused.Why, refused.Checkout);
+                }
+                WithDescriptor(Descriptor().Replace(sha, other, StringComparison.Ordinal), "the snapshot is revision 222222222222; the evidence was taken at 111111111111");
+                WithDescriptor(Descriptor().Replace("example.invalid/org/repo.git", "example.invalid/org/other.git", StringComparison.Ordinal), "no repository in the evidence is named 'https://example.invalid/org/other.git'");
+                WithDescriptor(Descriptor().Replace("\"immutable\":true", "\"immutable\":false", StringComparison.Ordinal), "does not state that the tree is immutable");
+                WithDescriptor(Descriptor().Replace("ua-snapshot.v0", "ua-snapshot.v1", StringComparison.Ordinal), "not ua-snapshot.v0");
+                WithDescriptor(Descriptor().Replace("\"commitSha\":\"" + sha + "\"", "\"commitSha\":\"\"", StringComparison.Ordinal), "names no repository or no revision");
+                WithDescriptor("{ not json", "not valid JSON");
+                WithDescriptor("[]", "not an object");
+                WithDescriptor(Descriptor().Replace("\"src/App.csproj\"", "\"../x.csproj\"", StringComparison.Ordinal), "not repository-relative");
+                WithDescriptor(Descriptor().Replace("\"src/App.csproj\"", "\"/x.csproj\"", StringComparison.Ordinal), "not repository-relative");
+                WithDescriptor(Descriptor().Replace("\"src/App.csproj\"", "\"C:x.csproj\"", StringComparison.Ordinal), "not repository-relative");
+                WithDescriptor(Descriptor().Replace("\"files\":{", "\"files\":[],\"unused\":{", StringComparison.Ordinal), "file list is not an object");
+                File.WriteAllText(descriptor, original);
+                var f4 = new CountingFiles();
+                var two = CheckoutBinding.Bind(tree, _ => null, _ => null, RevisionOf, new ScriptedGit(), f4); // two evidence repositories answer to the name
+                Want("no repository in the evidence is named", f4, two.Why, two.Checkout);
+                var f5 = new CountingFiles();
+                var none = CheckoutBinding.Bind(tree, _ => null, Named, _ => (null, "names no revision"), new ScriptedGit(), f5);
+                Want("names no revision", f5, none.Why, none.Checkout);
+                if (bad.Count > 0) throw new Exception($"{bad.Count} snapshot check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-identity (an origin names an evidence repository by host and path when the evidence has both, else by name and only when one repository carries it; two candidates are never a guess)", () =>
+            {
+                var bad = new List<string>();
+                void Same(string what, (string Host, string Path) got, string host, string path) { if (got.Host != host || got.Path != path) bad.Add($"{what}: ({got.Host}, {got.Path}) want ({host}, {path})"); }
+                Same("https origin", CheckoutBinding.IdentityOfOrigin("https://github.com/org/rep.git"), "github.com", "org/rep");
+                Same("scp origin", CheckoutBinding.IdentityOfOrigin("git@github.com:org/rep.git"), "github.com", "org/rep");
+                Same("ssh origin", CheckoutBinding.IdentityOfOrigin("ssh://git@github.com/org/rep.git"), "github.com", "org/rep");
+                Same("local bare origin", CheckoutBinding.IdentityOfOrigin(Path.Combine(root, "x", "rep.git")), "", "rep");
+                Same("file origin", CheckoutBinding.IdentityOfOrigin("file:///srv/git/rep.git"), "", "rep");
+                Same("windows local origin", CheckoutBinding.IdentityOfOrigin(@"C:\git\rep.git"), "", "rep");
+                Same("a name", CheckoutBinding.IdentityOfOrigin("rep"), "", "rep");
+                Same("evidence key with a host", CheckoutBinding.IdentityOfEvidence("github.com/org/rep"), "github.com", "org/rep");
+                Same("evidence key scp-shaped", CheckoutBinding.IdentityOfEvidence("git@github.com:org/rep"), "github.com", "org/rep");
+                Same("evidence key by name", CheckoutBinding.IdentityOfEvidence("rep"), "", "rep");
+                string? By(string origin, params string[] keys) => CheckoutBinding.RepoForOrigin(origin, keys);
+                var hosted = new[] { "github.com/org/rep", "example.invalid/org/rep", "rep" };
+                if (By("https://github.com/org/rep.git", hosted) != "github.com/org/rep") bad.Add("a hosted origin must bind to the evidence key with its host and path");
+                if (By("git@github.com:org/rep.git", hosted) != "github.com/org/rep") bad.Add("the scp spelling of the same origin must bind to the same key");
+                if (By("https://GitHub.COM/org/rep.git", hosted) != "github.com/org/rep") bad.Add("a host is case-insensitive");
+                if (By("https://github.com/org/Rep.git", hosted) != null) bad.Add("a path is case-exact: another repository");
+                if (By("https://example.invalid/org/rep.git", hosted) != "example.invalid/org/rep") bad.Add("the same path on another host is that host's repository");
+                if (By("https://gitlab.com/org/rep.git", hosted) != "rep") bad.Add("an origin no key matches by host binds to the one evidence repository of that name, as a bare-name key allows");
+                if (By(Path.Combine(root, "x", "rep.git"), new[] { "rep" }) != "rep") bad.Add("a local origin binds to the one evidence repository of that name");
+                if (By(Path.Combine(root, "x", "rep.git"), hosted) != "rep") bad.Add("a local origin binds to the one evidence repository that is a bare name");
+                if (By(Path.Combine(root, "x", "rep.git"), new[] { "a/rep", "b/rep" }) != null) bad.Add("two candidate repositories are never a guess");
+                if (By(Path.Combine(root, "x", "rep.git"), new[] { "github.com/org/rep" }) != null) bad.Add("a local origin is not a hosted repository");
+                if (By("https://github.com/org/util.git", new[] { "github.com/org/util", "github.com/other/util" }) != "github.com/org/util") bad.Add("a full match outranks a same-named candidate");
+                if (By("https://github.com/org/util.git", new[] { "a/util", "b/util" }) != null) bad.Add("two bare names are never a guess");
+                if (By("", new[] { "rep" }) != null) bad.Add("an empty origin names nothing");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} identity check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-write (the reader's one write refuses a path outside the checkout and accepts one it resolved)", () =>
+            {
+                var files = new CountingFiles();
+                var reader = BoundCheckout.Contained(checkout, files);
+                var bad = new List<string>();
+                try { reader.Write(Path.Combine(outside, "App.csproj"), "x"); bad.Add("a write outside the checkout was accepted"); }
+                catch (Exception ex) when (ex is InvalidOperationException) { }
+                try { reader.Write(Path.Combine(root, "repo-2", "x.csproj"), "x"); bad.Add("a write beside the checkout was accepted"); }
+                catch (Exception ex) when (ex is InvalidOperationException) { }
+                if (Directory.Exists(Path.Combine(root, "repo-2"))) bad.Add("a refused write left something behind");
+                var (inside, _) = reader.Resolve("src/App.csproj");
+                files.Clear();
+                reader.Write(inside!, project);
+                if (File.ReadAllText(appFull) != project || files.Calls.Count != 1 || !files.Calls[0].StartsWith("write:", StringComparison.Ordinal)) bad.Add("a write inside the checkout did not write exactly that file");
+                if (bad.Count > 0) throw new Exception(string.Join("; ", bad));
+            });
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     // deterministically "unsort" arrays (reverse) to simulate shuffled inputs

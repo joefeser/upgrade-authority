@@ -288,6 +288,60 @@ Verdicts:
   `stated` line at all while the new snapshot does state operations: the ingest ran on an older
   build, or only the historical directories were passed. Ingest again with this build.
 
+## THE CHECKOUT AND `ua apply --repo` — bound before it is read (2026-12-20)
+
+`ua apply --repo` now reads the checkout only after showing that it is the repository the evidence
+describes, at the revision the evidence was taken, with nothing an edit is decided from changed
+since (docs/contracts/ua-dependency-graph-v0.md §24). A checkout that cannot be shown to be that
+yields no edit: exit 6, the reason on stderr, every candidate site listed, nothing written. The
+same run also refuses, by site, a file that is not the revision's — missing, changed after the
+snapshot, or named outside the repository.
+
+READ BACK TO THE AGENT: the three things binding needs, then the exit code — never package or
+repository names beyond what the operator typed.
+
+```powershell
+$ua = "C:\ua\UpgradeAuthority.dll"; $fx = "C:\ua-estate\fixture"; $repo = "C:\repos\svc"
+
+# 0) why a checkout did not bind — the three things binding needs
+git -C $repo rev-parse HEAD                                   # 1. the revision
+git -C $repo remote get-url origin                            # 2. the repository
+$relevant = '\.(csproj|vbproj|fsproj|props|targets|nuspec)$|(^|/)(global\.json|[Nn]u[Gg]et\.[Cc]onfig|packages\.config|packages\.lock\.json)$'
+git -C $repo -c core.quotepath=false status --porcelain=v1 --untracked-files=all --ignored=matching |   # 3. what differs from HEAD where an edit is decided
+  Where-Object { $_.Substring(3).Trim('"') -match $relevant -and -not ($_.StartsWith('!!') -and $_ -match '(^|/)(bin|obj)/') } |
+  ForEach-Object { "$($_.Substring(0,2).Trim()) $($_.Substring(3).Trim('"'))" }
+$ev = Get-Content (Join-Path $fx "input\package-evidence.v0.json") -Raw | ConvertFrom-Json     # the revision the evidence names
+$ev.facts | Where-Object repo -eq 'svc' | Group-Object commitSha | ForEach-Object { "$($_.Name): $($_.Count)" }
+
+# 1) apply against the checkout
+dotnet $ua apply $fx --repo $repo --out C:\ua-estate\apply\svc
+"exit: $LASTEXITCODE"
+```
+
+Verdicts:
+- step 0 prints one revision from `rev-parse HEAD` and one group whose name equals it, and step 3
+  prints nothing: the checkout binds. Any refusal after that is about a site, not the checkout.
+- `error: checkout not verified — the checkout is at <a>; the evidence was taken at <b>`: the
+  checkout moved since the scan. Check out `<b>`, or rescan.
+- `… — the working tree differs from HEAD where an edit is decided (<file>, …)`: step 3 lists the
+  same files. Commit or stash them; an untracked or ignored project file counts too.
+- `… — no repository in the evidence is the one '<origin>' names` / `… has no origin remote` /
+  `… is a part of a git repository, not the repository itself`: the checkout is not the scanned
+  repository, or is a folder inside one. Point `--repo` at the clone.
+- `… — the evidence of svc spans revisions <a>, <b>`: two snapshots of the repository were ingested
+  as one (step 0's last line shows two groups). Ingest one snapshot.
+- `… — the evidence of svc names no revision`: the scan carries no commit. Rescan.
+- `… — the checkout is neither a git repository at a commit nor a tree with a verified snapshot
+  descriptor`: an exported folder. Apply against a clone, or give the tree a `.ua-snapshot.json`
+  descriptor (§24.1 — no ua command writes one yet).
+- `error: stale evidence: <site> — the file does not exist in the checkout at the evidence
+  revision — refused` or `… — not read — is not part of the revision …` / `differs from …`: the
+  scan saw a file this commit does not hold, or does not hold that way. Rescan from a clean
+  checkout; do not edit on the scan's word.
+- `… — not read — the path is not a normalized repository-relative path` / `the path resolves
+  outside the checkout`: the evidence names a file outside the repository. Nothing was read. Do
+  not edit on it; report it to the scanner side.
+
 ## The estate scan loop
 
 docs/RUNBOOK.md (Part 1: scan → census → registry; Part 2: delta → plan → report →

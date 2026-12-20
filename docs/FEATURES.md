@@ -1,6 +1,6 @@
 # Features — the complete tour
 
-Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 247-case selftest — including real tracemap scan data for the tricky cases.
+Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 260-case selftest — including real tracemap scan data for the tricky cases.
 
 ## 0. Estate wrapper — `ua scan-estate`
 
@@ -99,6 +99,7 @@ Organized by the pipeline. Every behavior listed here is specified (see `docs/sp
 - **Lockfiles are never edited** — they're restore-generated; lockfile rows inform affectedness, not edits.
 - **Transitive honesty** — a repo exposed only transitively has no direct edit site; the plan says so (`no-edit-site` with the reason) rather than inventing an edit.
 - **Evidence verification before any patch** — with `--repo`, each site must still match the checkout (package id + attribute + old version, in exactly one place in the evidence window; neighboring packages can never satisfy the selector). Stale or ambiguous evidence is a typed refusal. Output is `git apply`-compatible per-wave unified diffs, Windows CRLF-aware.
+- **The checkout is bound before it is read** (contract §24) — with `--repo`, the checkout must be the repository its `origin` names, at the revision the evidence was taken, with nothing an edit is decided from changed since. Then every file is read through one contained reader: a path from evidence that is not a normalized repository-relative path inside the checkout is refused unread, links are resolved from the root and the walk stops at the first that leaves, and a file that is missing or not the revision's comes back as a reason, never as text. A checkout that cannot be bound yields no edit — exit 6, the reason and every candidate site on stderr. A tree exported without Git binds through a `.ua-snapshot.json` descriptor.
 
 ## 6. Push — `ua push` (execution)
 

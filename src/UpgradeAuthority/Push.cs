@@ -134,7 +134,7 @@ public static class Push
 
                 // verification + patch against the WORKTREE (the tree being committed) — SPEC-010 §3.3
                 Directory.CreateDirectory(patchDir);
-                var rc = Apply.WriteVerifiedPatches(manifest, worktree, patchDir); // SPEC-021 §2(d): per-edit evidenced spelling
+                var rc = Apply.WriteVerifiedPatches(manifest, BoundCheckout.Contained(worktree), patchDir); // SPEC-021 §2(d): per-edit evidenced spelling
                 if (rc != 0) { Rollback(repoDir!, rw.Branch, worktree); return rc; } // apply-semantics exit (6) — a verification refusal is an apply refusal wherever it happens
                 var patchFile = Path.Combine(patchDir, $"wave-{w.Index}.patch");
                 if (File.Exists(patchFile) && new FileInfo(patchFile).Length > 0)

@@ -1316,3 +1316,121 @@ audit-only operation is now a visible unknown rather than a skipped fact), `prod
   the two named in §23.5.
 - **Snapshots immutable.** Both scan sets were checksummed before and after every run: identical
   each time.
+
+## 24. The checkout — bound first, read through one boundary
+
+Added 2026-12-20 from the two independent reviews of `4bb7d3f..2e05fbb`. They found that `ua apply
+--repo` joined paths taken from evidence onto the checkout and read them before it had shown the
+checkout to be the repository the evidence describes — the later containment check was the only
+one — and that a file the checkout did not hold counted as established. The rule that replaces
+that: **a checkout is bound before anything in it is read, every read goes through one contained
+reader, and a file the reader cannot vouch for is never established.** The reader is
+`src/UpgradeAuthority/Checkout.cs`. This round covers `ua apply --repo`; what it does not yet
+cover is §24.6. The two-review quorum has not reviewed this section.
+
+### 24.1 Binding
+
+A checkout binds to the evidence when all three hold. Until they do nothing in it is read, no edit
+is derived, and apply exits 6 naming the reason and every candidate site.
+
+1. **Repository.** The checkout is a repository whose `origin` names one repository in the
+   evidence — by host and path where the evidence has both (`https://host/owner/name` and
+   `user@host:owner/name` are the same), else by name, and only when exactly one evidence
+   repository carries that name. No match, or two candidates, never binds.
+2. **Revision.** HEAD is the revision the repository's evidence names, and the evidence names
+   exactly one. A repository whose rows carry two revisions (two snapshots in one ingest) binds to
+   neither.
+3. **Content.** No file an edit is decided from differs from HEAD — modified, staged, deleted or
+   renamed, untracked, or ignored by a rule of its own: `*.csproj`, `*.vbproj`, `*.fsproj`,
+   `*.props`, `*.targets`, `*.nuspec`, `global.json`, `nuget.config`, `packages.config`,
+   `packages.lock.json`, anywhere except under `bin/` or `obj/`. And every file the edit decision
+   reads is shown, file by file, to be part of HEAD and equal to it.
+
+A directory that is part of a repository rather than the repository itself does not bind.
+
+**Without Git.** An exported tree binds through a descriptor, `.ua-snapshot.json` at its root:
+
+```json
+{"schemaVersion":"ua-snapshot.v0","repo":"<as the evidence names the repository>","commitSha":"<the revision its evidence names>",
+ "immutable":true,"files":{"<repository-relative path>":"<sha256 of the file>"}}
+```
+
+`files` lists every file of the tree. The tree is then read only through that list — a file it
+does not list is not part of the tree; a file whose digest differs is not the revision's file —
+and is never written to. The descriptor is the exporter's statement, as `.git` is the cloner's:
+ua verifies every read against it and has no second source for the descriptor itself (§24.6).
+Links are never followed and never listed.
+
+### 24.2 The reader
+
+One object per run, created only by binding. A path from evidence reaches the filesystem only
+through it:
+
+- It must be repository-relative and normalized — not empty, absolute, a drive or a stream; no
+  parent or current-directory segment; no segment a filesystem would spell differently; no
+  control character. Either separator is a separator.
+- Every component's link is resolved top-down from the checkout root. The moment a link leaves the
+  checkout the walk stops, and nothing beyond it is probed.
+- A file that is outside, missing, unlisted, or not the revision's comes back as *not read* with
+  the reason — never as text, never as absent-and-fine.
+- It is the only way a file is written.
+
+On a case-insensitive filesystem (Windows, default macOS) two spellings of one name are one file,
+as the filesystem says.
+
+### 24.3 What a site comes to in `ua apply --repo`
+
+| The checkout | What apply does |
+|---|---|
+| bound | as before: sites are decided from it, each edit is verified against it, patches are written |
+| not bound | exit 6, `checkout not verified — <reason>; no edit is derived`, every candidate site listed as advisory, nothing written |
+| bound, a site's file not read | exit 6, `stale evidence: <site> — <reason> — refused`, nothing written |
+| bound, the file read, the operation modifies nothing | a named non-edit (`no-edit-site`), exit 0 — as in §23.3 |
+
+A reader belongs to one repository. Another repository's sites are never looked up in it; edits
+for two repositories against one checkout are refused as before.
+
+### 24.4 What did not change
+
+- `ua apply` without `--repo` derives its manifest from evidence alone, as before.
+- Edit ownership (§23.3) is unchanged in this round: which site a project's resolution goes
+  through is still read from the project file and its `Directory.Build.props` only.
+- The apply manifest (`apply.v1`) carries no new member. An unverifiable checkout is reported on
+  stderr and by exit code; a structured form is a contract change (§24.6).
+
+### 24.5 How it was proven
+
+- **Red first.** The five end-to-end cases were run against the unmodified engine of `2e05fbb`
+  with this round's tests in place: all five fail — 5, 4, 4, 2 and 24 checks wrong — and the 247
+  existing cases pass. On the new engine all 260 pass.
+- **Zero reads, counted.** The reader is driven over a real tree through a filesystem that counts
+  every call: 26 refused spellings of a path cost no call at all; a link that leads out — a
+  directory, a file, a chain through one inside — is refused with no content call; a missing file
+  and a directory are never read.
+- **Binding, scripted.** A scripted git answers each command: a clean checkout at the evidence's
+  revision binds; seven wrong answers and fourteen kinds of local change are refused by name with
+  no content read before binding; a file is read only when git says it is part of HEAD and equal
+  to it.
+- **Real git.** A bare repository and a clone: at the evidence's revision it edits; a moved HEAD,
+  a modified, staged, untracked and ignored project file, an origin that names another repository
+  and no origin each refuse by name and write nothing; a file the scanner saw that HEAD does not
+  hold is refused.
+- **The suite's own checkouts.** The apply cases used plain directories. Each now carries a
+  snapshot descriptor, so it binds the way this section says — and the two cases that pin a
+  typed refusal for an escaping path do so against a bound checkout.
+
+### 24.6 Open
+
+- **The other consumers of edit derivation are not bound yet.** `ua push`, `ua update` and the
+  task packet build their edits without a checkout, and `ua update --apply` edits a checkout
+  through its own file handling. Binding them, and one rule for what a site may be, is the next
+  round.
+- **No command writes a snapshot descriptor.** The format is in §24.1 and is what the selftest
+  writes; an exporter can produce it. Whether ua should write it — and whether a descriptor needs
+  an anchor ua can check against something outside the tree — is for the two-review quorum.
+- **Which repository an origin names is as tight as the evidence.** Evidence that names a
+  repository by name alone binds any origin of that name at the evidence's revision.
+- **An ignored directory as a whole is not walked.** An ignored project file inside one is caught
+  when it is read (it is not part of HEAD), not by the status check.
+- **The boundary is stated for `apply` only.** `scan-estate` and the compat cache read checkouts
+  through their own code and are not part of this section.

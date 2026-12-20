@@ -15,7 +15,7 @@ public static class Apply
     static readonly StringComparer FsIdentity = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     // ---- manifest model (apply.v1) ----
-    public sealed class ApplyManifest { public string SchemaVersion = "apply.v1"; public ApplyDelta Delta = new(); public List<ApplyWave> Waves = new(); }
+    public sealed class ApplyManifest { public string SchemaVersion = "apply.v1"; public ApplyDelta Delta = new(); public List<ApplyWave> Waves = new(); internal readonly List<string> Unread = new(); } // Unread: sites the checkout's reader could not vouch for — a refusal, never an edit (not serialized)
     public sealed class ApplyDelta { public string PackageName = "", Ecosystem = "", ChangeType = "", OldVersion = "", NewVersion = ""; }
     public sealed class ApplyWave { public int Index; public string Status = ""; public List<string> Prerequisites = new(); public string? Condition; public string? BlockedOn; public List<ApplyUnit> Units = new(); }
     public sealed class ApplyUnit { public string Repo = ""; public string Action = ""; public List<ApplyEdit>? Edits; public string? Note; }
@@ -25,8 +25,22 @@ public static class Apply
     {
         var engine = Program.LoadEngine(fixtureDir);
         var plan = engine.BuildPlan();
-        // with a checkout, a site whose operation the scan did not state is established from the file itself
-        var manifest = BuildManifest(engine, plan, repoDir is null ? null : (repo, f, known) => CheckoutEstablishes(repoDir, f, known));
+        // The checkout is bound to the repository and the revision the evidence describes BEFORE anything in
+        // it is read. One that cannot be bound yields no actionable edit: its sites are named and left alone.
+        BoundCheckout? checkout = null;
+        string? unbound = null;
+        if (repoDir is not null) (checkout, unbound) = CheckoutBinding.Bind(repoDir, origin => engine.RepoOfOrigin(origin), name => engine.RepoNamed(name), repo => engine.EvidenceRevision(repo));
+        var manifest = BuildManifest(engine, plan, checkout, unbound);
+        if (unbound is not null)
+        {
+            var advisory = manifest.Waves.SelectMany(w => w.Units).Where(u => u.Note is not null).Select(u => $"{u.Repo}: {u.Note}").ToList();
+            Console.Error.WriteLine($"error: checkout not verified — {unbound}; no edit is derived" + (advisory.Count > 0 ? "\n  " + string.Join("\n  ", advisory) : ""));
+            return RefusalExit;
+        }
+        // a site the reader could not vouch for — outside the checkout, not its revision's file, not there — is a
+        // typed refusal like any other stale evidence: it never becomes an edit, and the run does not read as a clean "nothing to do"
+        foreach (var unread in manifest.Unread) Console.Error.WriteLine($"error: stale evidence: {unread} — refused");
+        if (manifest.Unread.Count > 0) return RefusalExit;
 
         if (outDir is null)
         {
@@ -59,7 +73,7 @@ public static class Apply
 
             if (repoDir is not null)
             {
-                var rcPatches = WriteVerifiedPatches(manifest, repoDir, outDir);
+                var rcPatches = WriteVerifiedPatches(manifest, checkout, outDir);
                 if (rcPatches != 0) return rcPatches;
             }
 
@@ -77,8 +91,10 @@ public static class Apply
     }
 
     // ---- edit derivation (SPEC-009 §3) ----
+    static string SiteOf(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"} {(f.DeclaredConstraint.Length > 0 ? f.DeclaredConstraint : "-")}";
 
-    internal static ApplyManifest BuildManifest(Engine engine, Plan plan, Func<string, Fact, Func<string, int, bool>, string?>? establish = null) // also used by Push (SPEC-010) and the task packet
+
+    internal static ApplyManifest BuildManifest(Engine engine, Plan plan, BoundCheckout? checkout = null, string? unbound = null) // also used by Push (SPEC-010) and the task packet
     {
         var target = plan.Delta.PackageName;
         var m = new ApplyManifest
@@ -105,8 +121,16 @@ public static class Apply
                 }
 
                 var rows = engine.ApplyFacts(repo).Where(f => Engine.PkgEq(f.PackageId, target)).ToList(); // SPEC-021 §2(c)
+                if (unbound is not null)
+                {
+                    // the checkout could not be verified: every site is named and none of them is an edit
+                    var candidates = rows.Select(SiteOf).Concat((engine.UnqualifiedView.TryGetValue(repo, out var audit0) ? audit0 : []).Where(f => Engine.PkgEq(f.PackageId, target) && f.Line is not null).Select(SiteOf)).Distinct(StringComparer.Ordinal).ToList();
+                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = "advisory — the checkout is not verified, no edit is derived (" + unbound + ")" + (candidates.Count > 0 ? " | candidate sites: " + string.Join("; ", candidates) : "") });
+                    continue;
+                }
                 // edit ownership: one site per owning project — the one its resolution actually goes through
-                var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, establish);
+                // the reader belongs to ONE repository: another repository's paths never reach it
+                var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, string.Equals(repo, checkout?.Repo, StringComparison.Ordinal) ? checkout : null, m.Unread);
                 var edits = new List<ApplyEdit>();
                 string? highestSatisfied = null;
                 var unresolved = unlocated; // PR6 Codex r4: pin-bearing sites that could not be evaluated — N4 must not hide them
@@ -162,7 +186,7 @@ public static class Apply
     // edited: an edit there changes no resolved version. A stated Update is considered only for a project that
     // holds a reference for the same package — an Update of nothing is not an edit site. `establish`, when a
     // checkout is given, decides the sites whose operation the scan did not state.
-    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, Func<string, Fact, Func<string, int, bool>, string?>? establish)
+    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, BoundCheckout? checkout, List<string>? unread = null)
     {
         static string ProjectOf(Fact f) => f.Projects.FirstOrDefault() ?? f.Path;
         static string Site(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"}";
@@ -183,12 +207,13 @@ public static class Apply
             // an unlocated exact pin has no place in the order: an evidence gap (PR6 Codex r5), never a superseded site
             unlocated += refs.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
             var mine = updates.Where(f => string.Equals(ProjectOf(f), project, StringComparison.Ordinal)).OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
-            // a site the scan did not state is edited only when the checkout establishes it
+            // a site the scan did not state is edited only when the verified checkout establishes it
             var refused = new List<string>();
             bool Established(Fact f)
             {
-                if (f.Operation is not null || establish is null || f.DeclaredConstraint.Length == 0) return true;
-                if (establish(repo, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is string why) { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); return false; }
+                if (f.Operation is not null || checkout is null || f.DeclaredConstraint.Length == 0) return true;
+                if (CheckoutEstablishes(checkout, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is (string why, var notRead))
+                { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); if (notRead) unread?.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); return false; }
                 return true;
             }
             projects += refs.Any(f => f.DeclaredConstraint.Length > 0) ? 1 : 0;
@@ -212,43 +237,48 @@ public static class Apply
     // the checkout does not. An Include is a declaration. An Update modifies an item the project must declare
     // before it — earlier in the same project file, or in the Directory.Build.props the project imports. An
     // Update of anything else changes no resolved version. A project that imports other files is not guessed at.
-    static string? CheckoutEstablishes(string repoDir, Fact f, Func<string, int, bool> known)
+    // null: established. Otherwise (why, notRead): the site is refused; `notRead` when the checkout's reader could not vouch for the file at all
+    static (string? Why, bool NotRead) CheckoutEstablishes(BoundCheckout checkout, Fact f, Func<string, int, bool> known)
     {
-        if (f.Line is not int line || f.Format == "packages.config") return null;
-        try
+        if (f.Line is not int line) return (null, false);
+        // every read below goes through the checkout's reader: a refused, missing or unverified file is a refusal, never a pass
+        var site = checkout.Read(f.Path);
+        if (!site.Read) return (site.Why == SiteText.Missing ? "the file does not exist in the checkout at the evidence revision" : "not read — " + site.Why, true);
+        if (f.Format == "packages.config") return (null, false);
+        if (line < 1 || line > site.Lines.Length || OperationAt(site.Lines[line - 1], f) is not string operation) return (null, false); // neither or both: the site verifier decides
+        if (operation == "Include")
         {
-            var checkoutRoot = Path.GetFullPath(repoDir).TrimEnd(Path.DirectorySeparatorChar);
-            var sitePath = Path.Combine(checkoutRoot, f.Path);
-            if (!File.Exists(sitePath) || !(File.ReadAllLines(sitePath).ElementAtOrDefault(line - 1) is string siteLine)) return null; // the site verifier reports a missing file with its own wording
-            if (OperationAt(siteLine, f) is not string operation) return null; // neither or both: the site verifier decides
-            if (operation == "Include")
-            {
-                // stale evidence: a later Update in the same file sets the version the scan holds no row for
-                var siteLines2 = File.ReadAllLines(sitePath);
-                for (var i = line; i < siteLines2.Length; i++)
-                    if (Supersedes(siteLines2[i], f.PackageId) && !known(f.Path, i + 1)) return $"its version is superseded in the checkout by {f.Path}:{i + 1} — a site the scan holds no row for; rescan";
-                return null;
-            }
-            var owner = f.Projects.FirstOrDefault();
-            var isProject = owner is not null && Path.GetExtension(owner).ToLowerInvariant() is ".csproj" or ".vbproj";
-            var projectPath = isProject ? Path.Combine(checkoutRoot, owner!) : sitePath;
-            if (!File.Exists(projectPath)) return null;
-            var projectLines = File.ReadAllLines(projectPath);
-            var sameFile = string.Equals(projectPath, sitePath, StringComparison.OrdinalIgnoreCase);
-            if (Declares(projectLines, f.PackageId, sameFile ? line : int.MaxValue)) return null;
-            var dir = new DirectoryInfo(Path.GetDirectoryName(projectPath)!);
-            for (; dir is not null && dir.FullName.StartsWith(checkoutRoot, StringComparison.OrdinalIgnoreCase) && dir.FullName.Length >= checkoutRoot.Length; dir = dir.Parent)
-            {
-                var props = Path.Combine(dir.FullName, "Directory.Build.props");
-                if (!File.Exists(props)) continue; // MSBuild stops at the first one it finds
-                return Declares(File.ReadAllLines(props), f.PackageId, int.MaxValue) ? null
-                    : "Update of a package this project does not declare (no Include before it in the project file or in its Directory.Build.props)";
-            }
-            return projectLines.Any(l => l.Contains("<Import ", StringComparison.OrdinalIgnoreCase))
-                ? "Update whose base declaration cannot be established (the project imports files ua does not follow)"
-                : "Update of a package this project does not declare (no Include before it in the project file and no Directory.Build.props)";
+            // stale evidence: a later Update in the same file sets the version the scan holds no row for
+            var lines = site.Lines;
+            for (var i = line; i < lines.Length; i++)
+                if (Supersedes(lines[i], f.PackageId) && !known(f.Path, i + 1)) return ($"its version is superseded in the checkout by {f.Path}:{i + 1} — a site the scan holds no row for; rescan", false);
+            return (null, false);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException) { return null; } // unreadable: the site verifier reports it with its own wording
+        var owner = f.Projects.FirstOrDefault();
+        var isProject = owner is not null && Path.GetExtension(owner).ToLowerInvariant() is ".csproj" or ".vbproj";
+        var projectRel = isProject ? owner! : f.Path;
+        var project = checkout.Read(projectRel);
+        if (!project.Read) return ((isProject ? $"the owning project {owner} — " : "the project file — ") + project.Why, true);
+        var sameFile = string.Equals(projectRel, f.Path, StringComparison.OrdinalIgnoreCase);
+        if (Declares(project.Lines, f.PackageId, sameFile ? line : int.MaxValue)) return (null, false);
+        // MSBuild imports the Directory.Build.props nearest above the project and stops at the first it finds
+        for (var dir = RelDir(projectRel); dir is not null; dir = dir.Length == 0 ? null : RelDir(dir))
+        {
+            var props = checkout.Read(dir.Length == 0 ? "Directory.Build.props" : dir + "/Directory.Build.props");
+            if (!props.Read) { if (props.Why == SiteText.Missing) continue; return ($"Directory.Build.props above the project — {props.Why}", true); }
+            return Declares(props.Lines, f.PackageId, int.MaxValue) ? (null, false)
+                : ("Update of a package this project does not declare (no Include before it in the project file or in its Directory.Build.props)", false);
+        }
+        return project.Lines.Any(l => l.Contains("<Import ", StringComparison.OrdinalIgnoreCase))
+            ? ("Update whose base declaration cannot be established (the project imports files ua does not follow)", false)
+            : ("Update of a package this project does not declare (no Include before it in the project file and no Directory.Build.props)", false);
+    }
+
+    // the directory a repository-relative file sits in; "" is the repository root
+    static string RelDir(string rel)
+    {
+        var i = rel.LastIndexOf('/');
+        return i < 0 ? "" : rel[..i];
     }
 
     // the operation of the PackageReference element naming the package on this line — null when the line is none
@@ -398,8 +428,10 @@ public static class Apply
     // SPEC-010: the verification + per-wave patch core, shared by `ua apply --repo` and `ua push`
     // (push runs it against a temporary WORKTREE of the base, so verification always targets the
     // tree being committed). Writes wave-N.patch files into patchDir; refuses (exit 6) on any site.
-    internal static int WriteVerifiedPatches(ApplyManifest manifest, string repoDir, string patchDir)
+    internal static int WriteVerifiedPatches(ApplyManifest manifest, BoundCheckout? checkout, string patchDir)
     {
+        if (checkout is null && manifest.Waves.Any(w => w.Units.Any(u => u.Edits is { Count: > 0 })))
+        { Console.Error.WriteLine("error: an edit cannot be verified without a checkout"); return RefusalExit; }
         foreach (var w in manifest.Waves)
         {
             var anyUnit = w.Units.Count > 0;
@@ -409,7 +441,7 @@ public static class Apply
             {
                 foreach (var e in u.Edits ?? new List<ApplyEdit>())
                 {
-                    var (ok, err, change) = VerifySite(repoDir, e, verifiedTexts);
+                    var (ok, err, change) = checkout is null ? (false, "no checkout to verify against", null) : VerifySite(checkout, e, verifiedTexts);
                     if (!ok)
                     {
                         Console.Error.WriteLine($"error: {err}");
@@ -458,24 +490,7 @@ public static class Apply
 
     // ---- site verification (SPEC-009 §5): exactly one full-selector match in the window ----
 
-    // Resolve EVERY path component through its symlinks (chained links included), top-down: an
-    // ancestor symlinked directory escapes FileInfo.LinkTarget checks on the final file (PR6 Codex r8).
-    static string ResolveSymlinks(string absolute)
-    {
-        var root = Path.GetPathRoot(absolute) ?? string.Empty;
-        var cur = root.Length > 0 ? root : absolute[..absolute.IndexOf(Path.DirectorySeparatorChar)];
-        foreach (var seg in absolute[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var next = Path.Combine(cur, seg);
-            string? target = null;
-            if (File.Exists(next)) target = new FileInfo(next).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            else if (Directory.Exists(next)) target = new DirectoryInfo(next).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            cur = target ?? next;
-        }
-        return cur;
-    }
-
-    static (bool Ok, string Error, (int Line, string Old, string New, int Col, string Resolved, string Text)? Change) VerifySite(string repoDir, ApplyEdit e, Dictionary<string, (string Resolved, string Text)> verifiedByResolved)
+    static (bool Ok, string Error, (int Line, string Old, string New, int Col, string Resolved, string Text)? Change) VerifySite(BoundCheckout checkout, ApplyEdit e, Dictionary<string, (string Resolved, string Text)> verifiedByResolved)
     {
         // PR6 Baz r7/Codex r8: the edit's Path is untrusted evidence — it must resolve INSIDE the
         // canonical checkout with EVERY symlink component (and chained links) resolved (an ancestor
@@ -483,13 +498,13 @@ public static class Apply
         // (a newline forges patch headers; a tab corrupts unified-diff filename delimiters).
         if (e.Path.Any(char.IsControl)) // C0, DEL, and the Unicode C1 range alike (PR6 Codex r9)
             return (false, "stale evidence: edit path contains control characters — refused", null);
-        var checkoutRoot = ResolveSymlinks(Path.GetFullPath(repoDir));
-        var full = Path.GetFullPath(Path.Combine(Path.GetFullPath(repoDir), e.Path));
-        var resolved = ResolveSymlinks(full);
-        if (!resolved.StartsWith(checkoutRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) && resolved != checkoutRoot)
-            return (false, $"stale evidence: {e.Path} resolves outside the checkout — refused", null);
-        if (!File.Exists(resolved)) return (false, $"stale evidence: {e.Path} does not exist in the checkout", null);
-        var text = verifiedByResolved.TryGetValue(resolved, out var snap) ? snap.Text : File.ReadAllText(resolved); // ONE read per RESOLVED file (PR6 Codex r10/r11 + Baz r12): raw-path aliases share the snapshot
+        // the path is evidence: it reaches the filesystem only through the checkout's reader
+        var (resolved0, why0) = checkout.Resolve(e.Path);
+        if (resolved0 is null) return (false, $"stale evidence: {e.Path} — {why0} — refused", null);
+        var resolved = resolved0;
+        var read = checkout.Read(e.Path);
+        if (!read.Read) return (false, $"stale evidence: {e.Path} {read.Why}", null);
+        var text = read.Text!; // ONE read per RESOLVED file (PR6 Codex r10/r11 + Baz r12): raw-path aliases share the reader's snapshot
         var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         // window: ±2 around the COMPLETE evidence span (PR14 Q1/C2) — a multiline element's value
         // can sit several lines below its opening tag.
@@ -497,7 +512,7 @@ public static class Apply
         var end = Math.Min(lines.Length, (e.EndLine ?? e.Line) + 2);
         var patterns = AttrPatterns(e.Attribute, e.OldVersion, e.NewVersion);
         var matches = new List<(int Line, string Old, string New, int Col, string Resolved, string Text)>();
-        if (!verifiedByResolved.ContainsKey(resolved) && File.Exists(resolved)) verifiedByResolved[resolved] = (resolved, text); // cache AFTER the read is known good; refusal paths never pollute it
+        if (!verifiedByResolved.ContainsKey(resolved)) verifiedByResolved[resolved] = (resolved, text); // cache AFTER the read is known good; refusal paths never pollute it
         for (var i = start; i <= end; i++)
         {
             var line = lines[i - 1];

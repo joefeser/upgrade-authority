@@ -264,6 +264,25 @@ public sealed class Engine
     string ProducerRepoOf(string pkg) => ProducersOf(pkg).FirstOrDefault() ?? "";
     List<Fact> FactsOf(string repo) => _facts.GetValueOrDefault(repo, new List<Fact>());
     internal List<Fact> ApplyFacts(string repo) => FactsOf(repo); // SPEC-009: ua apply reads the same evidence
+    // ---- checkout binding (contract §24): the repositories the evidence describes, and the revision each was taken at ----
+    IEnumerable<string> EvidenceRepos() => _facts.Keys.Concat(_unqualified.Keys).Distinct();
+    internal string? RepoOfOrigin(string origin) => CheckoutBinding.RepoForOrigin(origin, EvidenceRepos());
+    // The one evidence repository a snapshot descriptor names.
+    internal string? RepoNamed(string repo)
+    {
+        var norm = Ingest.NormalizeRepoBasic(repo);
+        var hits = EvidenceRepos().Where(r => string.Equals(Ingest.NormalizeRepoBasic(r), norm, StringComparison.Ordinal)).ToList();
+        return hits.Count == 1 ? hits[0] : null;
+    }
+    internal (string? Revision, string Why) EvidenceRevision(string repo)
+    {
+        var revisions = FactsOf(repo).Concat(_unqualified.GetValueOrDefault(repo) ?? new List<Fact>()).Where(f => f.CommitSha is { Length: > 0 }).Select(f => f.CommitSha!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (revisions.Count == 0) return (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
+        if (revisions.Count > 1) return (null, $"the evidence of {repo} spans revisions {string.Join(", ", revisions.Select(Short))}: a checkout cannot be verified against both");
+        return (revisions[0], "");
+        static string Short(string sha) => sha[..Math.Min(12, sha.Length)];
+    }
     internal bool ProducesTarget(string repo) => ProducersOf(Target).Contains(repo);
     List<LockRow> LockOf(string repo) => _lockRows.GetValueOrDefault(repo, new List<LockRow>());
     // SPEC-019 §5.3: build-resolved rows participate in PROOF (rule-c affectedness, producer/consumer
