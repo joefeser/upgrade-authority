@@ -1126,7 +1126,8 @@ The two-review quorum has not reviewed this section.
 cross ecosystems. A `package-delta.v1` change that names an ecosystem other than NuGet is
 **refused by the plan, by name**. The `ecosystem` member was never read before: a Python package
 that shared a name with a NuGet package planned, and would have applied, the NuGet wave
-(measured: 16 NuGet edits over 14 repositories). Within NuGet two names are the same package
+(measured: 16 NuGet edits in 16 repositories on draft scans, 24 in 20 on pinned scans). Within
+NuGet two names are the same package
 when they differ only in case; punctuation is never dropped (measured: a change to `A.B` edits
 `a.b` and leaves `AB`, `A-B` and `A_B` where they are).
 
