@@ -1,6 +1,6 @@
 # Features — the complete tour
 
-Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 242-case selftest — including real tracemap scan data for the tricky cases.
+Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 246-case selftest — including real tracemap scan data for the tricky cases.
 
 ## 0. Estate wrapper — `ua scan-estate`
 

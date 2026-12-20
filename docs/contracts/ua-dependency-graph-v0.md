@@ -974,9 +974,14 @@ and is classified, planned and edited as before.
 - **Red first.** Six cases — `declaration-eligibility-ingest`, `-plan`, `-apply`, `-graph`,
   `-reader` and `-reports` — were written before the fix and run against the unmodified engine
   (`3839b26`, over the fixtures as they were committed). All six failed — 17, 10, 4, 14, 8 and
-  16 checks wrong across ingest, plan, apply, graph, reader and reports — and so did the two
-  pre-existing cases whose assertions now pin the new behaviour (`gap-scope`, `drift-golden`).
-  Every other pre-existing case passed (233).
+  16 checks wrong across ingest, plan, apply, graph, reader and reports — and so did
+  `gap-scope-nopin-residual` and `drift-golden`, the two pre-existing cases whose assertions now
+  pin the new behaviour. Every other pre-existing case passed.
+- **Why that red run counts 241 lines and not 242.** The gap-scope cases share one `try` block.
+  When `gap-scope-nopin-residual` throws, `gap-scope-classifier` is never reached and is counted
+  nowhere, and the single `catch` prints one `FAIL gap-scope` line for both. A red run over this
+  engine therefore reports 233 passes and 8 failures over 241 printed lines; the suite is 242
+  cases. Read the red count by case name, not by line.
 - **Some checks pass on the unmodified engine on purpose.** In the reports case: a live consumer
   keeps its rows, a package seen only through an unqualified row keeps its site's spelling, and a
   scanned repository stays on the engine's map. Those guard the fix itself rather than the defect
@@ -1032,4 +1037,61 @@ and is classified, planned and edited as before.
   statement that the scanner stated the operation and the row is a reference declaration, tied to
   the extractor version that is able to say so; and it needs modification sites kept apart from
   consumer facts, so that a build older than this rule cannot read an `Update` as a consumer.
+
+## 22. Integration record — one path for the two remediations
+
+Added 2026-12-19. Two remediation lines had grown apart above `trial/hardening-logging`
+(`c2185ac`): the graph work and, on top of it, declaration eligibility (`trial/dependency-graph`
+`3839b26`, then `trial/declaration-eligibility` `1ba7a3b`), and the consumer rule for .NET
+Framework consumers (`trial/legacy-tfm-compat`, `82a9b67`, two commits). They answer different
+questions — whether a row establishes membership (§21), and which package versions a consumer
+framework can run (`docs/UPGRADE-PLAN-DESIGN.md`, *The consumer rule*) — so both are kept.
+
+**The merge.** An ordinary merge of `trial/legacy-tfm-compat` into `trial/declaration-eligibility`
+(`bdabbb00`), made on an isolated integration branch; no other branch was moved and nothing was
+published. One conflict, in `Program.cs` alone: both lines add selftest cases before the summary
+line. It is resolved as a pure union — over `1ba7a3b` the merge adds exactly the 510 lines the
+legacy branch added, in order, and removes none; over `82a9b67` it adds exactly what the graph and
+the eligibility line adds. `README.md`, `debug.md`, `docs/UPGRADE-PLAN-DESIGN.md`,
+`CompatCache.cs` and `Upgrade.cs` merged cleanly. No planner rule, schema, fixture or golden
+changed: the fixture tree is byte-identical to `1ba7a3b`, and the 23 fixture directories neither
+line touched are byte-identical to `c2185ac`.
+
+**Each line green on its own, then together.**
+
+| Tree | Selftest |
+|---|---|
+| `3839b26` — graph | 236 cases, 0 failures |
+| `82a9b67` — consumer rule | 179 cases, 0 failures |
+| `1ba7a3b` — eligibility | 242 cases, 0 failures |
+| `bdabbb00` — the merge | 246 cases, 0 failures: every case of both lines, the four `legacy-tfm-*` cases beside the six of §21 |
+
+**Each remediation is still red without its fix, on the merged tree.** With the consumer rule
+removed (`CompatCache.cs` and `Upgrade.cs` as `1ba7a3b` has them), the four `legacy-tfm-*` cases
+fail — 26 admissions, 47 resolutions, 37 update checks and 9 groups wrong — and the other 242
+cases pass. With the eligibility fix absent (the engine of `3839b26` plus the consumer rule, the
+merged tests kept), the six cases of §21 fail with the same counts as on the untouched engine
+(17, 10, 4, 14, 8 and 16), the four `legacy-tfm-*` cases pass, and `gap-scope` and `drift-golden`
+fail as in §21.5.
+
+**Paired end to end, from real scan evidence.** A fresh estate of fifteen synthetic repositories
+was scanned with the pinned extractor (`project-file/0.4.2`) and run through ingest, plan, graph,
+apply and drift, first with `3839b26` and then with the merge. With `3839b26` an orphan `Update`
+reads `affected`, carries a `declared` edge and is edited; a versionless orphan activates and
+edits the central pin; an orphan `Update` with a `VersionOverride` yields two `declared-pin`
+installations; and drift proposes a `1.1.0` candidate that only an unbacked row produces. With the
+merge the six repositories that nothing corroborates read `unknown` with a named uncertainty
+entry, emit no `declared` edge and are not edited; the six a resolved direct dependency
+corroborates are classified and edited exactly as before; the transitive-only repository stays
+`affected` through its lock row; the `VersionOverride` row and its central pin both survive as
+diagnostics (an `unclassified` row and a coverage note); and the `1.1.0` candidate is gone. For the
+consumer rule the same estate went through the compat cache, the estate view and the
+per-repository plans, with `c2185ac` and then with the merge: `c2185ac` offers the `net472`
+consumer `2.0.0` — a version that ships only `net8.0` — with one edit, where the merge reads
+`current` at `1.0.0` with none and still moves the `net8.0` consumer to `2.0.0`.
+
+**Graph determinism on the merge.** The 34 graph cases pass: every golden byte-equal with its
+generator re-anchored, both digests verified, a second emission byte-identical, and every
+permutation case holding one `semanticDigest`. Two emissions over the control estate are
+byte-identical.
 
