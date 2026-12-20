@@ -5224,6 +5224,409 @@ public static class Program
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL feed-path: {ex.Message}"); }
 
+        // ---- legacy consumer TFMs: .NET FRAMEWORK consumers against modern-only assets ----
+        // THE CONSUMER RULE (docs/UPGRADE-PLAN-DESIGN.md): a consumer TFM is CLASSIFIED before
+        // any package asset is compared with it. net472 is .NET Framework 4.7.2 — not "major
+        // 472" — so a net8.0-only asset admits nothing for it. Where support cannot be
+        // established the outcome is an explicit compat-blocked (unsupported, or unknown) with
+        // no actionable edit: never a guessed ceiling.
+        try
+        {
+            var bad = new List<string>();
+            void Table(string consumer, bool? want, params string[] assets)
+            {
+                var got = CompatCache.SupportsTfm(assets, consumer);
+                if (got != want) bad.Add($"[{string.Join(",", assets)}] x {consumer} = {(got is null ? "unknown" : got.Value ? "admitted" : "not admitted")} (want {(want is null ? "unknown" : want.Value ? "admitted" : "not admitted")})");
+            }
+            // a .NET Framework consumer: a modern-only asset admits NOTHING
+            Table("net472", false, "net8.0");
+            Table("net472", false, "net10.0");
+            Table("net48", false, "net8.0", "net10.0");
+            Table("net481", false, "net10.0");
+            // ...a framework asset admits at or below the consumer (NuGet's nearest-below selection)
+            Table("net48", true, "net8.0", "net9.0", "net472");      // a multi-target package: its framework asset decides
+            Table("net48", true, "net472");
+            Table("net472", false, "net48");                         // a NEWER framework asset
+            Table("net48", false, "net481");
+            Table("net40", true, "net20", "net40");
+            Table("net40", false, "net45");
+            Table("net35", false, "net40");
+            // the netstandard shortcut, read per consumer kind
+            Table("net472", true, "netstandard2.0");
+            Table("net461", true, "netstandard2.0");                 // .NET Framework 4.6.1 is where netstandard2.0 starts
+            Table("net46", false, "netstandard2.0");
+            Table("net45", false, "netstandard2.0");
+            Table("net48", false, "netstandard2.1");                 // netstandard2.1 never ran on .NET Framework
+            Table("net481", false, "netstandard2.1");
+            Table("net48", true, "netstandard2.0", "netstandard2.1"); // an asset SET is admitted when any one asset admits
+            Table("net48", false, "netstandard1.6");                 // not established by this table: never guessed
+            Table("net472", true, "any");                            // the evidence-of-absence case holds for every consumer
+            Table("net472", false, "net8.0", "");                     // an unreadable asset string admits nothing
+            Table("net472", true, "net8.0", "net472", "");            // ...and never hides a readable one
+            // the long nuspec spellings of an ASSET
+            Table("net472", true, ".NETFramework4.5");
+            Table("net48", true, ".NETFramework,Version=v4.5");
+            Table("net462", true, ".NETStandard,Version=v2.0");
+            Table("net48", false, ".NETCoreApp,Version=v8.0");
+            // the long NuGet spellings of a CONSUMER (the lockfile / deps.json channel)
+            Table(".NETFramework,Version=v4.8", true, "net48");
+            Table(".NETFramework,Version=v4.8", true, "net472");
+            Table(".NETFramework,Version=v4.7.2", false, "net48");
+            Table(".NETFramework4.8", true, "net472");
+            Table(".NETFramework4.8", false, "net8.0");
+            Table(".NETCoreApp,Version=v8.0", true, "net8.0");
+            Table(".NETCoreApp,Version=v8.0", false, "net10.0");
+            Table(".NETCoreApp,Version=v10.0", true, "net8.0");
+            Table(".NETCoreApp,Version=v10.0", true, "netstandard2.0");
+            // a consumer this table cannot classify is UNKNOWN — never a guessed admit
+            Table("netcoreapp3.1", null, "net8.0");
+            Table(".NETCoreApp,Version=v3.1", null, "net8.0");
+            Table("netstandard2.0", null, "net8.0");
+            Table(".NETStandard,Version=v2.0", null, "netstandard2.0");
+            Table("uap10.0", null, "net8.0");
+            Table("win8", null, "net8.0");
+            Table("net10", null, "net8.0");                          // the versionless modern spelling is ambiguous
+            Table("", null, "net8.0");
+            // modern consumers: the V1 derivation table, unchanged
+            Table("net8.0", true, "net8.0");
+            Table("net8.0", false, "net10.0");
+            Table("net8.0", true, "netstandard2.0");
+            Table("net8.0", true, "netstandard2.1");
+            Table("net8.0", false, "netstandard1.6");
+            Table("net8.0", false, "net472");
+            Table("net10.0", false, "net20");
+            Table("net10.0-windows", true, "net8.0");
+            Table("net10.0-windows", true, "net10.0");
+            Table("net8.0-windows10.0.19041.0", false, "net10.0");
+            Table("net9.0", false, ".NETCoreApp,Version=v10.0");        // a runtime never runs a NEWER package framework
+            Table("net10.0", true, ".NETCoreApp,Version=v9.0");
+            Table("net8.0", true, ".NETStandard,Version=v2.0");
+            Table("net11.0", true, "netstandard2.0");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} admission(s) wrong: " + string.Join("; ", bad));
+            Console.WriteLine("ok   legacy-tfm-table (the consumer TFM is classified before any asset is compared: framework assets at-or-below, netstandard2.0 from 4.6.1, modern assets never; long NuGet spellings on both sides; an unclassifiable consumer is unknown; the modern table unchanged)");
+            pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL legacy-tfm-table: {ex.Message}"); }
+
+        // the same rule through the resolution doors (the ceiling, the peg-bound ceiling, the
+        // pin math) over the synthetic legacy estate, including two packages probed for real
+        try
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ua-legacytfm-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(root);
+            var estate = BuildLegacyEstate(root);
+            CompatCacheFile Load(string id) => CompatCache.Load(estate.Cache, id) ?? throw new Exception($"cache entry {id} missing");
+            var modern = Load("Contoso.Modern"); var legacy = Load("Contoso.Legacy"); var cross = Load("Contoso.Cross");
+            var newer = Load("Contoso.Newer"); var any = Load("Contoso.Any"); var stub = Load("Contoso.Stub");
+            var probed = Load("Contoso.Probed"); var framework = Load("Contoso.Framework"); var mangled = Load("Contoso.Mangled");
+            if (probed.Versions.Count != 2 || framework.Versions.Count != 2) throw new Exception($"the real probe must record both packages' versions (got {probed.Versions.Count}/{framework.Versions.Count})");
+            var bad = new List<string>();
+            void Ceiling(CompatCacheFile cache, string tfm, string? want, string? boundKind = null, string? boundVersion = null)
+            {
+                var got = CompatCache.Ceiling(cache, tfm, boundKind, boundVersion);
+                if (got != want) bad.Add($"ceiling {cache.Id} x {tfm}{(boundKind is null ? "" : $" [{boundKind} {boundVersion}]")} = {got ?? "none"} (want {want ?? "none"})");
+            }
+            void Resolve(CompatCacheFile cache, string tfms, string pins, string wantStatus, string? wantMax, Pegs.Resolved? peg = null, string? noteContains = null, string? noteLacks = null)
+            {
+                var r = Upgrade.Resolve(cache, tfms.Length == 0 ? [] : tfms.Split('|'), peg, pins.Split('|'));
+                if (r.Status != wantStatus || r.AllowedMax != wantMax || (noteContains is not null && (r.Note is null || !r.Note.Contains(noteContains, StringComparison.OrdinalIgnoreCase)))
+                    || (noteLacks is not null && r.Note is not null && r.Note.Contains(noteLacks, StringComparison.OrdinalIgnoreCase)))
+                    bad.Add($"resolve {cache.Id} x [{tfms}] pins [{pins}]{(peg is null ? "" : $" peg {peg.BoundKind ?? "forceMax"} {peg.BoundVersion ?? peg.FloorVersion}")} = {r.Status}/{r.AllowedMax ?? "none"} (want {wantStatus}/{wantMax ?? "none"}) — {r.Note}");
+            }
+            // the ceiling per consumer TFM: a .NET Framework consumer never sees a modern-only package...
+            Ceiling(modern, "net472", null);
+            Ceiling(modern, "net48", null);
+            Ceiling(modern, ".NETFramework,Version=v4.8", null);
+            Ceiling(newer, "net472", null);
+            Ceiling(newer, "net48", "1.0.0");
+            // ...and does see what supports it: legacy-only assets, at or below
+            Ceiling(legacy, "net472", "2.0.0");
+            Ceiling(legacy, ".NETFramework,Version=v4.8", "2.0.0");
+            Ceiling(legacy, "net45", "1.2.0");
+            Ceiling(legacy, "net40", "1.2.0");
+            Ceiling(legacy, "net35", null);
+            Ceiling(cross, "net472", "3.0.0");
+            Ceiling(cross, "net461", "3.0.0");                       // at the netstandard2.0 threshold (4.6.1) the netstandard2.0 asset admits it, though its framework asset (net462) sits above
+            Ceiling(cross, "net46", null);                           // one step below the threshold: nothing admits
+            Ceiling(cross, "net45", null);
+            Ceiling(any, "net472", "1.0.0");
+            // the two packages probed for real from .nupkg lib/ folders
+            Ceiling(probed, "net472", null);
+            Ceiling(probed, "net48", null);
+            Ceiling(probed, "net8.0", "13.0.2");
+            Ceiling(framework, "net472", "2.0.0");
+            Ceiling(framework, "net45", "2.0.0");
+            Ceiling(framework, "net40", "1.0.0");
+            Ceiling(framework, "net35", null);
+            Ceiling(framework, "net8.0", null);
+            // an asset group named in the comma spelling (a nuspec dependency group) is recorded in a readable short form
+            var commaFeed = Path.Combine(root, "comma-feed"); Directory.CreateDirectory(commaFeed);
+            using (var zip = System.IO.Compression.ZipFile.Open(Path.Combine(commaFeed, "contoso.comma.1.0.0.nupkg"), System.IO.Compression.ZipArchiveMode.Create))
+            {
+                using var w = new StreamWriter(zip.CreateEntry("Contoso.Comma.nuspec").Open());
+                w.Write("<package><metadata><id>Contoso.Comma</id><version>1.0.0</version><dependencies><group targetFramework=\".NETCoreApp,Version=v8.0\" /><group targetFramework=\".NETFramework,Version=v4.7.2\" /></dependencies></metadata></package>");
+            }
+            var commaCache = Path.Combine(root, "comma-cache"); Directory.CreateDirectory(commaCache);
+            if (CompatCache.ProbeFolder(commaFeed, commaCache, null) != 0) throw new Exception("the comma-spelled nuspec package did not probe");
+            var comma = CompatCache.Load(commaCache, "Contoso.Comma")!.Versions.Single();
+            if (!comma.TargetFrameworks.SequenceEqual(["net472", "net8.0"])) bad.Add($"a comma-spelled asset group must be recorded as short forms (got [{string.Join(",", comma.TargetFrameworks)}])");
+            if (comma.SupportsNet8 != true) bad.Add($"a net8 asset spelled .NETCoreApp,Version=v8.0 must read supportsNet8 (got {comma.SupportsNet8})");
+            Ceiling(CompatCache.Load(commaCache, "Contoso.Comma")!, "net472", "1.0.0");
+            Ceiling(CompatCache.Load(commaCache, "Contoso.Comma")!, "net10.0", "1.0.0");
+            // the modern positive controls, and the long NuGet consumer spelling
+            Ceiling(modern, "net8.0", "13.0.2");
+            Ceiling(modern, ".NETCoreApp,Version=v8.0", "13.0.2");
+            Ceiling(modern, "net10.0", "15.0.4");
+            Ceiling(modern, ".NETCoreApp,Version=v10.0", "15.0.4");
+            // a consumer the table cannot classify stays unknown
+            Ceiling(modern, "netcoreapp3.1", null);
+            Ceiling(legacy, "netstandard2.0", null);
+            // the peg bound on the legacy path binds exactly as it does on the modern one
+            Ceiling(legacy, "net472", "1.2.0", Pegs.KindMaxExclusive, "2.0.0");
+            Ceiling(legacy, "net472", null, Pegs.KindMaxExclusive, "1.2.0");
+            Ceiling(legacy, "net472", "2.0.0", Pegs.KindExact, "2.0.0");
+            // the resolution: unsupported is explicit, and carries no ceiling
+            Resolve(modern, "net472", "13.0.1", "compat-blocked", null, noteContains: "unsupported on net472");
+            Resolve(modern, "net48", "13.0.1", "compat-blocked", null, noteContains: "unsupported");
+            Resolve(modern, ".NETFramework,Version=v4.8", "13.0.1", "compat-blocked", null, noteContains: "unsupported");
+            Resolve(modern, "net472|net8.0", "13.0.1", "compat-blocked", null);                                    // multi-target: one blocked TFM blocks the package
+            Resolve(modern, "net472", "13.0.1", "compat-blocked", null, new Pegs.Resolved("Contoso.Modern", null, null, "15.0.4")); // a forceMax floor never lifts the gate
+            Resolve(probed, "net472", "13.0.1", "compat-blocked", null, noteContains: "unsupported");
+            Resolve(newer, "net472", "0.9.0", "compat-blocked", null);
+            Resolve(legacy, "net35", "1.1.0", "compat-blocked", null, noteContains: "unsupported on net35");
+            // ...while what supports the consumer still moves
+            Resolve(legacy, "net472", "1.1.0", "would-update", "2.0.0");
+            Resolve(legacy, ".NETFramework,Version=v4.8", "1.1.0", "would-update", "2.0.0");
+            Resolve(legacy, "net45", "1.1.0", "would-update", "1.2.0");
+            Resolve(cross, "net472", "1.0.0", "would-update", "3.0.0");
+            Resolve(cross, "net45", "1.0.0", "compat-blocked", null);
+            Resolve(newer, "net48", "0.9.0", "would-update", "1.0.0");
+            Resolve(any, "net472", "0.9.0", "would-update", "1.0.0");
+            // pins and exclusions
+            Resolve(legacy, "net472", "1.1.0", "would-update", "1.2.0", new Pegs.Resolved("Contoso.Legacy", Pegs.KindMaxExclusive, "2.0.0", null));   // the exclusion
+            Resolve(legacy, "net472", "2.0.0", "pin-above-ceiling", "1.2.0", new Pegs.Resolved("Contoso.Legacy", Pegs.KindMaxExclusive, "2.0.0", null)); // reported, never downgraded
+            Resolve(legacy, "net472", "1.1.0", "would-update", "2.0.0", new Pegs.Resolved("Contoso.Legacy", Pegs.KindExact, "2.0.0", null));
+            Resolve(legacy, "net472", "2.0.0", "current", "2.0.0", new Pegs.Resolved("Contoso.Legacy", Pegs.KindExact, "2.0.0", null));
+            Resolve(legacy, "net472", "2.0.0", "current", "2.0.0");                                               // a pin exactly at its ceiling
+            Resolve(legacy, "net45", "1.1.0", "floor-violation", "1.2.0", new Pegs.Resolved("Contoso.Legacy", null, null, "2.0.0")); // the floor, unreachable on net45
+            Resolve(legacy, "net48", "1.1.0", "would-update", "2.0.0", new Pegs.Resolved("Contoso.Legacy", null, null, "2.0.0"));
+            Resolve(any, "net472", "0.9.0", "would-update", "1.0.0", new Pegs.Resolved("Contoso.Any", Pegs.KindExact, "1.0.0", null));
+            Resolve(any, "net472", "1.0.0", "current", "1.0.0", new Pegs.Resolved("Contoso.Any", Pegs.KindExact, "1.0.0", null));
+            // unknown is explicit, and is not "unsupported": an unclassifiable consumer, or a package with no probed evidence
+            Resolve(modern, "netcoreapp3.1", "13.0.1", "compat-blocked", null, noteContains: "unknown");
+            Resolve(stub, "net472", "1.0.0", "compat-blocked", null, noteContains: "onboarding");
+            // ...as is a probed record whose asset spelling this build cannot read: never called "unsupported"
+            Resolve(mangled, "net10.0", "1.0.0", "compat-blocked", null, noteContains: "cannot read", noteLacks: "unsupported");
+            Resolve(mangled, "net472", "1.0.0", "compat-blocked", null, noteContains: "cannot read", noteLacks: "unsupported");
+            // the controls
+            Resolve(modern, "net8.0", "13.0.1", "would-update", "13.0.2");
+            Resolve(modern, ".NETCoreApp,Version=v8.0", "13.0.1", "would-update", "13.0.2");
+            Resolve(modern, "net10.0", "15.0.3", "would-update", "15.0.4");
+            Resolve(modern, "", "13.0.1", "tfm-unknown", null);
+            Resolve(null!, "net472", "13.0.1", "unknown-package", null);
+            // the second public door: the forceMax floor is unsatisfiable when no version supports the consumer
+            var (legacyMax, legacyFloorBroken, legacyFloor) = CompatCache.AllowedMax(legacy, "net472", new Pegs.Resolved("Contoso.Legacy", null, null, "3.0.0"));
+            if (legacyMax != "2.0.0" || !legacyFloorBroken || legacyFloor != "3.0.0") bad.Add($"AllowedMax on net472 = {legacyMax}/{legacyFloorBroken}/{legacyFloor} (want 2.0.0/unsatisfiable/3.0.0)");
+            var (modernMax, modernFloorBroken, _) = CompatCache.AllowedMax(modern, "net472", new Pegs.Resolved("Contoso.Modern", null, null, "15.0.4"));
+            if (modernMax is not null || !modernFloorBroken) bad.Add($"AllowedMax on a modern-only package for net472 = {modernMax ?? "none"}/{modernFloorBroken} (want none/unsatisfiable)");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} resolution(s) wrong: " + string.Join("; ", bad));
+            Console.WriteLine("ok   legacy-tfm-resolve (per-consumer ceilings incl. two really-probed packages; unsupported = compat-blocked with no ceiling; the exclusion, the exact peg and the floor bind on the legacy path; unknown is distinct; the modern controls unchanged)");
+            pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL legacy-tfm-resolve: {ex.Message}"); }
+
+        // ...and through surface 1 (ua update: the per-repo plan, --apply, and the --all-max
+        // batch driver). The files are the proof: a packages.config pin of a modern-only
+        // package is left exactly where it is; a supported one moves.
+        try
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ua-legacytfm-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(root);
+            var estate = BuildLegacyEstate(root);
+            var bad = new List<string>();
+            static JsonElement Row(JsonElement report, string package)
+            {
+                foreach (var row in report.GetProperty("packages").EnumerateArray())
+                    if (row.GetProperty("packageName").GetString() == package) return row;
+                throw new Exception($"no row for {package}");
+            }
+            static string? Str(JsonElement e, string name) => e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            static int Edits(JsonElement row) => row.GetProperty("edits").GetArrayLength();
+            (int Rc, string? Text) Plan(string repo, string? pegs = null) =>
+                Upgrade.Update(new Upgrade.UpdateOptions(estate.Fixture, repo, estate.Repos, estate.Cache, pegs, null, Apply: false, OutPath: null, UpdateDotNet: false));
+            void Expect(string repo, string package, string status, string? allowedMax, int edits, string? pegs = null)
+            {
+                var (rc, text) = Plan(repo, pegs);
+                if (rc != 0 || text is null) { bad.Add($"{repo}: update exited {rc}"); return; }
+                var row = Row(JsonSerializer.Deserialize<JsonElement>(text!), package);
+                if (Str(row, "status") != status || Str(row, "allowedMax") != allowedMax || Edits(row) != edits)
+                    bad.Add($"{repo} x {package}{(pegs is null ? "" : " (pegs)")} = {Str(row, "status")}/{Str(row, "allowedMax") ?? "none"}/{Edits(row)} edit(s) (want {status}/{allowedMax ?? "none"}/{edits}) — {Str(row, "note")}");
+            }
+            // legacy472 (net472): the modern-only packages are UNSUPPORTED — no ceiling and no edit, for the csproj pin AND the packages.config pin
+            Expect("legacy472", "Contoso.Modern", "compat-blocked", null, 0);
+            Expect("legacy472", "Contoso.Probed", "compat-blocked", null, 0);      // probed for real
+            Expect("legacy472", "Contoso.Newer", "compat-blocked", null, 0);       // a net48 asset sits above a net472 consumer
+            // ...while what does support the consumer still moves
+            Expect("legacy472", "Contoso.Legacy", "would-update", "2.0.0", 2);     // csproj + packages.config
+            Expect("legacy472", "Contoso.Cross", "would-update", "3.0.0", 1);
+            Expect("legacy472", "Contoso.Any", "would-update", "1.0.0", 1);
+            // legacy48 (the fact's own tfm) and legacy45 (below the netstandard2.0 threshold)
+            Expect("legacy48", "Contoso.Modern", "compat-blocked", null, 0);
+            Expect("legacy48", "Contoso.Cross", "would-update", "3.0.0", 1);
+            Expect("legacy45", "Contoso.Cross", "compat-blocked", null, 0);
+            Expect("legacy45", "Contoso.Legacy", "would-update", "1.2.0", 1);
+            // the multi-target repo: one unsupported TFM blocks the package for the whole repo
+            Expect("multi", "Contoso.Modern", "compat-blocked", null, 0);
+            Expect("multi", "Contoso.Cross", "would-update", "3.0.0", 1);
+            // the long NuGet lockfile spelling
+            Expect("lockfile48", "Contoso.Modern", "compat-blocked", null, 0);
+            Expect("lockfile48", "Contoso.Legacy", "would-update", "2.0.0", 1);
+            // pins sitting exactly at their ceiling
+            Expect("pins48", "Contoso.Newer", "current", "1.0.0", 0);
+            Expect("pins48", "Contoso.Legacy", "current", "2.0.0", 0);
+            // the controls
+            Expect("modern8", "Contoso.Modern", "would-update", "13.0.2", 1);
+            Expect("modern10", "Contoso.Modern", "would-update", "15.0.4", 1);
+            Expect("unknown", "Contoso.Modern", "tfm-unknown", null, 0);
+            // the row's own detail: the packages.config pin of the supported package carries its own edit; the unsupported row says so
+            var plan472 = JsonSerializer.Deserialize<JsonElement>(Plan("legacy472").Text!);
+            if (!Row(plan472, "Contoso.Legacy").GetProperty("edits").EnumerateArray().Any(e => Str(e, "attribute") == "version" && Str(e, "constraintSource") == "packages.config" && Str(e, "toVersion") == "2.0.0"))
+                bad.Add("the packages.config pin of a supported package must carry its own edit (attribute version)");
+            var note472 = Str(Row(plan472, "Contoso.Modern"), "note");
+            if (note472 is null || !note472.StartsWith("unsupported on net472", StringComparison.Ordinal))
+                bad.Add($"the unsupported row must say so (got: {note472 ?? "no note"})");
+            if (plan472.GetProperty("tfms").EnumerateArray().Select(x => x.GetString()).ToList() is not ["net472"])
+                bad.Add("the report's tfms must echo the consumer's evidence");
+            // the exclusion and the exact peg bind on the legacy path; the gate stands under a peg too
+            Expect("legacy472", "Contoso.Legacy", "would-update", "1.2.0", 2, estate.PegsExclusion);
+            Expect("legacy45", "Contoso.Legacy", "would-update", "1.2.0", 1, estate.PegsExclusion);
+            Expect("legacy472", "Contoso.Any", "would-update", "1.0.0", 1, estate.PegsExclusion);
+            Expect("pins48", "Contoso.Legacy", "pin-above-ceiling", "1.2.0", 0, estate.PegsExclusion);
+            Expect("legacy472", "Contoso.Modern", "compat-blocked", null, 0, estate.PegsExclusion);
+            // ...and so does the floor
+            Expect("legacy45", "Contoso.Legacy", "floor-violation", "1.2.0", 0, estate.PegsFloor);
+            Expect("legacy472", "Contoso.Legacy", "would-update", "2.0.0", 2, estate.PegsFloor);
+            // the batch driver, PLAN mode: one report per repo, none carrying a false positive
+            var outDir = Path.Combine(root, "all-max-out");
+            var (rcAll, planned, applied, skipped) = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(estate.Fixture, estate.Repos, estate.Cache, estate.PegsExclusion, null, Apply: false, outDir));
+            if (rcAll != 0 || planned != 9 || applied != 0 || skipped.Count != 0) bad.Add($"the all-max plan must cover the 9 repos (got rc {rcAll}, {planned}/{applied}/{skipped.Count})");
+            void ExpectPlan(string leaf, string package, string status, string? allowedMax, int edits)
+            {
+                var row = Row(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, leaf + ".update-plan.json"))), package);
+                if (Str(row, "status") != status || Str(row, "allowedMax") != allowedMax || Edits(row) != edits)
+                    bad.Add($"all-max plan {leaf} x {package} = {Str(row, "status")}/{Str(row, "allowedMax") ?? "none"}/{Edits(row)} edit(s) (want {status}/{allowedMax ?? "none"}/{edits})");
+                if (row.GetProperty("edits").EnumerateArray().Any(e => e.TryGetProperty("applied", out _))) bad.Add($"all-max plan {leaf} x {package}: a plan-mode report never carries an applied flag");
+            }
+            ExpectPlan("legacy472", "Contoso.Modern", "compat-blocked", null, 0);
+            ExpectPlan("legacy472", "Contoso.Probed", "compat-blocked", null, 0);
+            ExpectPlan("legacy472", "Contoso.Newer", "compat-blocked", null, 0);
+            ExpectPlan("legacy472", "Contoso.Legacy", "would-update", "1.2.0", 2);
+            ExpectPlan("legacy48", "Contoso.Modern", "compat-blocked", null, 0);
+            ExpectPlan("legacy45", "Contoso.Cross", "compat-blocked", null, 0);
+            ExpectPlan("multi", "Contoso.Modern", "compat-blocked", null, 0);
+            ExpectPlan("lockfile48", "Contoso.Modern", "compat-blocked", null, 0);
+            ExpectPlan("pins48", "Contoso.Legacy", "pin-above-ceiling", "1.2.0", 0);
+            // the batch driver, APPLY mode: the files are the proof
+            var (rcApply, plannedApply, appliedApply, skippedApply) = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(estate.Fixture, estate.Repos, estate.Cache, estate.PegsExclusion, null, Apply: true, outDir));
+            if (rcApply != 0 || plannedApply != 9 || appliedApply != 9 || skippedApply.Count != 0) bad.Add($"the all-max apply must cover the 9 repos (got rc {rcApply}, {plannedApply}/{appliedApply}/{skippedApply.Count})");
+            void FileHas(string leaf, string file, string fragment, bool want = true)
+            {
+                if (File.ReadAllText(Path.Combine(estate.Repos, leaf, file)).Contains(fragment) != want) bad.Add($"{leaf}/{file} must {(want ? "" : "not ")}contain {fragment}");
+            }
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.1\"");
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Probed\" Version=\"13.0.1\"");
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Newer\" Version=\"0.9.0\"");
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Legacy\" Version=\"1.2.0\"");
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Cross\" Version=\"3.0.0\"");
+            FileHas("legacy472", "src/Lib.csproj", "Include=\"Contoso.Any\" Version=\"1.0.0\"");
+            FileHas("legacy472", "src/packages.config", "id=\"Contoso.Modern\" version=\"13.0.1\"");     // the unsupported packages.config pin: untouched
+            FileHas("legacy472", "src/packages.config", "id=\"Contoso.Legacy\" version=\"1.2.0\"");
+            FileHas("legacy472", "src/packages.config", "id=\"Contoso.Legacy\" version=\"1.1.0\"", want: false);
+            FileHas("legacy48", "src/packages.config", "id=\"Contoso.Modern\" version=\"13.0.1\"");
+            FileHas("legacy48", "src/packages.config", "id=\"Contoso.Cross\" version=\"3.0.0\"");
+            FileHas("legacy45", "src/Legacy.csproj", "Include=\"Contoso.Cross\" Version=\"1.0.0\"");
+            FileHas("legacy45", "src/Legacy.csproj", "Include=\"Contoso.Legacy\" Version=\"1.2.0\"");
+            FileHas("multi", "src/Worker.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.1\"");
+            FileHas("multi", "src/Worker.csproj", "Include=\"Contoso.Cross\" Version=\"3.0.0\"");
+            FileHas("lockfile48", "src/Api.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.1\"");
+            FileHas("lockfile48", "src/Api.csproj", "Include=\"Contoso.Legacy\" Version=\"1.2.0\"");
+            FileHas("modern8", "src/App.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.2\"");
+            FileHas("modern10", "src/App.csproj", "Include=\"Contoso.Modern\" Version=\"15.0.4\"");
+            FileHas("unknown", "src/App.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.1\"");
+            FileHas("pins48", "src/Pins.csproj", "Include=\"Contoso.Newer\" Version=\"1.0.0\"");
+            FileHas("pins48", "src/Pins.csproj", "Include=\"Contoso.Legacy\" Version=\"2.0.0\"");
+            // a SECOND apply is a no-op at the file level: the evidence snapshot still names the old pins, so every
+            // already-applied edit is refused as stale evidence (a fresh ingest is the operator's next sweep), and an
+            // unsupported package never gains an edit
+            var snapshot = Directory.GetFiles(estate.Repos, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+            _ = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(estate.Fixture, estate.Repos, estate.Cache, estate.PegsExclusion, null, Apply: true, outDir));
+            foreach (var (file, text) in snapshot)
+                if (File.ReadAllText(file) != text) bad.Add($"{Path.GetRelativePath(estate.Repos, file)} moved on a SECOND apply");
+            var secondPlan = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, "legacy472.update-plan.json")));
+            if (!Row(secondPlan, "Contoso.Legacy").GetProperty("edits").EnumerateArray().All(e => e.TryGetProperty("applied", out var a) && a.ValueKind == JsonValueKind.False && (Str(e, "refusal") ?? "").Contains("stale evidence")))
+                bad.Add("a second apply must refuse an already-applied edit as stale evidence");
+            if (Edits(Row(secondPlan, "Contoso.Modern")) != 0 || Edits(Row(secondPlan, "Contoso.Probed")) != 0) bad.Add("an unsupported package must never gain an edit, on any sweep");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} update check(s) wrong: " + string.Join("; ", bad));
+            Console.WriteLine("ok   legacy-tfm-update (per-repo plan and --all-max carry no false positive for net472/net48/net45 consumers; --apply leaves every unsupported csproj and packages.config pin untouched and still moves what supports the consumer; exclusion, exact peg and floor bind; the modern controls unchanged)");
+            pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL legacy-tfm-update: {ex.Message}"); }
+
+        // ...and through surface 2 (ua upgrade-plan: the grouped report), which stays per TFM
+        try
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ua-legacytfm-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(root);
+            var estate = BuildLegacyEstate(root);
+            var (rcV, textV) = Upgrade.View(new Upgrade.ViewOptions(estate.Fixture, estate.Cache, null, null, null));
+            if (rcV != 0 || textV is null) throw new Exception($"upgrade-plan exited {rcV}");
+            var groups = JsonSerializer.Deserialize<JsonElement>(textV!).GetProperty("groups");
+            var bad = new List<string>();
+            void Group(string tfm, string package, string status, string? allowedMax, params string[] repos)
+            {
+                if (!groups.TryGetProperty(tfm, out var rows)) { bad.Add($"upgrade-plan has no [{tfm}] group"); return; }
+                var found = rows.EnumerateArray().Where(r => r.GetProperty("packageName").GetString() == package).ToList();
+                if (found.Count != 1) { bad.Add($"upgrade-plan [{tfm}] {package}: {found.Count} row(s) (want 1)"); return; }
+                var gotRepos = found[0].GetProperty("repos").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).ToList();
+                var gotStatus = found[0].GetProperty("status").GetString();
+                var gotMax = found[0].GetProperty("allowedMax").ValueKind == JsonValueKind.String ? found[0].GetProperty("allowedMax").GetString() : null;
+                if (gotStatus != status || gotMax != allowedMax || !gotRepos.SequenceEqual(repos.Order(StringComparer.Ordinal)))
+                    bad.Add($"upgrade-plan [{tfm}] {package} = {gotStatus}/{gotMax ?? "none"} [{string.Join(",", gotRepos)}] (want {status}/{allowedMax ?? "none"} [{string.Join(",", repos.Order(StringComparer.Ordinal))}])");
+            }
+            // the .NET Framework groups carry NO false positive
+            Group("net472", "Contoso.Modern", "compat-blocked", null, "legacy472", "multi");
+            Group("net472", "Contoso.Probed", "compat-blocked", null, "legacy472");
+            Group("net472", "Contoso.Newer", "compat-blocked", null, "legacy472");
+            Group("net472", "Contoso.Legacy", "would-update", "2.0.0", "legacy472");
+            Group("net472", "Contoso.Cross", "would-update", "3.0.0", "legacy472", "multi");
+            Group("net472", "Contoso.Any", "would-update", "1.0.0", "legacy472");
+            Group("net48", "Contoso.Modern", "compat-blocked", null, "legacy48");
+            Group("net48", "Contoso.Cross", "would-update", "3.0.0", "legacy48");
+            Group("net48", "Contoso.Newer", "current", "1.0.0", "pins48");
+            Group("net45", "Contoso.Cross", "compat-blocked", null, "legacy45");
+            Group("net45", "Contoso.Legacy", "would-update", "1.2.0", "legacy45");
+            Group(".netframework,version=v4.8", "Contoso.Modern", "compat-blocked", null, "lockfile48");
+            Group(".netframework,version=v4.8", "Contoso.Legacy", "would-update", "2.0.0", "lockfile48");
+            // the modern groups are untouched (a multi-target repo appears in each of its TFM groups: this row
+            // answers for the net8.0 TARGET only — the repo-level verdict is the per-repo plan, and its
+            // net472 row above is the blocked one)
+            Group("net8.0", "Contoso.Modern", "would-update", "13.0.2", "modern8", "multi");
+            Group("net8.0", "Contoso.Cross", "would-update", "3.0.0", "multi");
+            Group("net10.0", "Contoso.Modern", "would-update", "15.0.4", "modern10");
+            Group("(tfm-unknown)", "Contoso.Modern", "tfm-unknown", null, "unknown");
+            // under the exclusion the legacy rows resolve like the per-repo plans do
+            var (rcP, textP) = Upgrade.View(new Upgrade.ViewOptions(estate.Fixture, estate.Cache, estate.PegsExclusion, null, null));
+            if (rcP != 0 || textP is null) throw new Exception($"upgrade-plan (pegs) exited {rcP}");
+            var pegged472 = JsonSerializer.Deserialize<JsonElement>(textP!).GetProperty("groups").GetProperty("net472");
+            var peggedLegacy = pegged472.EnumerateArray().Single(r => r.GetProperty("packageName").GetString() == "Contoso.Legacy");
+            if (peggedLegacy.GetProperty("status").GetString() != "would-update" || peggedLegacy.GetProperty("allowedMax").GetString() != "1.2.0")
+                bad.Add($"upgrade-plan [net472] Contoso.Legacy under the exclusion = {peggedLegacy.GetProperty("status").GetString()}/{peggedLegacy.GetProperty("allowedMax").GetString()} (want would-update/1.2.0)");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} group(s) wrong: " + string.Join("; ", bad));
+            Console.WriteLine("ok   legacy-tfm-view (the grouped report carries no false positive for .NET Framework consumers, in every TFM spelling; supported packages still resolve; the modern groups unchanged)");
+            pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL legacy-tfm-view: {ex.Message}"); }
+
         // dependency-graph v0 — its own method so a red-check can point a harness at the graph cases alone
         GraphSelfTest(fixturesRoot, m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); });
 
@@ -6365,6 +6768,113 @@ public static class Program
             if (gl != al) { Console.WriteLine($"  line {i + 1}:\n    golden: {gl.TrimEnd()}\n    actual: {al.TrimEnd()}"); shown++; }
         }
         if (shown == 0 && golden != actual) Console.WriteLine("  (length/trailing-byte difference)");
+    }
+
+    // The synthetic legacy estate for the legacy-consumer cases above: .NET Framework
+    // consumers (net472, net48, net45 — one per TFM evidence channel, including the long
+    // NuGet lockfile spelling), a net472;net8.0 multi-target repo, modern positive controls,
+    // a repo with no TFM evidence, and pins sitting exactly at their ceiling. Every package
+    // id is synthetic: modern-only assets, legacy-only assets, a netstandard mix, an "any"
+    // package, a stub with no probed evidence, and two packages probed for real.
+    private sealed record LegacyEstate(string Fixture, string Repos, string Cache, string PegsExclusion, string PegsFloor);
+
+    private static LegacyEstate BuildLegacyEstate(string root)
+    {
+        var fixture = Path.Combine(root, "fixture"); var repos = Path.Combine(root, "repos");
+        var cache = Path.Combine(root, "cache"); var feed = Path.Combine(root, "feed");
+        foreach (var dir in new[] { Path.Combine(fixture, "input"), repos, cache, feed }) Directory.CreateDirectory(dir);
+        var facts = new List<string>(); var frameworks = new List<string>();
+        void Fact(string repo, string pkg, string version, string? tfm, string path, int line, string format = "packagereference", string source = "Project") =>
+            facts.Add($"{{\"repo\":\"{repo}\",\"packageId\":\"{pkg}\",\"declaredConstraint\":\"{version}\",\"format\":\"{format}\",\"constraintSource\":\"{source}\",\"tfm\":{(tfm is null ? "null" : "\"" + tfm + "\"")},\"line\":{line},\"path\":\"{path}\",\"projects\":[],\"commitSha\":\"x\"}}");
+        // a csproj whose references sit one per line from line 6; a packages.config whose entries sit from line 3
+        string[] Csproj(string tfm, params (string Pkg, string Version)[] refs) =>
+        [
+            "<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", $"    <TargetFramework>{tfm}</TargetFramework>", "  </PropertyGroup>", "  <ItemGroup>",
+            .. refs.Select(r => $"    <PackageReference Include=\"{r.Pkg}\" Version=\"{r.Version}\" />"),
+            "  </ItemGroup>", "</Project>", "",
+        ];
+        string[] PackagesConfig(params (string Pkg, string Version)[] refs) =>
+        [
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<packages>",
+            .. refs.Select(r => $"  <package id=\"{r.Pkg}\" version=\"{r.Version}\" targetFramework=\"net472\" />"),
+            "</packages>", "",
+        ];
+        void CsprojRepo(string repo, string file, string tfm, string? factTfm, params (string Pkg, string Version)[] refs)
+        {
+            var dir = Path.Combine(repos, repo, "src"); Directory.CreateDirectory(dir);
+            File.WriteAllLines(Path.Combine(dir, file), Csproj(tfm, refs));
+            for (var i = 0; i < refs.Length; i++) Fact(repo, refs[i].Pkg, refs[i].Version, factTfm, "src/" + file, 6 + i);
+        }
+        void PackagesConfigRepo(string repo, string? factTfm, params (string Pkg, string Version)[] refs)
+        {
+            var dir = Path.Combine(repos, repo, "src"); Directory.CreateDirectory(dir);
+            File.WriteAllLines(Path.Combine(dir, "packages.config"), PackagesConfig(refs));
+            for (var i = 0; i < refs.Length; i++) Fact(repo, refs[i].Pkg, refs[i].Version, factTfm, "src/packages.config", 3 + i, "packages.config", "packages.config");
+        }
+        // (1) legacy472 — the TFM through the repo-frameworks channel; the modern-only package is pinned in a csproj AND in a packages.config
+        CsprojRepo("legacy472", "Lib.csproj", "net472", null,
+            ("Contoso.Modern", "13.0.1"), ("Contoso.Probed", "13.0.1"), ("Contoso.Cross", "1.0.0"), ("Contoso.Legacy", "1.1.0"), ("Contoso.Any", "0.9.0"), ("Contoso.Newer", "0.9.0"));
+        PackagesConfigRepo("legacy472", null, ("Contoso.Modern", "13.0.1"), ("Contoso.Legacy", "1.1.0"));
+        frameworks.Add("{\"repo\":\"legacy472\",\"tfms\":[\"net472\"]}");
+        // (2) legacy48 — the fact's own tfm (the real legacy scan shape: packages.config facts carry the target framework)
+        PackagesConfigRepo("legacy48", "net48", ("Contoso.Modern", "13.0.1"), ("Contoso.Cross", "2.0.0"));
+        // (3) legacy45 — below the netstandard2.0 threshold (4.6.1)
+        CsprojRepo("legacy45", "Legacy.csproj", "net45", null, ("Contoso.Cross", "1.0.0"), ("Contoso.Legacy", "1.1.0"));
+        frameworks.Add("{\"repo\":\"legacy45\",\"tfms\":[\"net45\"]}");
+        // (4) multi — net472;net8.0
+        CsprojRepo("multi", "Worker.csproj", "net472;net8.0", null, ("Contoso.Modern", "13.0.1"), ("Contoso.Cross", "2.0.0"));
+        frameworks.Add("{\"repo\":\"multi\",\"tfms\":[\"net472\",\"net8.0\"]}");
+        // (5)(6) the modern positive controls
+        CsprojRepo("modern8", "App.csproj", "net8.0", "net8.0", ("Contoso.Modern", "13.0.1"));
+        CsprojRepo("modern10", "App.csproj", "net10.0", "net10.0", ("Contoso.Modern", "15.0.3"));
+        // (7) unknown — no TFM evidence on any channel
+        CsprojRepo("unknown", "App.csproj", "net9.0", null, ("Contoso.Modern", "13.0.1"));
+        // (8) lockfile48 — the TFM only through the lockfile channel, in the long NuGet spelling
+        CsprojRepo("lockfile48", "Api.csproj", "net48", null, ("Contoso.Modern", "13.0.1"), ("Contoso.Legacy", "1.1.0"));
+        // (9) pins48 — two pins sitting exactly at their ceiling
+        CsprojRepo("pins48", "Pins.csproj", "net48", "net48", ("Contoso.Newer", "1.0.0"), ("Contoso.Legacy", "2.0.0"));
+        File.WriteAllText(Path.Combine(fixture, "input", "package-evidence.v0.json"),
+            "{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[" + string.Join(",", facts) + "]}");
+        File.WriteAllText(Path.Combine(fixture, "input", "repo-frameworks.v0.json"),
+            "{\"schemaVersion\":\"repo-frameworks.v0\",\"repos\":[" + string.Join(",", frameworks) + "]}");
+        File.WriteAllText(Path.Combine(fixture, "input", "lockfile-rows.v2.json"),
+            "{\"schemaVersion\":\"lockfile-rows.v2\",\"repos\":[{\"repo\":\"lockfile48\",\"rows\":[{\"packageId\":\"Contoso.Modern\",\"type\":\"direct\",\"version\":\"13.0.1\",\"tfm\":\".NETFramework,Version=v4.8\",\"lockfile\":\"src/Api/packages.lock.json\"}]}]}");
+        // the cache: hand-written records (the onboarding shape)...
+        CompatCacheFile Entry(string id, params (string Version, string Tfms)[] versions) => new()
+        {
+            Id = id,
+            TotalVersionsAvailable = versions.Length,
+            AllVersionsSimple = versions.Select(v => v.Version).ToList(),
+            Versions = versions.Select(v => new CompatVersion { Version = v.Version, TargetFrameworks = v.Tfms.Length == 0 ? [] : v.Tfms.Split('|').ToList() }).ToList(),
+        };
+        foreach (var entry in new[]
+        {
+            Entry("Contoso.Modern", ("13.0.2", "net8.0"), ("15.0.4", "net10.0")),
+            Entry("Contoso.Legacy", ("1.2.0", "net40|net45"), ("2.0.0", "net472|net48")),
+            Entry("Contoso.Cross", ("1.0.0", "netstandard2.0"), ("2.0.0", "netstandard2.1"), ("3.0.0", "net462|netstandard2.0|net8.0")),
+            Entry("Contoso.Newer", ("1.0.0", "net48")),
+            Entry("Contoso.Any", ("1.0.0", "any")),
+            Entry("Contoso.Stub", ("1.0.0", ""), ("1.1.0", "")),
+            Entry("Contoso.Mangled", ("1.0.0", "net,Version=v8.0")), // the string an older build stored for a comma-spelled asset group
+        })
+            File.WriteAllText(CompatCache.CachePath(cache, entry.Id), JsonSerializer.Serialize(entry, new JsonSerializerOptions { WriteIndented = true }));
+        // ...plus two packages probed for REAL from synthetic .nupkg files: modern-only assets, and legacy-only assets
+        foreach (var (file, tfms) in new[]
+        {
+            ("contoso.probed.13.0.2.nupkg", new[] { "net8.0" }),
+            ("contoso.probed.15.0.4.nupkg", new[] { "net10.0" }),
+            ("contoso.framework.1.0.0.nupkg", new[] { "net40" }),
+            ("contoso.framework.2.0.0.nupkg", new[] { "net45", "net472" }),
+        })
+        {
+            using var zip = System.IO.Compression.ZipFile.Open(Path.Combine(feed, file), System.IO.Compression.ZipArchiveMode.Create);
+            foreach (var tfm in tfms) zip.CreateEntry($"lib/{tfm}/lib.dll");
+        }
+        if (CompatCache.ProbeFolder(feed, cache, null) != 0) throw new Exception("the synthetic legacy feed did not probe");
+        var pegsExclusion = Path.Combine(root, "pegs-exclusion.json"); var pegsFloor = Path.Combine(root, "pegs-floor.json");
+        File.WriteAllText(pegsExclusion, "{\"schemaVersion\":\"pegs.v0\",\"pegs\":[ {\"packageName\":\"Contoso.Legacy\",\"kind\":\"maxExclusive\",\"version\":\"2.0.0\"}, {\"packageName\":\"Contoso.Any\",\"kind\":\"exact\",\"version\":\"1.0.0\"} ]}");
+        File.WriteAllText(pegsFloor, "{\"schemaVersion\":\"pegs.v0\",\"pegs\":[ {\"packageName\":\"Contoso.Legacy\",\"kind\":\"forceMax\",\"version\":\"2.0.0\"} ]}");
+        return new LegacyEstate(fixture, repos, cache, pegsExclusion, pegsFloor);
     }
 
 

@@ -315,12 +315,25 @@ Copy-paste starter (`pegs-master.v0.json` — the filename is yours; both `--peg
 ```
 
 **Statuses** you will see: `would-update` / `current` / `pegged` flag / `compat-blocked`
-(no probed version admits the repo's TFM — onboarding) / `pin-above-ceiling` (the cache is
-stale — never downgraded, refresh the cache) / `floor-violation` (a forceMax floor the TFM
-cannot reach) / `tfm-unknown` / `unknown-package` (before the estate join).
+(no version admits the repo's TFM — the row's `note` says whether the package is
+**unsupported** on that framework, the framework is **unknown** to the table, or it is
+onboarding) / `pin-above-ceiling` (the cache is stale — never downgraded, refresh the cache) /
+`floor-violation` (a forceMax floor the TFM cannot reach) / `tfm-unknown` / `unknown-package`
+(before the estate join).
 
 `-keep-dot-net` is the only V0 behavior (package pins move, TFMs are never touched);
 `--update-dot-net` is a reserved refusal.
+
+**.NET Framework consumers** (`net472`, `net48`, …): the repo's TFM is classified before any
+package asset is compared with it. Such a repo moves only to a version carrying a framework
+asset at or below its own version (or `netstandard2.0` on 4.6.1+); a .NET 5+-only package is
+`compat-blocked` with `allowedMax: null` and no edit — in the per-repo plan, in `--all-max`
+and in `upgrade-plan`, csproj and `packages.config` alike. Where support cannot be
+established, `compat-blocked` says which kind of "no" it is (unsupported / unknown /
+onboarding) and nothing is ever applied. A multi-target repo is held back by its weakest TFM:
+the repo-level verdict is the per-repo plan, never one `upgrade-plan` group row. The full rule
+for consumers of these reports:
+[docs/UPGRADE-PLAN-DESIGN.md — The consumer rule](docs/UPGRADE-PLAN-DESIGN.md).
 
 ## The commands
 
