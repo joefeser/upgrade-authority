@@ -280,6 +280,24 @@ public static class Apply
         var settled = new HashSet<Fact>();
         void Refuse(Fact f, string why) { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); settled.Add(f); }
         void Keep(Fact f, string why) { kept.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); settled.Add(f); }
+        // evidence and checkout disagree about the operation at a site: stale evidence, and the run does not read as a
+        // clean "nothing to do"
+        void Disagrees(Fact f, string op)
+        {
+            Refuse(f, $"the checkout states {op} where the evidence states {f.Operation}; rescan");
+            refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout states {op} where the evidence states {f.Operation} — refused");
+        }
+        // what the scan states of a site ua has no reviewed reading of — a guard, a removal, an asset filter — refuses
+        // that site on the scan's word, whether or not the checkout settles a project for the package
+        bool ScanStated(Fact f)
+        {
+            var reason = f.OperationReason is { } r && r != "modification" ? r : null;
+            if (reason is null && f.Guards is null) return false;
+            Refuse(f, reason is null
+                ? $"the scan states guards for this site and ua has no reviewed reading of them (guards: {f.Guards})"
+                : $"the scan states {reason} for this site and ua has no reviewed reading of it" + (f.Guards is null ? "" : $" (guards: {f.Guards})"));
+            return true;
+        }
 
         // 1. every site is in a file the reader vouches for at the evidence revision. One that is not is stale
         //    evidence: it is refused, and the run does not read as a clean "nothing to do"
@@ -323,6 +341,24 @@ public static class Apply
                 continue;
             }
             if (claims.Count == 0) continue;
+            // the evidence's own word about the site it claimed — the two findings step 5 makes for a site left. A row the
+            // checkout settled a project for was made an owner on the checkout's word alone: the estate run edited a
+            // reference the scan states is an asset filter, not a modification
+            var at = index.At(s.Path, s.Line, target);
+            var statedOp = at.Count == 1 ? at[0].Op : "";
+            foreach (var c in claims.Where(c => c.Line == s.Line && c.Operation is not null && statedOp.Length > 0 && statedOp != c.Operation).ToList())
+            { Disagrees(c, statedOp); claims.Remove(c); }
+            foreach (var c in claims.Where(ScanStated).ToList()) claims.Remove(c);
+            if (claims.Count == 0) continue;
+            // one element naming several packages carries one version for all of them: editing it for this package
+            // would move the others without a wave, a ceiling or a plan of their own
+            var ids = index.IdsAt(s.Path, s.Line, target);
+            if (ids.Count > 1)
+            {
+                refused.Add($"{s.At} {s.Version} — the element names {ids.Count} packages in one element ({string.Join("; ", ids)}): its one version moves them all, and ua does not edit it");
+                foreach (var c in claims) settled.Add(c);
+                continue;
+            }
             if (shared && (unresolved.Count > 0 || index.ListingGaps.Count > 0))
             {
                 // a site outside any project's own file may govern every project: one that is not settled blocks it
@@ -342,17 +378,16 @@ public static class Apply
             // evidence and checkout disagree about what stands at the site — nothing there, the same thing twice, or
             // another operation than the evidence states: stale evidence, and the run does not read as a clean
             // "nothing to do". What stands there once, stating what the evidence states, is read on.
+            // a scan may report a metadata value on the line it stands on: the element is found by that line too
             var at = index.At(f.Path, f.Line!.Value, target);
+            if (at.Count == 0) at = index.AtValue(f.Path, f.Line!.Value, target);
             var op = at.Count == 1 ? at[0].Op : "";
             if (at.Count == 0)
             { Refuse(f, "the checkout at the evidence revision names no " + target + " there; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout at the evidence revision names no {target} there — refused"); continue; }
             if (at.Count > 1 && at.GroupBy(e => (e.Item, e.Op)).Any(g => g.Count() > 1))
             { Refuse(f, $"the checkout names {target} at that line as {string.Join(" and then ", at.Select(e => e.Item + " " + e.Op))}: no single site is there; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout names the package more than once at that line — refused"); continue; }
-            if (f.Operation is not null && op.Length > 0 && op != f.Operation)
-            { Refuse(f, $"the checkout states {op} where the evidence states {f.Operation}; rescan"); refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — the checkout states {op} where the evidence states {f.Operation} — refused"); continue; }
-            // what the scan states of a site ua has no reviewed reading of — a guard, a removal — is kept as that
-            if (f.OperationReason is { } reason && reason != "modification")
-            { Refuse(f, $"the scan states {reason} for this site and ua has no reviewed reading of it" + (f.Guards is null ? "" : $" (guards: {f.Guards})")); continue; }
+            if (f.Operation is not null && op.Length > 0 && op != f.Operation) { Disagrees(f, op); continue; }
+            if (ScanStated(f)) continue;
             var named = f.Projects.Select(p => projects.FirstOrDefault(v => Fs.Identity.Equals(v.Project, p))).OfType<Effective.Verdict>().ToList();
             var broken = named.FirstOrDefault(v => v.Why is not null);
             if (broken is not null) { Refuse(f, $"{broken.Project}: {broken.Why}"); continue; }

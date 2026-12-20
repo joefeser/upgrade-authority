@@ -6435,8 +6435,8 @@ public static class Program
         BindScan("b-own", "src/App.csproj");
         BindScan("b-other", "src/Other.csproj");
         var ownBind = Path.Combine(sidecars, "ownership-bind.json");
-        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "p-include", "p-orphan", "p-drift",
-                "w-imports", "w-import", "w-thisdir", "w-override", "w-override-cpm", "w-override-order", "w-nested", "w-cond", "w-removed", "w-target", "w-dbt", "w-dbp", "w-shared", "w-pindup", "w-cpmversion", "w-pincase", "w-sdk", "w-fancy", "w-choose", "w-link", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "u-lockonly", "p-include", "p-orphan", "p-drift",
+                "w-imports", "w-import", "w-thisdir", "w-override", "w-override-cpm", "w-override-order", "w-assetfilter", "w-guardsonly", "w-opmismatch", "w-valueline", "w-valueline-kept", "w-nested", "w-cond", "w-removed", "w-target", "w-dbt", "w-dbp", "w-shared", "w-pindup", "w-cpmversion", "w-pincase", "w-sdk", "w-fancy", "w-choose", "w-link", "w-list", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
         string BindFixture(string name, params string[] repos)
         {
             var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
@@ -6819,9 +6819,10 @@ public static class Program
                 if (declaration is not null) props["syntheticDeclaration"] = declaration;
                 return Row(repo, "PackageReferenced", file, line, id, props, "ProjectFileExtractor", extractor, project);
             }
-            string OpAt(string repo, string file, int line, string project, string version = "", string? versionOverride = null)
+            string OpAt(string repo, string file, int line, string project, string version = "", string? versionOverride = null, string operation = "Update", string reason = "modification", string? guards = null)
             {
-                var props = new Dictionary<string, string> { ["operation"] = "Update", ["reason"] = "modification", ["dependencyScope"] = "unknown" };
+                var props = new Dictionary<string, string> { ["operation"] = operation, ["reason"] = reason, ["dependencyScope"] = "unknown" };
+                if (guards is not null) props["guards"] = guards;
                 if (version.Length > 0) props["version"] = version;
                 if (versionOverride is not null) props["versionOverride"] = versionOverride;
                 return Row(repo, "NuGetPackageOperation", file, line, widget, props, "ProjectFileExtractor", capable, project);
@@ -6847,7 +6848,7 @@ public static class Program
 
             // ---- the seven shapes that reproduced against the committed engine (each a reported edit that moved nothing),
             // and what stands in for them: a named refusal, or the one site the project really resolves through ----
-            Case("ownership-refused (a site is an edit only when it is THE site a project resolves the package through, as the verified checkout shows it in MSBuild's evaluation order; where that cannot be established the site is refused by name — two imported declarations, a VersionOverride outranked by a later Update Version, a root pin that does not govern, a conditional, removed or Target-scoped declaration, a Version beside a pin, a duplicate pin, an SDK or an import ua cannot read, and a shared pin with one project unresolved)", () =>
+            Case("ownership-refused (a site is an edit only when it is THE site a project resolves the package through, as the verified checkout shows it in MSBuild's evaluation order; where that cannot be established the site is refused by name — two imported declarations, a VersionOverride outranked by a later Update Version, a root pin that does not govern, a conditional, removed or Target-scoped declaration, a Version beside a pin, a duplicate pin, an SDK or an import ua cannot read, a shared pin with one project unresolved, and a reference the scan states is not a modification)", () =>
             {
                 var bad = new List<string>();
                 void Want(string what, (string Edits, string Note, int Exit, string Error) got, string edits, params string[] note)
@@ -6902,6 +6903,42 @@ public static class Program
                 Consumer("w-pindup", site);
                 Want("a package pinned twice", Run("w-pindup", (site, SdkProj(Group(Include()))), ("Directory.Packages.props", PinFile($"<PackageVersion Include=\"{widget}\" Version=\"1.0.0\" />", $"<PackageVersion Include=\"{widget}\" Version=\"1.5.0\" />"))),
                     "", "pinned twice", "Directory.Packages.props:6 1.0.0", "Directory.Packages.props:7 1.5.0");
+                // one element naming two packages carries one version for both: editing it for one moves the other
+                Scan("w-list", RefAt("w-list", site, 6, "1.0.0"));
+                Consumer("w-list", site);
+                Want("a list in one element", Run("w-list", (site, SdkProj(Group($"<PackageReference Include=\"Example.Core;{widget}\" Version=\"1.0.0\" />")))),
+                    "", "names 2 packages in one element", $"{site}:6 1.0.0");
+                // a reference the scan states is an asset filter, not a modification: MSBuild evaluates the line and restore would
+                // move it — and ua has no reviewed reading of what the scan states, so the site is refused on the scan's word,
+                // though the checkout settles the project for the package (before: the claimed row skipped that finding)
+                Scan("w-assetfilter", OpAt("w-assetfilter", site, 6, site, "1.0.0", operation: "Include", reason: "asset-filter"));
+                Consumer("w-assetfilter", site);
+                Want("an asset filter", Run("w-assetfilter", (site, SdkProj(Group(Include("1.0.0", " ExcludeAssets=\"all\""))))),
+                    "", "the scan states asset-filter for this site and ua has no reviewed reading of it", $"{site}:6 1.0.0");
+                // a version written as a child element on its own line, and it is the site in effect: the evaluation finds it
+                // and names the site, and the site verifier — which reads the value in the element's own tag — refuses the
+                // run. Fail-closed and unchanged; a site-level refusal is an open item (contract §27.9)
+                Scan("w-valueline", RefAt("w-valueline", site, 6, "1.0.0", site, declaration: "include", extractor: capable), OpAt("w-valueline", site, 8, site, "1.1.0"), OpAt("w-valueline", site, 11, site, versionOverride: "1.2.0"));
+                Consumer("w-valueline", site);
+                var ownLine = Run("w-valueline", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <ItemGroup>",
+                    "    " + Include("1.0.0"), $"    <PackageReference Update=\"{widget}\">", "      <Version>1.1.0</Version>", "    </PackageReference>",
+                    $"    <PackageReference Update=\"{widget}\">", "      <VersionOverride>1.2.0</VersionOverride>", "    </PackageReference>", "  </ItemGroup>", "</Project>", ""]));
+                var ownLineOut = Path.Combine(root, "apply-owner", "w-valueline");
+                if (ownLine.Exit != 6 || (Directory.Exists(ownLineOut) && File.Exists(Path.Combine(ownLineOut, "apply.v1.json"))))
+                    bad.Add($"a value on its own line that is the site in effect must refuse the run and write nothing (exit {ownLine.Exit})");
+                // a row that carries guards states what ua has no reviewed reading of, whatever its reason
+                Scan("w-guardsonly", OpAt("w-guardsonly", site, 6, site, "1.0.0", operation: "Include", guards: "PackageReference:configuration"));
+                Consumer("w-guardsonly", site);
+                Want("guards on a row", Run("w-guardsonly", (site, SdkProj(Group(Include("1.0.0"))))),
+                    "", "the scan states guards for this site and ua has no reviewed reading of them (guards: PackageReference:configuration)", $"{site}:6 1.0.0");
+                // evidence that states another operation at the site than the checkout does is stale evidence: the run refuses,
+                // and nothing is written (before: the claimed row was edited on the checkout's word alone)
+                Scan("w-opmismatch", OpAt("w-opmismatch", site, 6, site, "1.0.0"));
+                Consumer("w-opmismatch", site);
+                var mismatch = Run("w-opmismatch", (site, SdkProj(Group(Include("1.0.0")))));
+                var mismatchOut = Path.Combine(root, "apply-owner", "w-opmismatch");
+                if (mismatch.Exit != 6 || (Directory.Exists(mismatchOut) && File.Exists(Path.Combine(mismatchOut, "apply.v1.json"))))
+                    bad.Add($"evidence that states an Update where the checkout states an Include must refuse the run and write nothing (exit {mismatch.Exit}; {mismatch.Error})");
                 // a Choose picks its branches by conditions ua does not read
                 Scan("w-choose", RefAt("w-choose", site, 8, "1.0.0"));
                 Consumer("w-choose", site);
@@ -6928,7 +6965,7 @@ public static class Program
                 if (bad.Count > 0) throw new Exception($"{bad.Count} ownership check(s) wrong: " + string.Join("; ", bad));
             });
 
-            Case("ownership-established (the site a project really resolves the package through is the one edited, in MSBuild's evaluation order — a declaration in a followed import, written from the importing file's own directory too; a later VersionOverride; an Update in Directory.Build.targets, which applies, and not one in Directory.Build.props, which does not; a central pin bound by NuGet identity) — the same before and after this round", () =>
+            Case("ownership-established (the site a project really resolves the package through is the one edited, in MSBuild's evaluation order — a declaration in a followed import, written from the importing file's own directory too; a later VersionOverride; an Update in Directory.Build.targets, which applies, and not one in Directory.Build.props, which does not; a superseded value a scan reports on its own line, kept by name; a central pin bound by NuGet identity) — the same before and after this round", () =>
             {
                 var bad = new List<string>();
                 void Want(string what, (string Edits, string Note, int Exit, string Error) got, string edits, params string[] note)
@@ -6949,6 +6986,13 @@ public static class Program
                 Consumer("w-override-order", site);
                 Want("a later VersionOverride", Run("w-override-order", (site, SdkProj(Group(Include("1.0.0"), Update("", $" VersionOverride=\"1.1.0\""))))),
                     $"{site}:7 1.1.0->2.0.0", $"{site}:6 1.0.0");
+                // a scan may report a metadata value on the line it stands on — a child element, not an attribute. A superseded
+                // one reported that way is kept by name: no element begins on that line, and that is not stale evidence
+                Scan("w-valueline-kept", RefAt("w-valueline-kept", site, 6, "1.0.0", site, declaration: "include", extractor: capable), OpAt("w-valueline-kept", site, 8, site, "1.1.0"), OpAt("w-valueline-kept", site, 10, site, versionOverride: "1.2.0"));
+                Consumer("w-valueline-kept", site);
+                Want("a superseded value on its own line", Run("w-valueline-kept", (site, ["<Project Sdk=\"Microsoft.NET.Sdk\">", "  <PropertyGroup>", "    <TargetFramework>net8.0</TargetFramework>", "  </PropertyGroup>", "  <ItemGroup>",
+                    "    " + Include("1.0.0"), $"    <PackageReference Update=\"{widget}\">", "      <Version>1.1.0</Version>", "    </PackageReference>", "    " + Update("", $" VersionOverride=\"1.2.0\""), "  </ItemGroup>", "</Project>", ""])),
+                    $"{site}:10 1.2.0->2.0.0", $"{site}:8 1.1.0", $"{site}:6 1.0.0", $"resolves Example.Widget through {site}:10, not here");
                 // Directory.Build.targets is imported after the project: its Update applies. Directory.Build.props is imported before it: its Update finds nothing.
                 Scan("w-dbt", RefAt("w-dbt", site, 6, "1.0.0"), RefAt("w-dbt", "Directory.Build.targets", 3, "1.1.0"));
                 Consumer("w-dbt", site);
@@ -7230,6 +7274,23 @@ public static class Program
                     bad.Add($"every repository must get a receipt: why its checkout was not verified and that nothing was written, or that it has no checkout (got {string.Join(" | ", skippedApply)})");
                 foreach (var (repo, text) in before) if (Read(Path.Combine(reposRoot, repo), site) != text) bad.Add($"[{repo}] the sweep wrote into the checkout");
                 if (bad.Count > 0) throw new Exception($"{bad.Count} unverified-checkout check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("one-rule-lock-only (a repository whose scan holds only lock rows is a consumer, but nothing ua reads in it names a revision: its checkout is identified as that repository and still cannot be verified — the refusal says so, and not that the evidence does not know the repository; nothing is written)", () =>
+            {
+                var bad = new List<string>();
+                // no reference row at all: the scan never saw where the package is declared — the lock file did
+                Scan("u-lockonly", Lock("u-lockonly", "src/packages.lock.json", 5, widget, "1.0.0", "direct"), ProjectAt("u-lockonly", site), Targets("u-lockonly", site, "net8.0"));
+                var clone = Clone("u-lockonly", (site, Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />")));
+                var fixture = BindFixture("rule-lockonly", "u-lockonly");
+                var outDir = Path.Combine(root, "apply-rule", "lockonly");
+                var (rc, err) = Captured(() => Apply.Run(fixture, clone, outDir));
+                if (rc != Apply.RefusalExit) bad.Add($"a checkout whose evidence names no revision must refuse (got {rc})");
+                if (!err.Contains("checkout not verified — the evidence of u-lockonly names no revision: nothing in a checkout can be verified against it", StringComparison.Ordinal))
+                    bad.Add($"the refusal must say the evidence names no revision — not that it does not know the repository (got [{err.Trim()}])");
+                if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
+                if (Read(clone, site) != string.Join("\n", Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />")) + "\n") bad.Add("something was written into the checkout");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} lock-only check(s) wrong: " + string.Join("; ", bad));
             });
 
             Case("one-rule-push (ua push derives edits only from a tree bound to the evidence: with no checkout nothing is an edit; dry-run and execution read the base commit through the same reader and derive the same edits; a base at another revision, an origin naming another repository or an unestablished site refuse and leave no branch)", () =>

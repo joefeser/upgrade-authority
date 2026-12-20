@@ -1836,6 +1836,7 @@ Every refusal names the file and the line, and says what could not be establishe
 | an element naming the package under a `Condition` — its own or an ancestor's, outside a `<Target>` | whether it is in effect is not established — **including an ordinary per-target-framework reference** |
 | a version or an override that is not a literal (`$(`, `@(`, `%(`) | its value is not established |
 | a second `Include` of the package in the evaluation | MSBuild keeps both items and NuGet resolves from the lowest (NU1504): no single site is the one |
+| an element that names several packages — a semicolon list | its one version would move them all, with no wave, ceiling or plan of their own; ua does not edit it |
 | a `Remove` of the package, outside a `<Target>` | the item is gone where packages are restored |
 | the package pinned twice in the governing file | NuGet keeps both and takes the lowest (NU1506) |
 | a `Version` on the reference while central package management is on | restore refuses it (NU1008) |
@@ -1859,6 +1860,17 @@ run** — `ua apply` and `ua push` exit 6 with nothing written; `ua update` name
 
 Every other refusal in §27.3 is a finding about ownership. It refuses **that site** and nothing
 else: the run proceeds, and an edit elsewhere in the same repository is still an edit.
+
+All of it is asked of every row, **including the one a project's resolved site claims**. The claim
+says where the version in effect stands; it says nothing about what the scan states of that row. So
+the row a claim rests on is read like any other: a checkout that states another operation there than
+the evidence does is the third finding above, and a row whose stated reason is not `modification`,
+or that carries `guards`, is refused as §27.3's last row says. The first commit of this section
+asked only of the sites left after the claims, and the estate run (§27.10) edited a reference the
+scan states is an asset filter.
+
+A metadata value a scan reports on the line it stands on — a child element, not an attribute — is
+found by that line too. A superseded one is kept by name; it is not the second finding.
 
 ### 27.5 A site outside every project's own file
 
@@ -1890,6 +1902,7 @@ a central pin alone.
 | `kept` — another site is the one | `not edited: src/App.csproj:6 1.0.0 — src/App.csproj resolves Example.Widget through src/App.csproj:7, not here` |
 | `refused` — nothing is in effect | `refused, not edited: src/App.csproj:6 1.0.0 — no declaration of the package is in effect where the Update at src/App.csproj:6 is evaluated` |
 | `refused` — ownership, beside an edit | `no edit: Directory.Packages.props:2 1.0.0 — …` (§27.5) |
+| `refused` — the scan's word | `no edit for Example.Widget in rk25-exclude-assets: every candidate site is src/Api/Api.csproj:6 1.0.0 — the scan states asset-filter for this site and ua has no reviewed reading of it` |
 | `refused` — evidence, the run refuses | `error: stale evidence: the site src/Worker/Worker.csproj:2 0.9.0 that src/Worker/Worker.csproj resolves Contoso.Core through is not in the evidence — refused` |
 
 A unit with no edit and no settled site is its own diagnosis — `no edit for <package> in <repo>:
@@ -1917,12 +1930,24 @@ edit.
   SDK ua does not read, an import it cannot follow, and a shared pin with one project unresolved.
   The final tests were run against that engine once more, with no-op shims for the members they
   name: 263 pass, 7 fail — `ownership-refused` with 38 checks wrong, `ownership-established` with
-  6, `ownership-unlisted`, and the four whose wording or exit code this round re-pins. On the new
-  engine all 270 pass.
+  6, `ownership-unlisted`, and the four whose wording or exit code this round re-pins.
+- **Red again, for what the estate run found.** Five shapes the estate run and the comparison with
+  it (§27.10) surfaced — an element naming several packages, a repository the evidence names only
+  through a lockfile row, a claimed row the scan states is not a modification, evidence that states
+  another operation than the checkout, and a superseded value reported on its own line — were each
+  written as a test first. The final tests were run against the engine of this section's first
+  commit: 269 pass, 2 fail — `ownership-refused` with 8 checks wrong, `ownership-established` with
+  1. On the final engine all 271 pass.
 - **The judge.** MSBuild 10.0.302 and a real restore were run on the same files each case lays
   down. For every shape ua edits, the element it edits is the one MSBuild leaves in effect and
   NuGet resolves from. For every shape it refuses, MSBuild keeps two items or none, or restore
   fails. The SDK refusal is the one shape not judged — it would need that SDK downloaded.
+- **The judge, again, for the shapes the estate run added.** A reference the scan states is an asset
+  filter, and one whose row carries guards, are evaluated and restored like any plain reference: the
+  refusal is the scan's word (§27.3's last row), not something MSBuild shows. One element naming two
+  packages leaves two items that share one version. A `Version` and a `VersionOverride` written as
+  child elements are read by MSBuild — one item carrying both — and restore asks for the override,
+  so the evaluation names the right site; it is the site verifier that refuses it (§27.9).
 - **Each guard, removed in turn** from a disposable copy, the suite rerun: the listing's gaps,
   `Choose`, the `shared` flag, the same element twice on a line, a site with no row, the
   shared-site block. Each time exactly the case that pins it fails, and nothing else.
@@ -1963,4 +1988,89 @@ edit.
   (§27.4).
 - **An `Sdk` attribute that carries a version** (`Microsoft.NET.Sdk.Web/8.0.1`) does not equal a
   base SDK's name, and is refused as an unknown one.
+- **A version or an override written as a child element on its own line is not edited when it is
+  the site in effect.** MSBuild reads it — measured: the item carries `Version` and `VersionOverride`
+  from child elements and restore asks for the override — and the evaluation names the site. The
+  site verifier reads the value in the element's own tag, so it finds nothing and refuses **the
+  run**, as `stale evidence`. Fail-closed, and what the build before this section did; but it
+  refuses the repository's other sites with it, and the words blame the evidence where the shape is
+  the reason. A site-level refusal is the fix; it is not made here.
+- **A refusal on the scan's word where MSBuild would have let the edit stand.** A reference the scan
+  states is an asset filter (`ExcludeAssets="all"`) is evaluated and restored like any other — a
+  version edit there moves the project's resolution. ua refuses it because the scan states another
+  purpose than a modification and ua has no reviewed reading of it (§23.6, question 2).
 - **Carried, unchanged:** the open items of §26.6.
+
+### 27.10 What it came to on the estate — measured
+
+The synthetic estate of §23.5 — 39 repositories, seven changes, four scan sets — was run once
+more with the final build of this section. Each repository was cloned at the revision its scans
+name, and `ua apply --repo` was run once per repository and NuGet change from that clone: 190 bound
+runs in each scan set. `ua push` was run as a dry run from the base branch's commit, once per
+repository for the first change — never a push. The table counts the runs in which the plan
+classifies the repository `affected` for the change, the runs a wave would make:
+
+| Scan set | runs | exit 0 | exit 6 | edits (runs) | shared | refused by name | `kept` | stale evidence | checkout not verified | push dry-runs / non-zero |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pinned only | 85 | 74 | 11 | 24 in 24 | 7 | 12 | 2 | 5 | 6 | 28 / 4 |
+| draft only | 92 | 92 | 0 | 32 in 31 | 12 | 14 | 2 | 0 | 0 | 29 / 0 |
+| both snapshots | 92 | 92 | 0 | 32 in 31 | 12 | 15 | 2 | 0 | 0 | 29 / 0 |
+| repository-level mix | 88 | 82 | 6 | 29 in 28 | 10 | 12 | 2 | 3 | 3 | 29 / 2 |
+
+- **Nothing moved upstream of an edit.** The plans, evidence rows, graph edges and coverage records
+  are what the run at the end of §25 wrote, set for set. No classification moved.
+- **Every edit was judged.** MSBuild 10.0.302 and a real restore were run on each edited repository
+  before and after ua's patch — 24, 31, 31 and 28 runs. In every one each project that resolves the
+  package moves to the new version, and no restore fails.
+- **Push and apply agree.** Of the 38 push dry-runs in each set, every one derives as many edits as
+  the bound apply of the same repository, or refuses as it does.
+- **Against the checkout-less run of §23.5**, repository by repository, no run is edited now that
+  was not edited then. Pinned scans: 24 runs with the same edits, 163 with no edit before or after,
+  3 edited then and not now. Draft scans and both snapshots: 31, 157, 0. The mix: 28, 160, 2.
+- **The two sites §23.5 left wrong, on pinned scans — both refused by name.**
+  - *A project whose declaration sits in an imported file.* The checkout shows that project B
+    resolves the package through a declaration no row names, and the run refuses, exit 6, nothing
+    written: `stale evidence: the site Directory.Build.props:3 1.0.0 that a project resolves
+    Example.Widget through is not in the evidence — refused`. Before, ua edited the one site it
+    could see and said nothing about the project left on the old version. On the draft scan the
+    declaration has its row and both sites are edited — the shared one and project A's own — and
+    restore moves both projects to 2.0.0.
+  - *A property-guarded `Include` with a lock row behind it.* The checkout shows the `Condition` and
+    the site is refused, exit 0: `no edit for Example.Widget in rk15-property-guard: every candidate
+    site is src/Api/Api.csproj:5 1.0.0 — src/Api/Api.csproj: the package's Include at
+    src/Api/Api.csproj:5 is conditional (Condition=" '$(UseWidget)' == 'true' ") — whether it is in
+    effect is not established`. The same repository's unconditional `Include` of another package is
+    still edited.
+- **Where a refusal leaves an old version resolved** — the cost, counted. Each refused run with a
+  named reason was read the same way, and each reason holds; these are the ones whose checkout still
+  resolves the package below the target:
+
+  | Scan set | runs | repositories | edited by the build of §23 |
+  |---|---|---|---|
+  | pinned only | 7 | 6 | 2 |
+  | draft only | 4 | 3 | 0 |
+  | both snapshots | 5 | 4 | 0 |
+  | repository-level mix | 5 | 4 | 1 |
+
+  They are of five kinds. An imported declaration the pinned scan holds no row for
+  (`es-update-imported-include`, `svc-alpha`, `svc-beta`) — stale evidence on pinned scans, edited
+  on draft scans. An element naming two packages (`rk08-lists`) — stale evidence on the pinned scan,
+  which read the list as one package; refused by name on the draft scan. A per-target-framework
+  reference (`rk17-per-target`) — net8.0 does resolve 1.0.0, and stays there. A version set through a
+  property (`rk24-property-version`, `$(WidgetVersion)`) — not a literal. And a reference the scan
+  states is an asset filter (`rk25-exclude-assets`) — refused on the scan's word, where the first
+  commit of this section edited it (§27.4).
+- **What the run found after the first commit of this section — five shapes, each fixed red first
+  (§27.8).** A repository the pinned scan describes only through a lockfile row was refused as *no
+  repository in the evidence is the one … names*, which was false; it is now refused for the reason
+  that is true — `checkout not verified — the evidence of rk10-inherited-props names no revision:`
+  nothing in a checkout can be verified against it. One element naming two packages failed in the
+  site verifier and was called stale evidence; it is now refused by name. A row a project's resolved
+  site claimed was not asked what the scan states of it, and an asset filter was edited. Evidence
+  stating another operation than the checkout was edited on the checkout's word; the run now refuses.
+  And a superseded metadata value reported on its own line was called stale evidence; it is now kept.
+  The final build differs from the first in exactly three bound runs per draft-scan set — the list,
+  named, and the asset filter, refused — and in none on the pinned or the mixed set.
+- **Requalification is not this.** The draft extractor here is the head of an unmerged pull request
+  (`project-file/0.5.0`). The merged producer gets the same run, the same judge and a comparison
+  with this one before anything is promoted.

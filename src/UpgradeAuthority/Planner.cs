@@ -288,7 +288,7 @@ public sealed class Engine
     List<Fact> FactsOf(string repo) => _facts.GetValueOrDefault(repo, new List<Fact>());
     internal List<Fact> ApplyFacts(string repo) => FactsOf(repo); // SPEC-009: ua apply reads the same evidence
     // ---- checkout binding (contract §24): the repositories the evidence describes, and the revision each was taken at ----
-    IEnumerable<string> EvidenceRepos() => _sourceRows.Keys.Concat(_facts.Keys).Concat(_unqualified.Keys).Distinct(); // as ingested — a repository taken at several revisions is still named
+    IEnumerable<string> EvidenceRepos() => _sourceRows.Keys.Concat(_facts.Keys).Concat(_unqualified.Keys).Concat(_lockRows.Keys).Distinct(); // as ingested — a repository taken at several revisions is still named, and so is one only lock rows describe: it can be identified, and then refused for the revision it does not name
     internal string? RepoOfOrigin(string origin) => CheckoutBinding.RepoForOrigin(origin, EvidenceRepos());
     // The one evidence repository a snapshot descriptor names.
     internal string? RepoNamed(string repo)

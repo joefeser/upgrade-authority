@@ -62,12 +62,27 @@ internal static class Effective
             ListingGaps.AddRange(checkout.ProjectListingGaps());
         }
 
+        // Every package the element naming `package` at `line` of `path` names — more than one for a semicolon list.
+        internal IReadOnlyList<string> IdsAt(string path, int line, string package)
+        {
+            var file = Read(path, new State());
+            return file?.Nodes.OfType<Element>().FirstOrDefault(n => n.Line == line && n.Ids.Any(id => string.Equals(id, package, StringComparison.OrdinalIgnoreCase)))?.Ids ?? [];
+        }
+
         // Every element naming `package` that begins at `line` of `path`, as the checkout shows it — empty when the
         // file is not read, is not XML, or names nothing of the package there.
         internal List<Element> At(string path, int line, string package)
         {
             var file = Read(path, new State());
             return file?.Nodes.OfType<Element>().Where(n => n.Line == line && n.Ids.Any(id => string.Equals(id, package, StringComparison.OrdinalIgnoreCase))).ToList() ?? [];
+        }
+
+        // Every element naming `package` whose version or override VALUE stands at `line` of `path` — a metadata child
+        // element on its own line — as `At` finds an element that begins there.
+        internal List<Element> AtValue(string path, int line, string package)
+        {
+            var file = Read(path, new State());
+            return file?.Nodes.OfType<Element>().Where(n => (n.VersionLine == line || n.OverrideLine == line) && n.Ids.Any(id => string.Equals(id, package, StringComparison.OrdinalIgnoreCase))).ToList() ?? [];
         }
 
         // A file of the checkout as ua reads it; null, with the reason, when it is not there, not the revision's, or not XML.

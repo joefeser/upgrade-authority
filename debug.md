@@ -390,7 +390,9 @@ Verdicts:
   repository, or is a folder inside one. Point `--repo` at the clone.
 - `… — the evidence of svc spans revisions <a>, <b>`: two snapshots of the repository were ingested
   as one (step 0's last line shows two groups). Ingest one snapshot.
-- `… — the evidence of svc names no revision`: the scan carries no commit. Rescan.
+- `… — the evidence of svc names no revision`: the scan carries no commit. Rescan. A repository the
+  evidence names only through a lockfile row reads the same way — it is a repository of the
+  evidence with no scan to bind to, not an unknown one.
 - `… — the checkout is neither a git repository at a commit nor a tree with a verified snapshot
   descriptor`: an exported folder. Apply against a clone, or give the tree a `.ua-snapshot.json`
   descriptor (§24.1 — no ua command writes one yet).
@@ -559,6 +561,14 @@ Verdicts:
   `Update` has nothing to change. `… its only declaration (<site>) is inside a Target` says why.
 - `… the package is declared twice …` or `… pinned twice …`: MSBuild keeps both and NuGet resolves
   from the lowest, so no single site is the one. Remove the duplicate first.
+- `… — the element names <n> packages in one element (<id>; <id>): its one version moves them all,
+  and ua does not edit it`: one `Include` or `Update` lists several packages. Its version is not one
+  package's to move; split the element first.
+- `… — the scan states <reason> for this site and ua has no reviewed reading of it` / `… — the scan
+  states guards for this site and ua has no reviewed reading of them (guards: …)`: the scan says the
+  line is not a modification — a guard, a removal, an asset filter — and ua does not second-guess it,
+  even where MSBuild would evaluate the line. The repository's other sites are still edited. What the
+  reasons mean is the producer's contract; rescan once it changes.
 - `… is conditional`, `… is not a literal`, `… uses Choose`, `… an import ua cannot follow`, `… an
   import that is not in the checkout`, `… uses an SDK ua does not read`: the repository decides its
   versions in a way ua does not read. Nothing there is edited.
