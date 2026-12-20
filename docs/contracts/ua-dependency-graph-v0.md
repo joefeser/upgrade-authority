@@ -9,8 +9,10 @@ added or sharpened beyond the amendment, and names the points the reviewers shou
 none of them relaxes a correction. §21 is a later correction of a different kind: a reference site
 is consumer evidence only when something establishes membership (the TraceMap #1026 handoff), and
 that rule reaches the planner, `drift.v1`, `audit.v1` and `apply` as well as this document — §21
-names each place. The graph work in §1–§20 changes none of the planner, `plan.v1`, `registry.v1`,
-`drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority;
+names each place. §23 is provisional: the consumer side of TraceMap draft PR #1036 (#1026
+and #1033), keyed to a draft head and to be requalified against the merged contract. The graph
+work in §1–§20 changes none of the planner, `plan.v1`, `registry.v1`, `drift.v1`, the HACP task
+packet, the campaign manifest, tracemap, or execution authority;
 "Proposal accepted" is not "execution authorized" (`ua-wits-integration.md`).
 **Emits:** upgrade-authority (`ua graph`). **Consumes:** Modernization Kit.
 **Schema:** [`docs/schemas/dependency-graph.schema.v0.json`](../schemas/dependency-graph.schema.v0.json).
@@ -895,7 +897,7 @@ Every row of `package-evidence.v0.json` `facts[]` carries an `eligibility`
 | `eligibility` | What establishes membership | What the row may do |
 |---|---|---|
 | `declared` | the scan states an explicit reference declaration — an `Include`, a `packages.config` entry — or the row is operator-authored evidence | everything a reference always could |
-| `corroborated` | the scan does not state the operation, but a resolved **direct** dependency for the same repository and package, or a declared reference for it, does | the same as `declared` |
+| `corroborated` | the scan does not state the operation, but a resolved **direct** dependency of the same project (§23.2), for a framework it declares, at the same revision — or a declared reference of that project — does | establishes membership like `declared`; an **edit site only when the operation is stated or the checkout establishes it** (§23.3) — corrected 2026-12-20, see §23 |
 | `derived` | a central pin: nothing on its own | ride only with a `declared` or `corroborated` row that cites it |
 | `unqualified` | none of these | **nothing that establishes membership.** It is edit-site metadata: kept on disk, reported, never a consumer |
 
@@ -1095,3 +1097,221 @@ generator re-anchored, both digests verified, a second emission byte-identical, 
 permutation case holding one `semanticDigest`. Two emissions over the control estate are
 byte-identical.
 
+
+## 23. TraceMap #1026 and #1033 — the consumer side (provisional)
+
+Added 2026-12-20 against TraceMap draft PR #1036 (head `b81ecebb` over `dev` `2a43954c`), which
+implements #1026 (each project `PackageReference` row states its operation) and #1033 (package
+identity is ecosystem-specific). **Provisional.** This section is keyed to a draft head, not to a
+merged contract. The handoff notice authorizes no change to ua by itself, and nothing here adopts
+the draft as final. When the contract merges, every statement below is requalified against that
+revision: `Eligibility.StatedDeclaration` (`src/UpgradeAuthority/Models.cs`) — the one place that
+names the extractor version and the two properties — is where ua learns it, and selftest case
+`contract-1036`, whose rows carry the draft's own shape, is what a requalification runs first.
+The two-review quorum has not reviewed this section.
+
+### 23.1 What each fact becomes
+
+| From the scan | What ua writes |
+|---|---|
+| A project `PackageReference Include` the scan qualifies (`PackageReferenced`; `operation: Include`; `declarationEligibility: declared`; `project-file/0.5.0`) | `declared`. `projects` is the **owning project** (`projectPath`); `path` is the **site** (`evidence.filePath`), which may be `Directory.Build.props` or another imported file. One row per owning project at a shared site. |
+| Any other operation (`NuGetPackageOperation`: an `Update` of nothing, a `Remove`, a guarded or conditional site, a removed or unresolvable one) | a row with `eligibility: unqualified`, carrying `operation`, `operationReason` and `guards`. Audit and edit-site evidence; never a consumer; never dropped — the repository's coverage names it |
+| `dependencyScope` (`runtime` before the draft, `unknown` in it) | not read. ua has never decided membership from it |
+| `effectiveVersionStatus`, `editAuthority` | not read. The site a project resolves through is derived here (§23.3), not taken from the scan |
+| `AnalysisGap` (`nuget-declaration-<reason>`) | a coverage gap of the repository |
+| `CentralPackageVersionDeclared`, lockfile, `deps.json`, `packages.config`, producer and structure facts | as before (§13) |
+| a row of another ecosystem | skipped with a named gap, as before — V0 evidence is NuGet only |
+
+**Identity is ecosystem-specific.** ua does not implement Python or Maven identity; it refuses to
+cross ecosystems. A `package-delta.v1` change that names an ecosystem other than NuGet is
+**refused by the plan, by name**. The `ecosystem` member was never read before: a Python package
+that shared a name with a NuGet package planned, and would have applied, the NuGet wave
+(measured: 16 NuGet edits over 14 repositories). Within NuGet two names are the same package
+when they differ only in case; punctuation is never dropped (measured: a change to `A.B` edits
+`a.b` and leaves `AB`, `A-B` and `A_B` where they are).
+
+### 23.2 Corroboration is per project, target and revision (corrects §21.2)
+
+§21.2 first said that a resolved direct dependency *of the same repository* corroborates a row.
+It must be the same **project**: a lock file beside one project proves nothing about an `Update`
+in a sibling. A resolved **direct** dependency corroborates a row when
+
+- the lock file speaks for the row's owning project — the project inventoried nearest at or above
+  the lock file's own directory;
+- its target framework is one that project declares;
+- its revision is the row's, when both are known.
+
+A declared reference of the same project corroborates that project's other rows for the package.
+A transitive resolution is still exposure, not corroboration. A lock file ua cannot place — no
+project inventoried there, or more than one — restricts nothing, as before.
+
+### 23.3 Edit ownership — the site a project's resolution goes through
+
+Membership and edit site are decided separately. A repository can be a consumer on a lock row
+and on a stated declaration, and still hold no site ua will edit.
+
+A project resolves a package through **one** site: the last operation in its evaluation that sets
+a version. For each project that holds a reference, `ua apply` edits that site and no other, in
+this order:
+
+1. a stated `Update` that sets a `VersionOverride`;
+2. a stated `Update` that sets a `Version`;
+3. the reference's own `VersionOverride`;
+4. the reference's own `Version`;
+5. else the central pin — which the manifest marks shared.
+
+Every other site of that package is kept and named — `not edited: <site> — superseded for
+<project> by <site>` — because an edit there changes no resolved version. A stated `Update` is a
+candidate only for a project that holds a reference for the same package: an `Update` of nothing
+is not an edit site.
+
+For a row whose operation no scan states — every extractor before `project-file/0.5.0` — the
+**checkout** decides when one is given:
+
+- an `Include` is a declaration. It is refused only when a later `Update` in the same file sets
+  its version and the scan holds no row for that line: the evidence is stale, *rescan*.
+- an `Update` is edited only over a base declaration ua can find — an `Include` earlier in the
+  same project file, or in the `Directory.Build.props` that project imports. Anything else is
+  refused and named: *Update of a package this project does not declare*.
+- a project that imports other files is not guessed at: *cannot be established*.
+
+Every unit of a repository names the operations the scan holds for audit only — `audit only,
+never consumer evidence: <site> <operation> (<reason>)` — marking the one that is a project's
+version site. When every candidate site is refused, the unit says so: `no edit for <package> in
+<repo>: every candidate site is …`.
+
+### 23.4 Two snapshots of one repository
+
+A historical snapshot and a new snapshot of one repository may be ingested together. A site both
+describe is **one row**, whichever directory was read first: the row that states more is kept — a
+scan that names the operation outranks one that cannot, then `declared`, then `corroborated`. A
+superseded row leaves nothing behind, not a coverage gap: the unqualified and audit-only
+diagnostics are written from the rows that survived. Scan files are never rewritten. A site only
+the historical scan reports keeps its row and its own diagnostic (measured: one composite list the
+pinned extractor read as one package, one hashed version).
+
+### 23.5 Measured before/after
+
+Synthetic estate, 39 repositories, seven changes (five NuGet, one Python, one Maven), each
+repository scanned twice — with the pinned `project-file/0.4.2` and with the draft — and read
+four ways: pinned only, draft only, both snapshots together, and a repository-level mix. Before =
+the integration tip (`4bb7d3f`); after = this build. Every run left both scan sets byte-identical.
+
+| Evidence read | Before: rows / `declared` edges | After: rows / `declared` edges |
+|---|---|---|
+| pinned only | 53 rows — 41 `corroborated`, 12 `unqualified` / 50 | 53 rows — 37 `corroborated`, 16 `unqualified` / 46. Exactly four rows move, each `corroborated` → `unqualified`: a sibling's `Update`, an `Update` over another framework's lock row, an `Update` in a project that receives the package through a project reference, and a sibling with no lock row of its own |
+| draft only | 44 rows — 37 `corroborated`, 7 `unqualified` / 47 | 64 rows — 45 `declared`, 19 `unqualified` / 55 |
+| both snapshots | 64 rows — 52 `corroborated`, 12 `unqualified` / 62 | 66 rows — 45 `declared`, 20 `unqualified`, 1 `corroborated` / 56. The new snapshot's word governs every site it reports; the one `corroborated` row is the hashed version only the historical scan reports |
+
+Before this build, on draft scans, ua could not read the draft extractor at all: its stated
+`Include` read `corroborated` or `unqualified`, and its operation rows — which are no longer
+`PackageReferenced` — were skipped. What that cost, and what it costs now (MSBuild evaluation and
+a real `dotnet restore` on each edited repository decide, never ua):
+
+| Draft scan, repository | Before | After |
+|---|---|---|
+| a real `Include`, no lock file (`lib-mid`, `id-dot`, `id-case`) | `unknown`, no edit | `affected` at the declared rung; the `Include` is edited and the project resolves the new version |
+| `Include` 1.0.0 beside `Update` 1.1.0 | edits the `Include`; MSBuild still resolves 1.1.0 — reported as done, nothing moved | edits the `Update` only; names the `Include` as superseded; resolves 2.0.0 |
+| an imported `Include` and an `Update` in project A | edits the shared declaration only: B moves, A stays on 1.1.0 | edits both; A and B resolve 2.0.0 |
+| a `VersionOverride` on an `Update` over a central pin | edits the pin; the project resolves 9.9.9 before and after | no edit: already at or above the target |
+| a sibling's orphan `Update` | edits the sibling's file | edits project A only; the sibling's site is named as audit-only |
+| an `Update` with a lock row for another framework, a conditional `Update`, a stale lock row | each edited | each refused and named |
+| a guarded, a per-target and an asset-filtered `Include` | edited — ua could not see the guard | not edited; named as audit-only; the repository stays a consumer on its own lock row |
+| a Python change that shares a NuGet name | the NuGet wave, 16 edits | refused by name |
+| an `Update`, a `Remove` | no row at all | an `unqualified` row naming the operation |
+
+On pinned scans the behavior changes in exactly the ways §23.2 and §23.3 say: the four rows
+above, and nine edits withdrawn in eight repositories — six at an `Update` ua had no reason to
+edit, two at a central pin that a `VersionOverride` already outranked, one at an `Include` that a
+later `Update` supersedes — while fifteen other sites are edited as before.
+
+The judge agreed everywhere but two places. After this build, on draft scans, all 42
+project-and-framework outcomes across the 31 edited repositories are right: 33 move to the new
+version, 2 are already above it on an override and are left alone, 7 do not consume the package
+and are not edited. On pinned scans (27 edited repositories, 39 outcomes) 27 move, 2 are left
+alone on an override, 8 that do not consume are not edited, and two are not right:
+
+- a project whose declaration sits in an imported file. The pinned extractor reports no row for
+  it, so ua edits the site it can see and says nothing about the project it cannot — which still
+  resolves the old version. The integration tip has the same hole; the draft extractor closes it
+  for every new scan (§23.7).
+- a property-guarded `Include` with a lock row behind it. The pinned scan does not carry the
+  guard, so ua edits the declaration — a line MSBuild does not evaluate under the default build.
+  With the draft scan the same site is audit-only and is not edited.
+
+Plans and waves moved where a stated declaration made a repository classifiable. `lib-mid`
+produces `Example.Toolkit` and consumes `Example.Widget` through a stated `Include`; it read
+`unknown` and sat in no wave, and now reads `affected` and joins the second wave. One repository
+moved after it: `svc-delta` consumes `Example.Toolkit` and was scheduled in the same wave as
+`lib-mid`; it is now in the next wave, after the library it consumes has been republished. A
+change to `A.B` now reaches the four repositories of its release unit (`unknown` → `affected`);
+the two that declare it are edited, and their similarly named packages are not touched. On
+pinned scans, for a change unrelated to the four rows that moved, those four repositories read
+`unknown` where they read `not-affected`: their coverage now carries a gap, and coverage is per
+repository (§23.7).
+
+Graph unknowns on draft scans: `scan-coverage` 26 → 20, `declaration-unqualified` 6 → 17 (every
+audit-only operation is now a visible unknown rather than a skipped fact), `producer-unknown`
+1 → 2 (a declared package that no producer evidence names is now visible).
+
+### 23.6 Questions for the producer — asked, not assumed
+
+1. **The gap for an audit-only operation is per repository and names no package.** Every
+   repository holding any such operation reads coverage `gaps`, so ua classifies it `unknown` for
+   every change. Measured: moving from pinned scans to draft scans, 14 repositories read `unknown`
+   for a package they do not reference, and this build does not change that. Can the gap name the
+   package and the site, or carry a scope, so that a consumer can keep it to what it touches?
+2. **A guarded or conditional `Include` is never a declaration — including an ordinary
+   per-target-framework reference.** The repository stays a consumer through its own lock row and
+   has no edit site. Is that the intended reading, and should `guards` tell a target-framework
+   condition from a property or configuration condition?
+3. **`effectiveVersionStatus` and `editAuthority` are `unknown` on every row.** ua derives the
+   edit site itself and ignores both. If the producer intends to state them, ua's derivation
+   should defer to the scan; if not, the members can be dropped from the consumer's point of view.
+4. **The PR is a draft in the handoff and `isDraft: false` in the GitHub API** (open, mergeable).
+   Which revision is the one to requalify against?
+
+### 23.7 Open on the ua side
+
+- **Coverage is per repository.** An unqualified row or an audit-only operation for one package
+   makes the repository `unknown` for every other package too (§23.5). Narrowing that needs a
+   package-scoped coverage record — a contract change, for the two-review quorum.
+- **A declaration in an imported file is invisible on pinned scans, and ua does not name it.** A
+   project with a direct lock row and no declaration row of its own should be reported as *not
+  edited, no site* instead of silently left behind. Not implemented here.
+- **On pinned scans ua cannot see a guard.** A property-guarded `Include` with a lock row behind
+  it is edited at its declaration although the default build does not evaluate it (§23.5). ua
+  does not evaluate conditions, and a per-target-framework reference is a legitimate edit, so
+  the line is not refused; the draft scan makes the same site audit-only.
+- **Without a checkout there is no way to tell an `Include` from an `Update` on a pinned scan.**
+   `BuildManifest` is also used by `ua update` without `--apply`, the push path and the task
+   packet, which pass no checkout: there an unstated row is still an edit site, as before. With a
+   checkout the rule follows the project file and its `Directory.Build.props` only; any other
+  import is refused as *cannot be established*.
+- **Wording still ahead of the evidence in three places.** A plan reason says *direct reference*
+  and the graph emits a `declared` edge for a `corroborated` site (§21.6); the no-edit note for a
+  repository whose only declaration is guarded says *exposure is transitive or the constraint is
+  not an exact pin* — the audit-only note after it carries the real reason; and a project held at
+  a version by a `VersionOverride` is reported as *pins <package> at <version>*.
+
+### 23.8 How it was proven
+
+- **The producer side was read and run, not modified.** The draft PR head was built from a
+  tarball copy; the estate was scanned with it and with the pinned extractor. No TraceMap file,
+  clone or branch was touched.
+- **Red first.** Against the integration tip's ingest, planner and apply, with this round's tests
+  in place, four cases fail — `declaration-eligibility-ingest`, `-apply`, `-graph` and
+  `contract-1036` — and 243 pass. The two-snapshot assertions were then written before their fix
+  and failed against the ingest as it stood (historical snapshot read first: `corroborated`, no
+  operation stated; 246 pass, 1 fail).
+- **Selftest** — `dotnet run --project src/UpgradeAuthority -- selftest`: 247 cases, 0 failures
+  (one new). No golden moved in the committed corpus. `node tools/validate-fixtures.mjs` passes
+  over all 43 fixtures and the worked example; `bash tools/check-public-clean.sh` passes.
+- **No new compiler warnings** — 36 unique before this round, 36 after.
+- **Independent judge.** Every edited repository was copied, ua's own patches applied, and MSBuild
+  (`-getItem:PackageReference`, per target framework) and a real `dotnet restore` against a local
+  feed asked what each project references and resolves — the lock files removed first, because
+  they are evidence under test. Draft scans: 42 outcomes, none wrong. Pinned scans: 39 outcomes,
+  the two named in §23.5.
+- **Snapshots immutable.** Both scan sets were checksummed before and after every run: identical
+  each time.

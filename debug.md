@@ -222,6 +222,72 @@ evidence file carries `eligibility`; an evidence file written by an older build 
 project row and every central pin were unqualified. Optional: re-run the join (step 0 above) once
 so the compat cache's back-references reflect live rows.
 
+## A DRAFT SCAN AND EDIT OWNERSHIP — what changed on 2026-12-20 (provisional)
+
+Four things changed together (docs/contracts/ua-dependency-graph-v0.md §23). (1) A lockfile row
+corroborates a reference row of the SAME project only — the project inventoried nearest the lock
+file, for a framework that project declares, at the same revision — so an `Update` in a sibling
+project is never qualified by a lock row elsewhere in the repository. (2) `ua apply` edits the
+site a project's resolution goes through: a stated `Update` that sets a version, else the
+reference's own override, else its own version, else the central pin; every other site is kept
+and named. For a site whose operation no scan states, the checkout decides — an `Include` is a
+declaration, an `Update` edits only over a base declaration it can find, anything else is
+refused. (3) A scan that states operations (`project-file/0.5.0`, TraceMap draft PR #1036 —
+provisional, not a merged contract) has its stated `Include` read `declared`, and every operation
+it keeps for audit only (`Update`, `Remove`, guarded, unresolvable) is written as an `unqualified`
+row that names its operation. Nothing disappears. `ua plan` refuses, by name, a change that names
+an ecosystem other than NuGet. (4) A historical snapshot and a new snapshot of one repository may
+be ingested together: a site both describe is one row, the one that states more, whichever
+directory was read first. Scan files are never rewritten.
+
+READ BACK TO THE AGENT: the counts and the site kinds — never package or repository names.
+An apply manifest written by an older build has no `not edited:` or `audit only` note: rebuild
+the manifest from the same evidence with this build first.
+
+```powershell
+# 0) the evidence — operations the scan keeps for audit only (never a consumer, never dropped)
+$fx = "C:\ua-estate\fixture"
+$ev = Get-Content (Join-Path $fx "input\package-evidence.v0.json") -Raw | ConvertFrom-Json
+$ops = @($ev.facts | Where-Object { $_.PSObject.Properties.Name -contains 'operation' -and $_.eligibility -eq 'unqualified' })
+"audit-only operations: $($ops.Count)"
+$ops | Group-Object operation, operationReason | ForEach-Object { "$($_.Name): $($_.Count)" }
+
+# 1) rows by eligibility, and which extractor stated the operation
+$ev.facts | Group-Object eligibility | ForEach-Object { "$($_.Name): $($_.Count)" }
+$ev.scanCoverage | Where-Object { @($_.gaps | Where-Object { $_ -like '*package operation(s)*' }).Count -gt 0 } |
+  ForEach-Object { "$($_.repo) | $($_.status)" }
+
+# 2) the plan — a change that names another ecosystem is refused by name (prints the rejection)
+ua plan $fx --out .\plan.json 2>&1 | Select-String -Pattern 'names ecosystem'
+
+# 3) the apply manifest — every site kept without an edit, and why
+$m = Get-Content .\apply.v1.json -Raw | ConvertFrom-Json
+$m.waves | ForEach-Object { $_.units } | Where-Object { $_.note } |
+  ForEach-Object { "$($_.repo) | $($_.action) | $($_.note)" }
+
+# 4) two snapshots of one repository ingested together — the rows a scan states, by eligibility
+$ev.facts | Where-Object { $null -ne $_.operation } | Group-Object eligibility | ForEach-Object { "stated $($_.Name): $($_.Count)" }
+```
+
+Verdicts:
+- `audit-only operations: 0` with `unqualified` rows present: the pinned extractor (`0.4.2`) —
+  it states no operation. Nothing to do until a rescanned snapshot arrives; those rows are
+  edit-site metadata and the checkout decides at apply.
+- an apply unit that reads `no edit for …: every candidate site is … — Update of a package this
+  project does not declare`: correct. The repository consumes the package through something the
+  scan cannot see; fix = rescan with a stating extractor, or edit by hand.
+- `not edited: <site> — superseded for <project> by <site>`: correct. Only the site the
+  resolution goes through was edited; MSBuild gives the superseding `Update` the last word.
+- `not edited: <site> — its version is superseded in the checkout by <site>`: the scan is stale
+  against the checkout. Rescan; do not edit on the scan's word.
+- `audit only, never consumer evidence: <site> Include (guarded)`: the declaration is
+  conditional. ua does not evaluate conditions: no edit, and the repository stays a consumer
+  through its own resolved row.
+- with two snapshots of a repository in one ingest: `stated declared` must equal what the new
+  snapshot states on its own — every such site is read from the snapshot that states it. No
+  `stated` line at all while the new snapshot does state operations: the ingest ran on an older
+  build, or only the historical directories were passed. Ingest again with this build.
+
 ## The estate scan loop
 
 docs/RUNBOOK.md (Part 1: scan → census → registry; Part 2: delta → plan → report →

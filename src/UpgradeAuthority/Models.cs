@@ -130,6 +130,13 @@ public sealed class Fact
     // It is absent on operator-authored evidence (a person asserting a reference) and on files a
     // pre-qualification ingest wrote; readers default those by the file's source.
     [JsonPropertyName("eligibility")] public string? Eligibility { get; set; }
+    // TraceMap #1026 (draft PR #1036): what the scan states about the operation at this site —
+    // `operation` (Include / Update / Remove / Unknown) and, when it did not qualify the site as a
+    // declaration, `operationReason` (modification, guarded, removed, …) with the `guards` it read.
+    // Written only for an extractor that states operations; absent on every other row.
+    [JsonPropertyName("operation")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Operation { get; set; }
+    [JsonPropertyName("operationReason")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? OperationReason { get; set; }
+    [JsonPropertyName("guards")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Guards { get; set; }
 }
 
 // Declaration eligibility — the ONE rule for "does this package-evidence row establish that the
@@ -159,6 +166,20 @@ public static class Eligibility
     // there — one sentence in both reports (audit pins its reason vocabulary exactly)
     public const string UnqualifiedPinEvidence = "declaration-unqualified";
     public const string UnqualifiedPinReason = "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update";
+
+    // TraceMap #1026 — the project-file extractor version that states the operation on a project
+    // PackageReference row, and what the row must say to be an eligible declaration.
+    // PROVISIONAL: keyed to draft PR #1036 head b81ecebb (2026-12-20), not to a merged contract.
+    // An earlier extractor, a missing qualifier or any other value leaves the row unqualified.
+    public const string ProvisionalContractHead = "tracemap draft PR #1036 b81ecebb";
+    public const string StatingExtractor = "project-file/0.5.0";
+    public static string? StatedDeclaration(string? extractorVersion, IReadOnlyDictionary<string, JsonElement>? properties)
+    {
+        if (extractorVersion != StatingExtractor || properties is null) return null;
+        return Prop(properties, "operation") == "Include" && Prop(properties, "declarationEligibility") == "declared" ? "include" : null;
+    }
+    static string? Prop(IReadOnlyDictionary<string, JsonElement> properties, string name)
+        => properties.TryGetValue(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     public static string Of(Fact fact, string? source)
     {

@@ -25,7 +25,8 @@ public static class Apply
     {
         var engine = Program.LoadEngine(fixtureDir);
         var plan = engine.BuildPlan();
-        var manifest = BuildManifest(engine, plan);
+        // with a checkout, a site whose operation the scan did not state is established from the file itself
+        var manifest = BuildManifest(engine, plan, repoDir is null ? null : (repo, f, known) => CheckoutEstablishes(repoDir, f, known));
 
         if (outDir is null)
         {
@@ -77,7 +78,7 @@ public static class Apply
 
     // ---- edit derivation (SPEC-009 §3) ----
 
-    internal static ApplyManifest BuildManifest(Engine engine, Plan plan) // also used by Push (SPEC-010)
+    internal static ApplyManifest BuildManifest(Engine engine, Plan plan, Func<string, Fact, Func<string, int, bool>, string?>? establish = null) // also used by Push (SPEC-010) and the task packet
     {
         var target = plan.Delta.PackageName;
         var m = new ApplyManifest
@@ -103,10 +104,13 @@ public static class Apply
                     continue;
                 }
 
+                var rows = engine.ApplyFacts(repo).Where(f => Engine.PkgEq(f.PackageId, target)).ToList(); // SPEC-021 §2(c)
+                // edit ownership: one site per owning project — the one its resolution actually goes through
+                var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, establish);
                 var edits = new List<ApplyEdit>();
                 string? highestSatisfied = null;
-                var unresolved = 0; // PR6 Codex r4: pin-bearing sites that could not be evaluated — N4 must not hide them
-                foreach (var f in engine.ApplyFacts(repo).Where(f => Engine.PkgEq(f.PackageId, target))) // SPEC-021 §2(c)
+                var unresolved = unlocated; // PR6 Codex r4: pin-bearing sites that could not be evaluated — N4 must not hide them
+                foreach (var f in owners)
                 {
                     var (kind, attr, shared) = f.ConstraintSource switch
                     {
@@ -126,15 +130,158 @@ public static class Apply
                 edits = edits.OrderBy(e => e.Path, StringComparer.Ordinal).ThenBy(e => e.Line).ToList();
                 // dedup identical (path, line, attribute, old) sites from overlapping facts
                 edits = edits.GroupBy(e => (e.Path, e.Line, e.Attribute, e.OldVersion, e.PackageId)).Select(g => g.First()).ToList(); // SPEC-021 R2-3: the evidenced spelling joins the key — a variant element sharing the line is never silently dropped
+                var keptNote = kept.Count == 0 ? null : "not edited: " + string.Join("; ", kept.Distinct(StringComparer.Ordinal));
+                // the operations the scan keeps for audit only are named, so a consumer that resolves the package through a
+                // conditional, removed or unresolvable site is read as that — never as "transitive exposure" and never as gone.
+                // A stated Update can be the site a project's version goes through while staying, as a row, no consumer
+                // evidence: the note says which of the two it is.
+                var auditNote = (engine.UnqualifiedView.TryGetValue(repo, out var auditRows) ? auditRows : []).Where(f => Engine.PkgEq(f.PackageId, target) && f.Operation is not null)
+                    .Select(f => $"{f.Path}:{f.Line?.ToString() ?? "?"} {f.Operation} ({f.OperationReason ?? "unqualified"}{(owners.Any(o => o.Path == f.Path && o.Line == f.Line && o.ConstraintSource == f.ConstraintSource) ? $"; version site for {f.Projects.FirstOrDefault() ?? f.Path}" : "")})").Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } audit ? "audit only, never consumer evidence: " + string.Join("; ", audit) : null;
+                // every candidate site refused: the refusal IS the diagnosis — a constraint template would misname it
+                string? With(string? template) => string.Join(" | ", new[] { template, keptNote, auditNote, refused.List.Count == 0 || refused.All ? null : "no edit: " + string.Join("; ", refused.List.Distinct(StringComparer.Ordinal)) }.Where(x => x is not null));
+                if (edits.Count == 0 && refused is { List.Count: > 0, All: true } && highestSatisfied is null)
+                {
+                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With("no edit for " + target + " in " + repo + ": every candidate site is " + string.Join("; ", refused.List.Distinct(StringComparer.Ordinal))) });
+                    continue;
+                }
 
-                if (edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = edits });
-                else if (highestSatisfied is not null && unresolved == 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = N4(repo, target, highestSatisfied, plan.Delta.NewVersion) }); // satisfied AND every pin-bearing site evaluated — otherwise the constraint note is the honest one
-                else if (engine.ApplyFacts(repo).Any(f => Engine.PkgEq(f.PackageId, target))) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = N3(repo, target, ConstraintKind(engine, repo, target)) });
-                else aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = N1(repo, target) });
+                if (edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = edits, Note = string.Join(" | ", new[] { keptNote, auditNote }.Where(x => x is not null)) is { Length: > 0 } unitNote ? unitNote : null });
+                else if (highestSatisfied is not null && unresolved == 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N4(repo, target, highestSatisfied, plan.Delta.NewVersion)) }); // satisfied AND every pin-bearing site evaluated — otherwise the constraint note is the honest one
+                else if (rows.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N3(repo, target, ConstraintKind(engine, repo, target))) });
+                else aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N1(repo, target)) });
             }
             m.Waves.Add(aw);
         }
         return m;
+    }
+
+    // ---- edit ownership (TraceMap #1026; the contract notice's first consumer check, item 4) ----
+    // A project resolves a package through ONE site: the last operation in its evaluation that sets a version —
+    // a stated Update carrying an override, a stated Update carrying a version, the reference's own override,
+    // its own version, else the central pin. Every other site of that package is kept and reported, never
+    // edited: an edit there changes no resolved version. A stated Update is considered only for a project that
+    // holds a reference for the same package — an Update of nothing is not an edit site. `establish`, when a
+    // checkout is given, decides the sites whose operation the scan did not state.
+    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, Func<string, Fact, Func<string, int, bool>, string?>? establish)
+    {
+        static string ProjectOf(Fact f) => f.Projects.FirstOrDefault() ?? f.Path;
+        static string Site(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"}";
+        var pin = rows.FirstOrDefault(f => f.ConstraintSource == "Directory.Packages.props");
+        var references = rows.Where(f => f.ConstraintSource != "Directory.Packages.props").ToList();
+        var updates = (engine.UnqualifiedView.TryGetValue(repo, out var audit) ? audit : [])
+            .Where(f => Engine.PkgEq(f.PackageId, target) && f.Operation == "Update" && f.Guards is null && f.DeclaredConstraint.Length > 0 && f.Line is not null).ToList();
+        var owners = new List<Fact>();
+        var kept = new List<string>();
+        var unlocated = 0;
+        var allRefused = new List<string>();
+        var projects = 0;
+        var projectsRefused = 0;
+        foreach (var group in references.GroupBy(ProjectOf, StringComparer.Ordinal))
+        {
+            var project = group.Key;
+            var refs = group.OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
+            // an unlocated exact pin has no place in the order: an evidence gap (PR6 Codex r5), never a superseded site
+            unlocated += refs.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
+            var mine = updates.Where(f => string.Equals(ProjectOf(f), project, StringComparison.Ordinal)).OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
+            // a site the scan did not state is edited only when the checkout establishes it
+            var refused = new List<string>();
+            bool Established(Fact f)
+            {
+                if (f.Operation is not null || establish is null || f.DeclaredConstraint.Length == 0) return true;
+                if (establish(repo, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is string why) { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); return false; }
+                return true;
+            }
+            projects += refs.Any(f => f.DeclaredConstraint.Length > 0) ? 1 : 0;
+            refs.RemoveAll(f => !Established(f));
+            if (refused.Count > 0 && !refs.Any(f => f.DeclaredConstraint.Length > 0)) projectsRefused++; // every versioned site this project held was refused
+            Fact? owner = mine.LastOrDefault(f => f.ConstraintSource == "VersionOverride")
+                ?? mine.LastOrDefault()
+                ?? refs.LastOrDefault(f => f.ConstraintSource == "VersionOverride")
+                ?? refs.LastOrDefault(f => f.DeclaredConstraint.Length > 0)
+                ?? pin;
+            if (owner is not null) owners.Add(owner);
+            foreach (var f in refs.Concat(mine).Where(f => f != owner && f.Line is not null && f.DeclaredConstraint.Length > 0))
+                kept.Add($"{Site(f)} {f.DeclaredConstraint} — superseded for {project} by {Site(owner!)}");
+            kept.AddRange(refused);
+            allRefused.AddRange(refused);
+        }
+        return (owners.GroupBy(f => (f.Path, f.Line, f.ConstraintSource, f.DeclaredConstraint)).Select(g => g.First()).ToList(), kept, unlocated, (allRefused, projects > 0 && projectsRefused == projects));
+    }
+
+    // A scan that does not state the operation leaves Include= and Update= indistinguishable in the evidence;
+    // the checkout does not. An Include is a declaration. An Update modifies an item the project must declare
+    // before it — earlier in the same project file, or in the Directory.Build.props the project imports. An
+    // Update of anything else changes no resolved version. A project that imports other files is not guessed at.
+    static string? CheckoutEstablishes(string repoDir, Fact f, Func<string, int, bool> known)
+    {
+        if (f.Line is not int line || f.Format == "packages.config") return null;
+        try
+        {
+            var checkoutRoot = Path.GetFullPath(repoDir).TrimEnd(Path.DirectorySeparatorChar);
+            var sitePath = Path.Combine(checkoutRoot, f.Path);
+            if (!File.Exists(sitePath) || !(File.ReadAllLines(sitePath).ElementAtOrDefault(line - 1) is string siteLine)) return null; // the site verifier reports a missing file with its own wording
+            if (OperationAt(siteLine, f) is not string operation) return null; // neither or both: the site verifier decides
+            if (operation == "Include")
+            {
+                // stale evidence: a later Update in the same file sets the version the scan holds no row for
+                var siteLines2 = File.ReadAllLines(sitePath);
+                for (var i = line; i < siteLines2.Length; i++)
+                    if (Supersedes(siteLines2[i], f.PackageId) && !known(f.Path, i + 1)) return $"its version is superseded in the checkout by {f.Path}:{i + 1} — a site the scan holds no row for; rescan";
+                return null;
+            }
+            var owner = f.Projects.FirstOrDefault();
+            var isProject = owner is not null && Path.GetExtension(owner).ToLowerInvariant() is ".csproj" or ".vbproj";
+            var projectPath = isProject ? Path.Combine(checkoutRoot, owner!) : sitePath;
+            if (!File.Exists(projectPath)) return null;
+            var projectLines = File.ReadAllLines(projectPath);
+            var sameFile = string.Equals(projectPath, sitePath, StringComparison.OrdinalIgnoreCase);
+            if (Declares(projectLines, f.PackageId, sameFile ? line : int.MaxValue)) return null;
+            var dir = new DirectoryInfo(Path.GetDirectoryName(projectPath)!);
+            for (; dir is not null && dir.FullName.StartsWith(checkoutRoot, StringComparison.OrdinalIgnoreCase) && dir.FullName.Length >= checkoutRoot.Length; dir = dir.Parent)
+            {
+                var props = Path.Combine(dir.FullName, "Directory.Build.props");
+                if (!File.Exists(props)) continue; // MSBuild stops at the first one it finds
+                return Declares(File.ReadAllLines(props), f.PackageId, int.MaxValue) ? null
+                    : "Update of a package this project does not declare (no Include before it in the project file or in its Directory.Build.props)";
+            }
+            return projectLines.Any(l => l.Contains("<Import ", StringComparison.OrdinalIgnoreCase))
+                ? "Update whose base declaration cannot be established (the project imports files ua does not follow)"
+                : "Update of a package this project does not declare (no Include before it in the project file and no Directory.Build.props)";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException) { return null; } // unreadable: the site verifier reports it with its own wording
+    }
+
+    // the operation of the PackageReference element naming the package on this line — null when the line is none
+    static string? OperationAt(string line, Fact f)
+    {
+        var include = line.IndexOf($"Include=\"{f.PackageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Include='{f.PackageId}'", StringComparison.OrdinalIgnoreCase) >= 0;
+        var update = line.IndexOf($"Update=\"{f.PackageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Update='{f.PackageId}'", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (include == update) return null; // both or neither: the site verifier decides
+        return include ? "Include" : "Update";
+    }
+
+    // an Update of the package on this line that sets a version
+    static bool Supersedes(string line, string packageId)
+        => (line.IndexOf($"Update=\"{packageId}\"", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf($"Update='{packageId}'", StringComparison.OrdinalIgnoreCase) >= 0)
+           && (line.Contains("Version=", StringComparison.OrdinalIgnoreCase) || line.Contains("<Version", StringComparison.OrdinalIgnoreCase));
+
+    // does any PackageReference on the first `beforeLine` lines Include the package (a semicolon list counts)?
+    static bool Declares(string[] lines, string packageId, int beforeLine)
+    {
+        for (var i = 0; i < Math.Min(lines.Length, Math.Max(beforeLine - 1, 0)); i++)
+        {
+            var l = lines[i];
+            if (!l.Contains("PackageReference", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var mark in new[] { "Include=\"", "Include='" })
+            {
+                for (var idx = l.IndexOf(mark, StringComparison.OrdinalIgnoreCase); idx >= 0; idx = l.IndexOf(mark, idx + mark.Length, StringComparison.OrdinalIgnoreCase))
+                {
+                    var end = l.IndexOf(l[idx + mark.Length - 1], idx + mark.Length);
+                    if (end > idx && l[(idx + mark.Length)..end].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(id => string.Equals(id, packageId, StringComparison.OrdinalIgnoreCase))) return true;
+                }
+            }
+        }
+        return false;
     }
 
     static string ConstraintKind(Engine engine, string repo, string target)

@@ -130,6 +130,12 @@ public sealed class Engine
     {
         if (hasDelta && delta.Changes.Count != 1)
             throw new UaException($"rejected: package-delta.v1 must contain exactly one change (found {delta.Changes.Count}); single-change planning only in V0 (SPEC-003 §1a)");
+        // Package identity is ecosystem-specific (TraceMap #1033): V0 evidence is NuGet only — ingest skips every
+        // other ecosystem with a named gap. A change that names another ecosystem must be refused by name here;
+        // matched against NuGet evidence by spelling alone, a Python or Maven package that shares a name would
+        // plan — and apply — NuGet edits. An absent ecosystem stays what it was (V0 reads it as NuGet).
+        if (hasDelta && !string.IsNullOrWhiteSpace(delta.Changes[0].Ecosystem) && !string.Equals(delta.Changes[0].Ecosystem, "nuget", StringComparison.OrdinalIgnoreCase))
+            throw new UaException($"rejected: package-delta.v1 change '{delta.Changes[0].PackageName}' names ecosystem '{delta.Changes[0].Ecosystem}' — V0 plans NuGet only; a package of another ecosystem is not this package even when the name is the same");
         _hasDelta = hasDelta;
         _c = hasDelta ? delta.Changes[0] : new DeltaChange(); // sentinel when absent — BuildPlan refuses before reading it
         _pe = pe; _ow = ow; _px = px; _scope = scope;
