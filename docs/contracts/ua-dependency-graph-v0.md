@@ -1325,8 +1325,9 @@ checkout to be the repository the evidence describes — the later containment c
 one — and that a file the checkout did not hold counted as established. The rule that replaces
 that: **a checkout is bound before anything in it is read, every read goes through one contained
 reader, and a file the reader cannot vouch for is never established.** The reader is
-`src/UpgradeAuthority/Checkout.cs`. This round covers `ua apply --repo`; what it does not yet
-cover is §24.6. The two-review quorum has not reviewed this section.
+`src/UpgradeAuthority/Checkout.cs`. This round covers `ua apply --repo`; the other consumers of
+edit derivation — and one rule for all of them — are §26. The two-review quorum has not reviewed
+this section.
 
 ### 24.1 Binding
 
@@ -1387,12 +1388,15 @@ as the filesystem says.
 | bound, a site's file not read | exit 6, `stale evidence: <site> — <reason> — refused`, nothing written |
 | bound, the file read, the operation modifies nothing | a named non-edit (`no-edit-site`), exit 0 — as in §23.3 |
 
-A reader belongs to one repository. Another repository's sites are never looked up in it; edits
-for two repositories against one checkout are refused as before.
+A reader belongs to one repository. Another repository's sites are never looked up in it: since
+§26 that repository has no verified checkout in the run, so its unit is advisory and names its
+candidate sites. (The refusal of a manifest that carries edits for two repositories against one
+checkout is kept as a guard; a bound manifest cannot produce one.)
 
 ### 24.4 What did not change
 
-- `ua apply` without `--repo` derives its manifest from evidence alone, as before.
+- `ua apply` without `--repo` derived its manifest from evidence alone when this section was
+  written. It no longer does: §26 — no verified checkout, no edit.
 - Edit ownership (§23.3) is unchanged in this round: which site a project's resolution goes
   through is still read from the project file and its `Directory.Build.props` only.
 - The apply manifest (`apply.v1`) carries no new member. An unverifiable checkout is reported on
@@ -1421,10 +1425,8 @@ for two repositories against one checkout are refused as before.
 
 ### 24.6 Open
 
-- **The other consumers of edit derivation are not bound yet.** `ua push`, `ua update` and the
-  task packet build their edits without a checkout, and `ua update --apply` edits a checkout
-  through its own file handling. Binding them, and one rule for what a site may be, is the next
-  round.
+- **The other consumers of edit derivation** (`ua push`, `ua update`, the task packet, and `ua
+  apply` without `--repo`) were not bound when this section was written. They are: §26.
 - **No command writes a snapshot descriptor.** The format is in §24.1 and is what the selftest
   writes; an exporter can produce it. Whether ua should write it — and whether a descriptor needs
   an anchor ua can check against something outside the tree — is for the two-review quorum.
@@ -1573,3 +1575,164 @@ A producer stands on its sidecar, not on its rows, and is still scheduled.
 - **The estate.** Each scan set was run through the whole chain under a new label and compared with
   the preserved runs: rows, plans, edges and coverage identical (§25.5). Both scan sets were
   checksummed before and after: unchanged.
+
+## 26. One rule for every consumer of edit derivation — no verified checkout, no edit
+
+Added 2026-12-20. §24 bound the checkout for `ua apply --repo` and left the other consumers for
+later. They were not consistent with it, or with each other: `ua apply` without `--repo`, `ua
+update`, `ua push` and the task packet derived edits from evidence with no checkout at all, and
+`ua update --apply` wrote them through file handling of its own. The discrepancy that showed it,
+reproduced before anything changed: an orphan `Update` — a project that never references the
+package — whose row a lock file corroborates (§21). `ua apply --repo` refused the site; `ua apply`
+without `--repo` listed it as an edit, `ua update` planned it, and `ua update --apply` rewrote the
+line. The rule that replaces that: **a site is an edit for any consumer only when a checkout
+verified for its repository at the evidence revision establishes it. Without one nothing is an
+edit; the candidate sites are named as advisory, with the reason there is no checkout.** One
+function decides — `Apply.DecideSites` — and every consumer reads its answer. The two-review
+quorum has not reviewed this section.
+
+### 26.1 The rule
+
+A site of package P in repository R is an edit towards version T when all four hold:
+
+1. **Evidence.** Its row is consumer evidence (§21) carrying an exact version at a located line,
+   and the version is below T. "Below" is each surface's own standing comparison, unchanged:
+   `ua apply` compares numeric cores; `ua update` compares exact versions by semver.
+2. **Ownership.** It is the site its project's resolution goes through (§23.3). Unchanged here;
+   which site that is, is the next round.
+3. **Checkout.** A checkout is verified for R (§24.1) — the repository its origin names, at the
+   revision the evidence names, with nothing an edit is decided from changed since.
+4. **Establishment.** That checkout establishes the site:
+   - its file is read through the one reader (§24.2);
+   - where the scan states the operation, the checkout states the same one at the evidence line —
+     a contradiction is refused and asks for a rescan;
+   - where the scan does not state it, the checkout's operation decides, as in §24.3: an
+     `Include` is a declaration; an `Update` is a version site only for an item the project
+     declares before it;
+   - the site verifier finds exactly one occurrence of the version, in an element naming the
+     package, at the evidence line.
+
+Otherwise the site is one of three things, and none of them is an edit. Each carries its reason.
+
+| State | When | Says |
+|---|---|---|
+| `advisory` | there is no verified checkout for R in the run | why: none was given, the binding failed (and how), or the run verified another repository's |
+| `refused` | a verified checkout does not establish the site | which condition failed, for that site |
+| `kept` | another site of the same project is the one its resolution goes through | which site supersedes it |
+
+A site whose version is at or above T, or not comparable, is not a candidate at all; the notes
+that name it (N3, N4) are as before.
+
+### 26.2 What each consumer does
+
+| Consumer | With a verified checkout | Without one |
+|---|---|---|
+| `ua apply` (no `--repo`) | never has one | every unit with a candidate site is `no-edit-site`; its note is `advisory — no verified checkout for <repo>, no edit is derived (<why>) · candidate sites: <site> <version>; …`. A unit with no candidate keeps the note its evidence earns (N1, N3, N4) |
+| `ua apply --repo` | edits, patches — §24.3 | exit 6, every candidate site on stderr — §24.3 |
+| `ua update` (plan) | `edits[]` is exactly what execution would write; refused and kept sites are named in the package row's `note` | a plan is still written: `edits` is empty, the row's `note` is the advisory with the reason; one stderr note per repository |
+| `ua update --apply` | decides, then binds the checkout again and re-reads every file an edit sits in before the first write; any difference refuses the whole write | exit 6 (`checkout not verified — <why>; no edit is derived`), no report, nothing written |
+| `ua update --all-max` | per repository, as above | plan: a plan per repository and one stderr note counting the advisory ones; `--apply`: a receipt per repository — `checkout not verified — <why>; nothing written`, or `no checkout under <root>` |
+| `ua push` | the base branch's commit is bound and read; dry-run and execution derive the same edits; execution binds its worktree again before it patches | without `--repo`: an advisory dry-run report (no edit, the candidate sites in `observed`). With `--repo` and a base at another revision, or an origin naming another repository: exit 6, nothing created |
+| `ua export-packet` | never has one | the wave's candidate sites ride `expectedEvidence` as advisory lines — one line for a unit with few, one per site for a unit with many (the contract caps a string at 1024 characters) |
+
+Five things worth stating plainly:
+
+- **`ua push` reads a commit, not a working tree.** The edits are derived from the tree execution
+  would commit on top of — the `--base` branch's commit — read through git's object database
+  (`CheckoutBinding.BindCommit`), bound like a checkout: the origin names the repository, the
+  commit is the revision the evidence names. So a dry-run derives exactly what execution commits,
+  whatever branch the checkout is on and whatever is uncommitted in it. Execution then creates
+  the worktree as before and binds it before patching — the commit's tree, read again.
+- **`ua update`'s plan is its execution's promise.** Both run the same function on the same bound
+  checkout, so the plan's `edits[]` is what execution writes. Execution's second binding is the
+  revalidation: a file that changed in between refuses everything, and nothing is written.
+- **A snapshot plans; it does not apply.** A tree bound through `.ua-snapshot.json` (§24.1) is
+  immutable by its own statement: `ua update` plans against it and `--apply` refuses it.
+- **After `--apply` the checkout is no longer the verified one.** It differs from the revision
+  the evidence names. The next sweep refuses it — by name, per repository — until the change is
+  committed and the repository rescanned, so that the evidence names the new commit.
+- **One run policy per consumer, as each already had.** `ua apply` and `ua push` refuse the whole
+  run when a site the checkout does not verify would have been an edit (exit 6, nothing written).
+  `ua update` reports that site as refused and writes the others — its standing law that a
+  refused edit does not fail the run. The decision is the same everywhere; the receipt differs.
+
+### 26.3 What changed on the wire — the shapes did not
+
+No member was added, removed or renamed in `apply.v1`, `repo-update.v0`, `push.v1` or the task
+packet, and no `schemaVersion` moved. What changed is meaning:
+
+- `edits` holds only actionable edits. A manifest written without a verified checkout has none.
+- Candidates that are not edits ride the free-text `note` members that already existed: the
+  `apply.v1` unit's `note`, the `repo-update.v0` package row's `note`, the `push.v1` report's
+  `observed[].failure` (with `"wave": "*"`), and the packet's `expectedEvidence` lines.
+- In `repo-update.v0`, `edits[]` with `--apply` lists only the edits that were written
+  (`applied: true`). A site that could not be written is in the note, as refused.
+
+That is why no version moved, and why it is not enough: a `note` is prose for a human, not a
+contract a tool can read. The structured form is written up for the two reviews in
+`docs/proposals/edit-derivation-structured-candidates.md` and is not implemented.
+
+Two committed goldens moved, each from an edit to an advisory note: `F-case/golden/apply.v1.json`
+(two edits → two advisory units) and `F13-apply-cpm-override/golden/push/dry-run.v1.json`
+(`edits: 2` → `0`, one advisory observation). Both are checkout-less outputs.
+
+### 26.4 What did not change
+
+- Which site a project's resolution goes through (§23.3), and every note template (N1–N4).
+- The upgrade-only policy and the two comparers.
+- `ua update`'s statuses — `would-update`, `current`, `pin-above-ceiling`, `compat-blocked`,
+  `tfm-unknown` and the rest — are computed from evidence and the compatibility cache as before;
+  a plan with no checkout still reports them, because it reads the same inputs.
+- Lockfiles are never edited. Redaction and sanitized output are as before.
+- `scan-estate` and the compatibility cache read checkouts through their own code (§24.6).
+
+### 26.5 How it was proven
+
+- **Red first.** The first two cases — the orphan `Update`, and a checkout that cannot be
+  verified — were run against the unmodified engine of `0e37c59` before any code changed: the 263
+  existing cases pass, the new ones fail with 8 and 5 checks wrong. With all
+  of this round's tests in place and only the members they name shimmed, the same engine fails 9
+  cases: `one-rule-orphan-update` 13 checks, `one-rule-unverified-checkout` 22, `one-rule-push`
+  6 — among them that the old push did not refuse a base at another revision. On the new engine
+  all 267 pass.
+- **The commit reader, counted.** A scripted git answers each command and remembers what it was
+  asked. Eight refused spellings of a path cost no git call at all; a link entry, a submodule
+  entry and an absent path are each asked of the tree's index alone and never read; a second read
+  of one entry costs nothing; a write throws. A name that is not a commit, a base at another
+  revision, an origin naming another repository, no origin, evidence naming no revision, a
+  checkout that is part of a repository and one that is not there are each refused by name with
+  the tree unread — and a name reaches git as one argument.
+- **Real git, both writers.** `ua update --apply` writes exactly the derived edit into a clone at
+  the evidence's revision and leaves the operator's tree otherwise as it was; a changed project
+  file, a moved HEAD, a missing checkout and an immutable snapshot each yield no edit — the plan
+  advisory with the reason, execution refused by name. `ua apply --repo` and `ua update` derive
+  the same site from the same clone. `ua push`: a dry-run and an execution derive the same
+  edits from the base commit and the commit on the wave branch carries exactly those; a base
+  past the evidence's revision and an origin naming another repository refuse and leave no
+  branch; a dry-run creates nothing. The PR path runs against an in-process loopback stub — no
+  live push.
+- **The packet.** A wave over three consumers lists no edit and names each repository's sites as
+  advisory; a unit with 45 candidate sites puts each on its own line, none longer than the
+  contract's 1024 characters.
+- **The suite's own checkouts.** The cases that wrote through plain directories now use clones at
+  a commit their rows state — the sweep, the legacy-TFM estate, and every push battery — so they
+  exercise the binding this section states. A second sweep over the legacy estate receipts the
+  seven checkouts the first one wrote into and verifies the two it did not touch.
+
+### 26.6 Open
+
+- **Structured candidates.** Advisory, refused and kept sites are prose in a `note` until the two
+  reviews decide the shape (`docs/proposals/edit-derivation-structured-candidates.md`).
+- **No command writes a snapshot descriptor**, and a descriptor has no anchor outside the tree
+  (§24.6). A snapshot can be planned against but never applied to.
+- **`ua update` now reads everything the engine reads.** A fixture with an input the engine
+  rejects — a hand-written `lockfile-rows.v2.json` row without its `lockfile` key, for one — is
+  refused by `ua update` too, where it used to read the package rows alone. Fixtures `ua ingest`
+  writes are unaffected.
+- **The commit reader reads text as UTF-8.** Bytes that are not text become replacements and fail
+  the site verifier; a file is never edited on a misreading.
+- **Evidence that names a repository by name alone** binds any origin of that name at the
+  evidence's revision (§24.6).
+- **Carried, unchanged:** rows carry no scan id or extractor version, lock rows carry no
+  revision, and the graph has no named unknown for a repository taken at several revisions
+  (§25.6). Each is in the proposal document.

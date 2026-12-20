@@ -7,8 +7,11 @@ namespace UpgradeAuthority;
 // the per-repo update driver (surface 1), and the per-TFM estate view (surface 2).
 // The engine's laws are mirrored, not weakened: package identity joins OrdinalIgnoreCase
 // (SPEC-021 §2(c)), already-satisfied sites never downgrade, prerelease/floating sites stay
-// unresolved (N3), and every edit re-checks the actual file — 0 occurrences = stale evidence,
-// >1 = ambiguous — the Apply law, same refusals, never a guess.
+// unresolved (N3). Every edit is decided by the one rule apply and push use (Apply.DecideSites,
+// docs/contracts/ua-dependency-graph-v0.md §26): a site is an edit only when a checkout bound to
+// the evidence establishes it. Execution binds the checkout again and re-checks every file before
+// the first write — 0 occurrences = stale evidence, >1 = ambiguous — the Apply law, same
+// refusals, never a guess.
 
 public static class Upgrade
 {
@@ -276,50 +279,99 @@ public static class Upgrade
     // ------------------------------------------------------- surface 1: ua update ----
     public sealed record UpdateOptions(string FixtureDir, string Repo, string ReposRoot, string CacheDir, string? MasterPegs, string? EstatePegs, bool Apply, string? OutPath, bool UpdateDotNet);
 
+    // The checkout of one repository, bound before anything in it is read (docs/contracts/ua-dependency-graph-v0.md §24).
+    // Null, with the reason, when the directory is not there or cannot be shown to be the repository at the
+    // revision the evidence was taken at.
+    private static (BoundCheckout? Checkout, string? Why) BindCheckout(Engine engine, string repo, string repoDir)
+    {
+        if (!Directory.Exists(repoDir)) return (null, $"no checkout under --repos-root (expected {repoDir})");
+        return CheckoutBinding.Bind(repoDir, engine.RepoOfOrigin, name => engine.RepoNamed(name), r => engine.EvidenceRevision(r));
+    }
+
+    // One run of the per-repository sweep. `Why`: why a run that returned non-zero did.
+    private sealed record UpdateRun(int Rc, string? Text, bool? CheckoutVerified, string? Why);
+
     public static (int Rc, string? Text) Update(UpdateOptions o)
     {
+        var run = UpdateCore(o, EngineFor(o.FixtureDir));
+        if (run.Rc == 0 && run.CheckoutVerified is false)
+            Console.Error.WriteLine($"note: {RepoLeaf(o.Repo)}: checkout not verified — {run.Why}; the plan is advisory (no edit is derived)");
+        return (run.Rc, run.Text);
+    }
+
+    // The engine every consumer of edit derivation reads (contract §26): the same rows, classified the same
+    // way, as ua apply and ua push. Null, with the reason printed, when the fixture does not load.
+    private static Engine? EngineFor(string fixtureDir)
+    {
+        if (!File.Exists(Path.Combine(Path.GetFullPath(fixtureDir), "input", "package-evidence.v0.json")))
+        { Console.Error.WriteLine($"error: fixture has no input/package-evidence.v0.json: {fixtureDir}"); return null; }
+        try { return Program.LoadEngine(fixtureDir, sidecarsRequired: false); }
+        catch (UaException ex) { Console.Error.WriteLine($"error: {ex.Message}"); return null; }
+    }
+
+    private static UpdateRun UpdateCore(UpdateOptions o, Engine? engine)
+    {
         if (o.UpdateDotNet)
-        { Console.Error.WriteLine("error: --update-dot-net is RESERVED in V0 — TFM-touching moves need compatibility proof plus an explicit hand (the brief: -keep-dot-net is the only V0 behavior)"); return (1, null); }
-        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return (1, null); }
+        { Console.Error.WriteLine("error: --update-dot-net is RESERVED in V0 — TFM-touching moves need compatibility proof plus an explicit hand (the brief: -keep-dot-net is the only V0 behavior)"); return new(1, null, null, "--update-dot-net is reserved"); }
+        if (engine is null) return new(1, null, null, "the fixture does not load");
         var pegs = LoadPegs(o.MasterPegs, o.EstatePegs);
         // repo matching: the fixture's keys are FULL keys (host/org/repo-shaped) — the operator
         // knows the folder name. Accept the leaf form (unambiguous when only one key carries it;
         // ambiguous = typed refusal listing the candidates, never a guess)
+        var every = engine.SourceRowsView.Keys.ToList();
+        var live = engine.FactsView.Keys.ToHashSet(StringComparer.Ordinal);
+        var noLivePin = engine.UnqualifiedView.Keys.Where(r => !live.Contains(r)).ToList();
         var repoKey = o.Repo;
-        if (!evidence!.Facts.Any(f => string.Equals(f.Repo, repoKey, StringComparison.Ordinal)))
+        if (!every.Contains(repoKey))
         {
-            var byLeaf = evidence.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal)
-                .Where(r => RepoLeaf(r).Equals(o.Repo, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var byLeaf = every.Where(r => RepoLeaf(r).Equals(o.Repo, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byLeaf.Count > 1)
+            { Console.Error.WriteLine($"error: '{o.Repo}' matches multiple fixture keys — pick one explicitly: {string.Join(", ", byLeaf.Order(StringComparer.Ordinal))}"); return new(1, null, null, "ambiguous repo key"); }
             if (byLeaf.Count == 1) repoKey = byLeaf[0];
-            else if (byLeaf.Count > 1)
-            { Console.Error.WriteLine($"error: '{o.Repo}' matches multiple fixture keys — pick one explicitly: {string.Join(", ", byLeaf.Order(StringComparer.Ordinal))}"); return (1, null); }
-            else
-            {
-                var hints = evidence.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal)
-                    .Where(r => r.Contains(o.Repo, StringComparison.OrdinalIgnoreCase))
-                    .Order(StringComparer.Ordinal).Take(5).ToList();
-                if (hints.Count == 0) hints = evidence.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(5).ToList();
-                if (unqualifiedOnly.Contains(o.Repo) || unqualifiedOnly.Any(r => RepoLeaf(r).Equals(o.Repo, StringComparison.OrdinalIgnoreCase)))
-                {
-                    Console.Error.WriteLine($"error: repo '{o.Repo}' has no live pin in the fixture — {UnqualifiedOnlyNote}");
-                    return (1, null);
-                }
-                Console.Error.WriteLine($"error: repo '{o.Repo}' has no facts in the fixture. Closest fixture keys: {string.Join(", ", hints)}");
-                return (1, null);
-            }
         }
-        var repoFacts = evidence!.Facts.Where(f => string.Equals(f.Repo, repoKey, StringComparison.Ordinal)).ToList();
+        if (!live.Contains(repoKey))
+        {
+            if (noLivePin.Contains(repoKey) || noLivePin.Any(r => RepoLeaf(r).Equals(o.Repo, StringComparison.OrdinalIgnoreCase)))
+            {
+                Console.Error.WriteLine($"error: repo '{o.Repo}' has no live pin in the fixture — {UnqualifiedOnlyNote}");
+                return new(1, null, null, "no live pin");
+            }
+            if (engine.SpanningRevisions.TryGetValue(repoKey, out var revisions))
+            {
+                Console.Error.WriteLine($"error: repo '{o.Repo}' has evidence taken at {revisions.Count} revisions ({string.Join(", ", revisions.Select(r => r[..Math.Min(12, r.Length)]))}) — ua updates one revision of a repository; ingest one snapshot of it, or rescan it");
+                return new(1, null, null, "evidence taken at several revisions");
+            }
+            var hints = live.Where(r => r.Contains(o.Repo, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal).Take(5).ToList();
+            if (hints.Count == 0) hints = live.Order(StringComparer.Ordinal).Take(5).ToList();
+            Console.Error.WriteLine($"error: repo '{o.Repo}' has no facts in the fixture. Closest fixture keys: {string.Join(", ", hints)}");
+            return new(1, null, null, "no facts in the fixture");
+        }
         var repoLeaf = RepoLeaf(repoKey);
         var repoDir = Path.Combine(Path.GetFullPath(o.ReposRoot), repoLeaf);
-        if (!Directory.Exists(repoDir))
-        { Console.Error.WriteLine($"error: repo checkout not found: {repoDir} (--repos-root + the repo's folder name)"); return (1, null); }
+        // The checkout is bound BEFORE anything in it is read. A plan (the preview) is written with or without
+        // one: without it derives no edit and says so. Execution writes only into a checkout shown to be the
+        // repository at the evidence revision — and never into a snapshot, which is immutable by statement.
+        var (checkout, unbound) = BindCheckout(engine, repoKey, repoDir);
+        if (o.Apply)
+        {
+            if (checkout is null)
+            { Console.Error.WriteLine($"error: checkout not verified — {unbound}; no edit is derived"); return new(Apply.RefusalExit, null, false, unbound); }
+            if (checkout.Immutable)
+            {
+                var why = "the checkout is a verified snapshot — immutable, and ua does not write into it";
+                Console.Error.WriteLine($"error: {why}; ua update --apply writes in a git checkout at the evidence revision ({checkout.Revision[..Math.Min(12, checkout.Revision.Length)]})");
+                return new(Apply.RefusalExit, null, true, why);
+            }
+        }
+
+        var repoFacts = engine.FactsView[repoKey];
         var repoTfms = LoadRepoTfms(o.FixtureDir); // the lockfile channel: where a repo's TFMs are actually evidenced
         var tfms = repoFacts.Where(f => f.Tfm is { Length: > 0 }).Select(f => f.Tfm!)
             .Concat(repoTfms.TryGetValue(repoKey, out var lt) ? lt : Array.Empty<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t, StringComparer.Ordinal).ToList();
 
         var packageRows = new List<Dictionary<string, object?>>();
+        var pending = new List<(Apply.ApplyEdit Edit, Dictionary<string, object?> Row)>(); // execution: the edits to write
         foreach (var group in repoFacts.GroupBy(f => f.PackageId, PkgComparer.Instance).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
             var cache = CompatCache.Load(o.CacheDir, group.Key);
@@ -336,31 +388,79 @@ public static class Upgrade
                 ["peg"] = PegRow(resolution.Peg),
                 ["status"] = resolution.Status,
                 ["licenseShift"] = resolution.LicenseShift,
-                ["note"] = resolution.Note,
             };
             var edits = new List<Dictionary<string, object?>>();
+            var notes = new List<string>();
             if (resolution.AllowedMax is { } target && resolution.Status is not ("pin-above-ceiling" or "floor-violation"))
-                foreach (var fact in group.Where(f => Apply.IsExactVersion(f.DeclaredConstraint) && f.Line is not null))
+            {
+                // The one rule apply and push derive edits under (Apply.DecideSites): a site is an edit only when
+                // a checkout verified for this repository at the evidence revision establishes it and the site
+                // verifier finds the version there once. The preview lists exactly what execution writes.
+                var sites = Apply.DecideSites(engine, repoKey, group.Key, target, checkout, unbound, null, BelowTarget);
+                foreach (var e in sites.Edits)
                 {
-                    var cmp = Apply.CompareSemver(fact.DeclaredConstraint, target); // exact prerelease pins are semver-comparable: beta→stable is a provable upgrade
-                    if (cmp >= 0) continue; // at-or-above = never a downgrade
-                    var floating = !Apply.IsExactVersion(fact.DeclaredConstraint);
                     var edit = new Dictionary<string, object?>
                     {
-                        ["path"] = fact.Path, ["line"] = fact.Line, ["attribute"] = AttrName(fact),
-                        ["fromVersion"] = fact.DeclaredConstraint, ["toVersion"] = target,
-                        ["constraintSource"] = fact.ConstraintSource,
+                        ["path"] = e.Path, ["line"] = e.Line, ["attribute"] = AttrName(e),
+                        ["fromVersion"] = e.OldVersion, ["toVersion"] = e.NewVersion,
+                        ["constraintSource"] = e.ConstraintSource,
                     };
-                    if (o.Apply)
-                    {
-                        var (applied, why) = TryEdit(repoDir, fact, target);
-                        edit["applied"] = applied;
-                        if (!applied) edit["refusal"] = why;
-                    }
                     edits.Add(edit);
+                    pending.Add((e, edit));
                 }
+                // a candidate that is not an edit stays visible, with its reason: advisory (no verified
+                // checkout), kept (the project's resolution goes through another site) or refused
+                if (sites.Advisory is { } advisory) notes.Add(advisory);
+                var kept = sites.Kept.Except(sites.Refused, StringComparer.Ordinal).Distinct(StringComparer.Ordinal).ToList(); // a refused site is reported once, as refused
+                if (kept.Count > 0) notes.Add("not edited: " + string.Join("; ", kept));
+                if (sites.Refused.Count > 0) notes.Add("refused, not edited: " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal)));
+            }
             row["edits"] = edits;
+            var note = string.Join(" | ", new[] { resolution.Note }.Concat(notes).Where(n => !string.IsNullOrEmpty(n)));
+            row["note"] = note.Length > 0 ? note : null;
             packageRows.Add(row);
+        }
+        if (o.Apply && pending.Count > 0)
+        {
+            // Revalidated before anything is written: the checkout is bound again, and every file an edit sits
+            // in is read again through that binding and the site verifier — the bytes decided on are the bytes
+            // rewritten. Any difference refuses the whole write; nothing is written on a guess.
+            var (again, whyAgain) = BindCheckout(engine, repoKey, repoDir);
+            if (again is null)
+            { Console.Error.WriteLine($"error: the checkout changed since it was verified — {whyAgain}; nothing was written"); return new(Apply.RefusalExit, null, false, whyAgain); }
+            var verifiedTexts = new Dictionary<string, (string Resolved, string Text)>(Fs.Identity);
+            var files = new List<(string Resolved, List<(Apply.ApplyEdit Edit, Dictionary<string, object?> Row, int Line, string Old, string New, int Col)> Changes)>();
+            foreach (var (e, editRow) in pending)
+            {
+                var (ok, err, change) = Apply.VerifySite(again, e, verifiedTexts);
+                if (!ok)
+                { Console.Error.WriteLine($"error: the checkout changed since it was verified — {e.Path}:{e.Line} {e.OldVersion}: {err}; nothing was written"); return new(Apply.RefusalExit, null, false, "changed since verified"); }
+                var file = files.FirstOrDefault(x => Fs.Identity.Equals(x.Resolved, change!.Value.Resolved));
+                if (file.Resolved is null) files.Add((change!.Value.Resolved, [(e, editRow, change.Value.Line, change.Value.Old, change.Value.New, change.Value.Col)]));
+                else if (!file.Changes.Any(c => Fs.Identity.Equals(c.Edit.Path, e.Path) && c.Line == change!.Value.Line && c.Col == change.Value.Col))
+                    file.Changes.Add((e, editRow, change!.Value.Line, change.Value.Old, change.Value.New, change.Value.Col));
+            }
+            foreach (var (resolved, changes) in files.OrderBy(f => f.Resolved, StringComparer.Ordinal))
+            {
+                var text = verifiedTexts[resolved].Text; // the bytes the verifier read — the filesystem is not consulted again
+                var crlf = text.Contains("\r\n");
+                var hadFinalNewline = text.EndsWith("\n");
+                var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+                if (lines.Count > 0 && lines[^1] == "" && hadFinalNewline) lines.RemoveAt(lines.Count - 1);
+                // replace EXACTLY the verified occurrence (line + column), bottom-up and right-to-left within a
+                // line — a same-line neighbor carrying the identical version attribute is never rewritten
+                foreach (var g in changes.GroupBy(c => c.Line).OrderByDescending(g => g.Key))
+                    foreach (var c in g.OrderByDescending(c => c.Col))
+                        lines[c.Line - 1] = lines[c.Line - 1].Remove(c.Col, c.Old.Length).Insert(c.Col, c.New);
+                var after = string.Join(crlf ? "\r\n" : "\n", lines) + (hadFinalNewline ? (crlf ? "\r\n" : "\n") : "");
+                try
+                {
+                    again.Write(resolved, after);
+                    foreach (var c in changes) c.Row["applied"] = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { foreach (var c in changes) { c.Row["applied"] = false; c.Row["refusal"] = $"write failed: {ex.Message}"; } }
+            }
         }
         var report = new Dictionary<string, object?>
         {
@@ -370,85 +470,17 @@ public static class Upgrade
             ["tfms"] = tfms,
             ["packages"] = packageRows,
         };
-        var text = JsonSerializer.Serialize(report, WriteOpts).ReplaceLineEndings("\n") + "\n";
-        if (o.OutPath is { } op) Program.WriteArtifactFile(op, text); // the batch driver passes a per-repo path; Update honors it directly
-        return (0, text);
+        var textOut = JsonSerializer.Serialize(report, WriteOpts).ReplaceLineEndings("\n") + "\n";
+        if (o.OutPath is { } op) Program.WriteArtifactFile(op, textOut); // the batch driver passes a per-repo path; Update honors it directly
+        return new(0, textOut, checkout is not null, unbound);
     }
 
-    // E2's attribute spells "PackageVersion/Version" in the evidence; the FILE attribute is "Version"
-    private static string AttrName(Fact fact) => fact.ConstraintSource switch
-    {
-        "Directory.Packages.props" => "Version",
-        "VersionOverride" => "VersionOverride",
-        _ => fact.Format == "packages.config" ? "version" : "Version",
-    };
+    // ua update's own law for "below the target": an exact version (stable or a specific prerelease) compares by
+    // semver — beta to stable is a provable upgrade; anything else is not comparable and stays unresolved
+    private static int? BelowTarget(string constraint, string target) => Apply.IsExactVersion(constraint) ? Apply.CompareSemver(constraint, target) : null;
 
-    // The edit execution, mirroring Apply's guards: control-character refusal, checkout
-    // containment (symlink chain resolved), the evidence window (±2 around the span), an
-    // element naming the package, ONE occurrence of attr="old" inside it — 0 = stale,
-    // >1 = ambiguous, else replace in place. Newline bytes are the file's own (split/join on
-    // '\n' preserves CRLF carriers untouched).
-    internal static (bool Applied, string Why) TryEdit(string repoDir, Fact fact, string newVersion)
-    {
-        if (fact.Path.Any(char.IsControl)) return (false, "stale evidence: edit path contains control characters — refused");
-        var checkoutRoot = ResolveLinkChain(Path.GetFullPath(repoDir));
-        var full = ResolveLinkChain(Path.GetFullPath(Path.Combine(Path.GetFullPath(repoDir), fact.Path)));
-        if (!full.StartsWith(checkoutRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) && full != checkoutRoot)
-            return (false, $"stale evidence: {fact.Path} resolves outside the checkout — refused");
-        if (!File.Exists(full)) return (false, $"stale evidence: {fact.Path} does not exist in the checkout");
-        var attr = AttrName(fact);
-        var namers = fact.Format == "packages.config"
-            ? new[] { $"id=\"{fact.PackageId}\"", $"id='{fact.PackageId}'" }
-            : new[] { $"Include=\"{fact.PackageId}\"", $"Include='{fact.PackageId}'", $"Update=\"{fact.PackageId}\"", $"Update='{fact.PackageId}'" };
-        var patterns = new List<(string Old, string New)>
-        {
-            ($"{attr}=\"{fact.DeclaredConstraint}\"", $"{attr}=\"{newVersion}\""),
-            ($"{attr}='{fact.DeclaredConstraint}'", $"{attr}='{newVersion}'"),
-            ($"<{attr}>{fact.DeclaredConstraint}</{attr}>", $"<{attr}>{newVersion}</{attr}>"),
-        };
-        string text;
-        try { text = File.ReadAllText(full); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (false, $"unreadable: {ex.Message}"); }
-        var lines = text.Split('\n');
-        var start = Math.Max(1, (fact.Line ?? 1) - 2);
-        var end = Math.Min(lines.Length, (fact.EndLine ?? fact.Line ?? 1) + 2);
-        var hits = new List<(int LineNo, int Col, string Old, string New)>();
-        for (var i = start; i <= end; i++)
-        {
-            var line = lines[i - 1];
-            if (!namers.Any(n => line.Contains(n, StringComparison.Ordinal))) continue;
-            foreach (var (oldFragment, newFragment) in patterns)
-                for (var idx = line.IndexOf(oldFragment, StringComparison.Ordinal); idx >= 0; idx = line.IndexOf(oldFragment, idx + 1, StringComparison.Ordinal))
-                    hits.Add((i, idx, oldFragment, newFragment));
-        }
-        if (hits.Count == 0)
-            return (false, $"stale evidence: {fact.Path} line ~{fact.Line}: no occurrence of {attr}=\"{fact.DeclaredConstraint}\" naming {fact.PackageId} within the evidence window");
-        if (hits.Count > 1)
-            return (false, $"ambiguous site: {fact.Path} line ~{fact.Line}: {hits.Count} identical occurrences — refusing to guess");
-        var (lineNo, col, oldFrag, newFrag) = hits[0];
-        lines[lineNo - 1] = lines[lineNo - 1][..col] + newFrag + lines[lineNo - 1][(col + oldFrag.Length)..];
-        try { File.WriteAllText(full, string.Join("\n", lines), new System.Text.UTF8Encoding(false)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (false, $"write failed: {ex.Message}"); }
-        return (true, "");
-    }
-
-    // The symlink-chain resolution (Apply.ResolveSymlinks's job): every component that is a
-    // link is resolved to its final target before the containment check.
-    private static string ResolveLinkChain(string path)
-    {
-        try
-        {
-            var current = path;
-            for (var hops = 0; hops < 16; hops++)
-            {
-                var link = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: false);
-                if (link is null) return current;
-                current = Path.GetFullPath(link.FullName);
-            }
-            return current;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return path; }
-    }
+    // The FILE attribute an edit rewrites: E2's evidence spells "PackageVersion/Version"
+    private static string AttrName(Apply.ApplyEdit e) => e.Attribute == "PackageVersion/Version" ? "Version" : e.Attribute;
 
     // --------------------------------------------- the batch driver: --all-max ----
     // PER LAYER, PR MERGE, NEW VERSION (Joe's law): the batch never automates the internal
@@ -460,14 +492,17 @@ public static class Upgrade
 
     public static (int Rc, int Planned, int Applied, List<string> Skipped) UpdateAll(UpdateAllOptions o)
     {
-        if (!TryLoadEvidence(o.FixtureDir, out var evidence, out var error, out var unqualifiedOnly)) { Console.Error.WriteLine($"error: {error}"); return (1, 0, 0, []); }
+        var engine = EngineFor(o.FixtureDir);
+        if (engine is null) return (1, 0, 0, []);
         Directory.CreateDirectory(o.OutDir);
-        var repos = evidence!.Facts.Select(f => f.Repo).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var planned = 0; var applied = 0;
+        var live = engine.FactsView.Keys.ToHashSet(StringComparer.Ordinal);
+        var planned = 0; var applied = 0; var advisory = 0;
         var skipped = new List<string>();
         // a repository whose every row is an unqualified declaration has nothing to move: the sweep names it here, never silent
-        skipped.AddRange(unqualifiedOnly.Order(StringComparer.Ordinal).Select(repo => $"{RepoLeaf(repo)} (no live pin — {UnqualifiedOnlyNote})"));
-        foreach (var repo in repos)
+        skipped.AddRange(engine.UnqualifiedView.Keys.Where(r => !live.Contains(r)).Order(StringComparer.Ordinal).Select(repo => $"{RepoLeaf(repo)} (no live pin — {UnqualifiedOnlyNote})"));
+        // a repository whose evidence was taken at more than one revision: nothing is planned from it until one snapshot is ingested
+        skipped.AddRange(engine.SpanningRevisions.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{RepoLeaf(kv.Key)} (evidence taken at {kv.Value.Count} revisions — ingest one snapshot of it, or rescan it)"));
+        foreach (var repo in live.Order(StringComparer.Ordinal))
         {
             var leaf = RepoLeaf(repo);
             var repoDir = Path.Combine(Path.GetFullPath(o.ReposRoot), leaf);
@@ -476,12 +511,20 @@ public static class Upgrade
                 skipped.Add($"{leaf} (no checkout under {o.ReposRoot})");
                 continue;
             }
-            var (rc, _) = Update(new UpdateOptions(o.FixtureDir, repo, o.ReposRoot, o.CacheDir, o.MasterPegs, o.EstatePegs, o.Apply, Path.Combine(o.OutDir, leaf + ".update-plan.json"), UpdateDotNet: false));
-            if (rc != 0) { skipped.Add($"{leaf} (update exited {rc})"); continue; }
+            var run = UpdateCore(new UpdateOptions(o.FixtureDir, repo, o.ReposRoot, o.CacheDir, o.MasterPegs, o.EstatePegs, o.Apply, Path.Combine(o.OutDir, leaf + ".update-plan.json"), UpdateDotNet: false), engine);
+            if (run.Rc != 0)
+            {
+                skipped.Add(run.Rc == Apply.RefusalExit ? $"{leaf} (checkout not verified — {run.Why}; nothing written)" : $"{leaf} (update exited {run.Rc})");
+                continue;
+            }
             planned++;
             if (o.Apply) applied++;
+            else if (run.CheckoutVerified is false) advisory++;
             Console.Error.WriteLine($"all-max {leaf}: plan written" + (o.Apply ? " + applied" : ""));
         }
+        // the sweep without checkouts is an overview: every plan it wrote derives no edit until a checkout is verified
+        if (!o.Apply && advisory > 0)
+            Console.Error.WriteLine($"note: {advisory} repo(s) had no verified checkout — their plans are advisory (no edit is derived; each plan's notes say why)");
         return (0, planned, applied, skipped);
     }
 

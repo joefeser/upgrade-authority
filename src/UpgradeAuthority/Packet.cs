@@ -94,7 +94,8 @@ public static class Packet
 
     static List<string> ExpectedEvidence(Engine engine, Plan plan, PlanWave wave)
     {
-        var manifest = Apply.BuildManifest(engine, plan); // the same derivation apply uses — never a second truth
+        var manifest = Apply.BuildManifest(engine, plan); // the same derivation apply uses — never a second truth. A packet names
+        // no checkout, so nothing here is an edit: the wave's candidate sites ride as advisory, each with its reason (contract §26)
         var items = new List<string>
         {
             $"delta: {plan.Delta.PackageName} {plan.Delta.OldVersion}->{plan.Delta.NewVersion}", // PR9 r1: the target version is always evidenced, even for republish-only waves
@@ -105,7 +106,7 @@ public static class Packet
             if (mu?.Edits is { Count: > 0 })
                 foreach (var e in mu.Edits)
                     items.Add($"{unit.Repo}: {e.Path} {e.PackageId} {e.OldVersion}->{e.NewVersion} ({e.Kind})");
-            if (mu?.Note is { } mNote) items.Add($"{unit.Repo}: {mNote}");
+            if (mu?.Note is { } mNote) items.AddRange(PacketLines(unit.Repo, mNote));
             foreach (var note in unit.Notes ?? new List<string>()) items.Add($"{unit.Repo}: {note}");
             if (unit.PublicationStatus is { Count: > 0 })
                 foreach (var kv in unit.PublicationStatus) items.Add($"{unit.Repo}: publicationStatus {kv.Key}={kv.Value}");
@@ -113,6 +114,19 @@ public static class Packet
             if (mu is { Action: "external-request-await" }) items.Add($"{unit.Repo}: external-request-await");
         }
         return SortedSet(items.ToArray());
+    }
+
+    // A unit's note as packet lines, each within the contract's 1024 characters (common-defs stringSet). An
+    // advisory that names many candidate sites names them one line each — nothing is dropped to fit.
+    static IEnumerable<string> PacketLines(string repo, string note)
+    {
+        const int cap = 1024;
+        if (repo.Length + 2 + note.Length <= cap) { yield return $"{repo}: {note}"; yield break; }
+        const string sites = " | candidate sites: ";
+        var cut = note.IndexOf(sites, StringComparison.Ordinal);
+        if (cut < 0) { yield return $"{repo}: {note[..Math.Max(0, cap - repo.Length - 2)]}"; yield break; }
+        yield return $"{repo}: {note[..cut]}";
+        foreach (var site in note[(cut + sites.Length)..].Split("; ")) yield return $"{repo}: candidate site: {site}";
     }
 
     static List<string> StopConditions(Plan plan, PlanWave wave)

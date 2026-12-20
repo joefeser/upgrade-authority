@@ -18,35 +18,15 @@
       "units": [
         {
           "repo": "caseA",
-          "action": "edit",
-          "edits": [
-            {
-              "kind": "E1",
-              "path": "src/App.csproj",
-              "attribute": "Version",
-              "oldVersion": "12.0.3",
-              "newVersion": "13.0.3",
-              "line": 3,
-              "evidenceKind": "package-evidence.v0",
-              "packageId": "Newtonsoft.Json"
-            }
-          ]
+          "action": "no-edit-site",
+          "note": "advisory — no verified checkout for caseA, no edit is derived (no checkout was given — ua apply --repo <checkout> verifies the sites against it before any edit is derived) | candidate sites: src/App.csproj:3 12.0.3",
+        "edits": []
         },
         {
           "repo": "caseB",
-          "action": "edit",
-          "edits": [
-            {
-              "kind": "E1",
-              "path": "src/App.csproj",
-              "attribute": "Version",
-              "oldVersion": "12.0.3",
-              "newVersion": "13.0.3",
-              "line": 3,
-              "evidenceKind": "package-evidence.v0",
-              "packageId": "newtonsoft.json"
-            }
-          ]
+          "action": "no-edit-site",
+          "note": "advisory — no verified checkout for caseB, no edit is derived (no checkout was given — ua apply --repo <checkout> verifies the sites against it before any edit is derived) | candidate sites: src/App.csproj:3 12.0.3",
+        "edits": []
         }
     ]
     }

@@ -1,6 +1,6 @@
 # Features — the complete tour
 
-Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 263-case selftest — including real tracemap scan data for the tricky cases.
+Organized by the pipeline. Every behavior listed here is specified (see `docs/specs/`), implemented, and pinned by a deterministic golden corpus plus a 267-case selftest — including real tracemap scan data for the tricky cases.
 
 ## 0. Estate wrapper — `ua scan-estate`
 
@@ -101,13 +101,14 @@ Organized by the pipeline. Every behavior listed here is specified (see `docs/sp
 - **Transitive honesty** — a repo exposed only transitively has no direct edit site; the plan says so (`no-edit-site` with the reason) rather than inventing an edit.
 - **Evidence verification before any patch** — with `--repo`, each site must still match the checkout (package id + attribute + old version, in exactly one place in the evidence window; neighboring packages can never satisfy the selector). Stale or ambiguous evidence is a typed refusal. Output is `git apply`-compatible per-wave unified diffs, Windows CRLF-aware.
 - **The checkout is bound before it is read** (contract §24) — with `--repo`, the checkout must be the repository its `origin` names, at the revision the evidence was taken, with nothing an edit is decided from changed since. Then every file is read through one contained reader: a path from evidence that is not a normalized repository-relative path inside the checkout is refused unread, links are resolved from the root and the walk stops at the first that leaves, and a file that is missing or not the revision's comes back as a reason, never as text. A checkout that cannot be bound yields no edit — exit 6, the reason and every candidate site on stderr. A tree exported without Git binds through a `.ua-snapshot.json` descriptor.
+- **One rule for every consumer of edit derivation** (contract §26) — `ua apply`, `ua update`, `ua push` and `ua export-packet` decide what a site is the same way: a site is an edit only when a checkout verified for its repository at the evidence revision establishes it. Without a verified checkout nothing is an edit; the candidate sites are named as advisory, with the reason there is no checkout — in a bare `ua apply` manifest, in a dry-run push report, in a sweep planned without checkouts, and in a task packet. `ua update --apply` binds the checkout, derives from it, and binds it again before the first write. `ua push` derives from the base branch's commit itself, read through git, so a dry-run derives exactly what execution commits.
 
 ## 6. Push — `ua push` (execution)
 
 **What it does:** executes verified patches as real git work. **Never merges; never force-updates.**
 
 - **Branch per wave** — `ua/wave-N/{pkg}-{old}-to-{new}`, cut from an explicit `--base` (never guessed).
-- **Verification against the tree being committed** — a temporary worktree of the base branch hosts verification + patch + commit; a clean working tree on a different branch can never slip unverified bytes in. Your checkout never switches branches.
+- **Verification against the tree being committed** — the edits are derived from the base branch's commit, bound to the repository its origin names at the revision the evidence was taken (contract §26): a base at another revision refuses before any branch exists, and a dry-run derives exactly what execution commits. A temporary worktree of the base branch — bound again before it is read — hosts verification + patch + commit; a clean working tree on a different branch can never slip unverified bytes in. Your checkout never switches branches.
 - **Gates ride the commit** — every commit body carries `wave-status`, `condition`/`blocked-on` when gated, and the prerequisites verbatim; a cherry-picked gated commit can never look ready.
 - **Staged set is the patch's own files** — `ua push` stages exactly the verified edit sites (never `-a`) and commits normally (hooks run). A pre-commit hook can still alter the commit (`git add` of new files, mutation of staged files) — hooks are NOT bypassed or validated today; treat untrusted hooks as you would in any workflow and verify results in CI.
 - **Rollback strictly pre-commit** — any failure before the commit lands removes the branch and worktree (repo exactly as found); after a commit succeeds, the commit stands and the report says which later step failed.

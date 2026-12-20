@@ -397,6 +397,95 @@ Verdicts:
   outside the checkout`: the evidence names a file outside the repository. Nothing was read. Do
   not edit on it; report it to the scanner side.
 
+## ONE RULE FOR EDITS — no verified checkout, no edit (2026-12-20)
+
+`ua apply`, `ua update`, `ua push` and `ua export-packet` now decide what a site is the same way
+(docs/contracts/ua-dependency-graph-v0.md §26). A site is an edit only when a checkout verified for
+its repository at the evidence revision establishes it. Without one nothing is an edit: the
+candidate sites are named as advisory, with the reason there is no checkout. This closes the gap
+where `ua apply --repo` refused a site that bare `ua apply` listed as an edit and `ua update
+--apply` rewrote.
+
+What follows from it, in three lines:
+- A plan, a manifest or a dry-run written without a checkout is an overview: statuses and ceilings
+  are real, `edits` is empty, and every candidate site is in a note.
+- `ua update --apply` writes only into a clone at the revision the evidence names, with nothing
+  an edit is decided from changed. After it writes, the checkout is no longer that: commit, then
+  rescan, before the next sweep.
+- `ua push` reads the base branch's commit, not your working tree. A dry-run derives exactly what
+  execution commits.
+
+READ BACK TO THE AGENT: the exit code and the lines a command prints — never package or
+repository names beyond what the operator typed.
+
+```powershell
+$ua = "C:\ua\UpgradeAuthority.dll"; $fx = "C:\ua-estate\fixture"; $repos = "C:\repos"; $cache = "C:\ua-estate\compat-cache"
+
+# 0) no checkout is verified — a manifest and a sweep plan name the candidate sites; neither is an edit
+dotnet $ua apply $fx --out C:\ua-estate\apply\plan
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\apply\plan\apply.v1.json -Raw | ConvertFrom-Json).waves.units | ForEach-Object { "$($_.repo) | $($_.action) | $(@($_.edits).Count) edit(s) | $($_.note)" }
+dotnet $ua update $fx --repo svc --repos-root C:\no-such-root --cache $cache --out C:\ua-estate\update-plan.json
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\update-plan.json -Raw | ConvertFrom-Json).packages | ForEach-Object { "$($_.packageName) | $($_.status) | $(@($_.edits).Count) edit(s) | $($_.note)" }
+
+# 1) the checkout verifies (the three things binding needs are in THE CHECKOUT section above): the same sites are edits, for every consumer
+git -C C:\repos\svc status --porcelain --untracked-files=all
+dotnet $ua apply $fx --repo C:\repos\svc --out C:\ua-estate\apply\svc
+"exit: $LASTEXITCODE"
+dotnet $ua update $fx --repo svc --repos-root $repos --cache $cache --out C:\ua-estate\update-plan.json
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\update-plan.json -Raw | ConvertFrom-Json).packages | ForEach-Object { "$($_.packageName) | $($_.status) | $(@($_.edits).Count) edit(s) | $($_.note)" }
+dotnet $ua push $fx --repo C:\repos\svc --base main --dry-run --out C:\ua-estate\push\dry
+"exit: $LASTEXITCODE"
+(Get-Content C:\ua-estate\push\dry\push.v1.json -Raw | ConvertFrom-Json).waves | ForEach-Object { "wave $($_.index): $($_.edits) edit(s)" }
+
+# 2) execution: push commits on a wave branch and leaves your checkout alone; the sweep writes in the checkout
+dotnet $ua push $fx --repo C:\repos\svc --base main --out C:\ua-estate\push\local
+"exit: $LASTEXITCODE"
+git -C C:\repos\svc for-each-ref --format='%(refname:short)' refs/heads/ua
+dotnet $ua update $fx --repo svc --repos-root $repos --cache $cache --apply --out C:\ua-estate\update-applied.json
+"exit: $LASTEXITCODE"
+git -C C:\repos\svc status --porcelain --untracked-files=all
+(Get-Content C:\ua-estate\update-applied.json -Raw | ConvertFrom-Json).packages | ForEach-Object { "$($_.packageName) | $(@($_.edits | Where-Object applied).Count) written" }
+
+# 3) the checkout is no longer the verified one — nothing more is written until it is committed and rescanned
+dotnet $ua update $fx --repo svc --repos-root $repos --cache $cache --apply
+"exit: $LASTEXITCODE"
+```
+
+Verdicts:
+- Step 0, both commands exit 0. The manifest's unit reads `no-edit-site | 0 edit(s)` and its note
+  starts `advisory — no verified checkout for svc, no edit is derived (no checkout was given —`
+  and lists `candidate sites:`. The plan's package rows keep their status and allowedMax, show
+  `0 edit(s)`, and the note says `no checkout under --repos-root`. This is an overview, not a dry-run of
+  an edit: nothing in it will be written.
+- Step 1 prints nothing from `git status` (the checkout is clean), and the three commands exit 0
+  with the same count of edits — the apply summary line, the plan's `2 edit(s)` row, the dry-run's
+  `wave 1: 2 edit(s)`.
+- `error: checkout not verified — the checkout is at <a>; the evidence was taken at <b>`: the
+  checkout moved since the scan. Check out `<b>`, or rescan.
+- `error: checkout not verified — the working tree differs from HEAD where an edit is decided
+  (<file>, …)`: commit or stash the files named.
+- `error: checkout not verified — '<base>' is at <a>; the evidence was taken at <b>` (push): the
+  base branch moved past the scan. Point `--base` at the scanned revision's branch, or rescan.
+- `error: checkout not verified — the checkout is a verified snapshot — immutable…` (sweep): an
+  exported tree. `--apply` writes in a clone; a snapshot can only be planned against.
+- `error: the checkout changed since it was verified — …; nothing was written`: a file changed
+  between the sweep's decision and its write. Run it again on a quiet checkout.
+- `refused, not edited: <site> <version> — <reason>` in a plan's note: the checkout is verified
+  and does not hold the site as the evidence states it. Rescan; do not edit on the scan's word.
+  `not edited: <site> — superseded for <project> by <site>`: another site of the project is the
+  one its resolution goes through; no action.
+- Step 2: push exits 0 and `for-each-ref` lists one `ua/wave-N/…` branch; your checkout's own
+  files are untouched. The sweep then exits 0, `git status` lists the files it wrote (` M`), and
+  the summary says how many were written per package (`Contoso.Core | 2 written`).
+- Step 3 exits 6 with `checkout not verified — the working tree differs from HEAD where an edit
+  is decided (…)`. Expected: the sweep has run. Commit, rescan, and the next sweep binds again.
+  Nothing was written a second time.
+- `working tree is dirty — commit or stash first` (push, exit 7) means the same thing for push:
+  push never mixes with uncommitted changes.
+
 ## The estate scan loop
 
 docs/RUNBOOK.md (Part 1: scan → census → registry; Part 2: delta → plan → report →

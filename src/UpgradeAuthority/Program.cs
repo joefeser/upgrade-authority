@@ -420,6 +420,15 @@ public static class Program
     }
 
 
+    // what a run printed on stderr — asserted where a reader's own account of what it refused is the point
+    static string StderrOf(Action body)
+    {
+        var prior = Console.Error; var sw = new StringWriter();
+        try { Console.SetError(sw); body(); }
+        finally { Console.SetError(prior); }
+        return sw.ToString();
+    }
+
     static void ForceDelete(string dir)
     {
         if (!Directory.Exists(dir)) return;
@@ -541,7 +550,9 @@ public static class Program
         return Path.Combine(dir.FullName, marker);
     }
 
-    internal static Engine LoadEngine(string fixtureDir)
+    // `sidecarsRequired: false` is ua update's reading: the per-repository sweep decides from the package rows,
+    // so a fixture that carries only them still loads — the producer and ownership files are read when present.
+    internal static Engine LoadEngine(string fixtureDir, bool sidecarsRequired = true)
     {
         T Load<T>(string name) where T : class
         {
@@ -550,8 +561,8 @@ public static class Program
             try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? throw new UaException($"unparseable input: {path}"); }
             catch (JsonException ex) { throw new UaException($"malformed input {name}: {ex.Message}"); }
         }
-        var pe = Load<ProducerEvidence>("producer-evidence.v0.json");
-        var ow = Load<OwnershipFile>("ownership.v0.json");
+        var pe = !sidecarsRequired && !File.Exists(Path.Combine(fixtureDir, "input", "producer-evidence.v0.json")) ? new ProducerEvidence() : Load<ProducerEvidence>("producer-evidence.v0.json");
+        var ow = !sidecarsRequired && !File.Exists(Path.Combine(fixtureDir, "input", "ownership.v0.json")) ? new OwnershipFile() : Load<OwnershipFile>("ownership.v0.json");
         var px = Load<PackageEvidence>("package-evidence.v0.json");
         // delta.json is OPTIONAL (estate-first flow): registry/drift/audit never read it — only the
         // campaign commands do, and they refuse with instructions when it's absent
@@ -1208,6 +1219,49 @@ public static class Program
             Push.Git(dir, "branch -m main", out _, out _);
             return dir;
         }
+        // A fixture whose evidence states the commit a checkout is at — what binding requires
+        // (docs/contracts/ua-dependency-graph-v0.md §24): a copy of `fixtureDir` whose package rows carry
+        // `repoDir`'s HEAD, with the checkout's origin naming their repository. Committed fixtures state a
+        // revision no checkout can be at. `rename`: the evidence's name for the repository, when the
+        // checkout's origin names it differently (every input file; exact string values only).
+        string Stating(string fixtureDir, string repoDir, (string From, string To)? rename = null)
+        {
+            Push.Git(repoDir, "rev-parse HEAD", out var head, out _);
+            var dir = Path.Combine(Path.GetTempPath(), "ua-stating-" + Guid.NewGuid().ToString("N")[..8]);
+            CopyDir(fixtureDir, dir);
+            var input = Path.Combine(dir, "input");
+            foreach (var file in Directory.GetFiles(input).Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+            {
+                var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file));
+                if (node is null) continue;
+                void Walk(System.Text.Json.Nodes.JsonNode? n)
+                {
+                    switch (n)
+                    {
+                        case System.Text.Json.Nodes.JsonObject o:
+                            foreach (var key in o.Select(kv => kv.Key).ToList())
+                            {
+                                if (rename is { } r && o[key] is System.Text.Json.Nodes.JsonValue val && val.TryGetValue<string>(out var text0) && text0 == r.From) o[key] = r.To;
+                                else Walk(o[key]);
+                            }
+                            break;
+                        case System.Text.Json.Nodes.JsonArray a: foreach (var x in a) Walk(x); break;
+                    }
+                }
+                Walk(node);
+                if (Path.GetFileName(file) == "package-evidence.v0.json" && node["facts"] is System.Text.Json.Nodes.JsonArray facts)
+                    foreach (var f in facts) f!["commitSha"] = head.Trim();
+                File.WriteAllText(file, node.ToJsonString());
+            }
+            Push.Git(repoDir, "remote get-url origin", out var origin0, out _);
+            if (origin0.Trim().Length == 0)
+            {
+                var repos = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(input, "package-evidence.v0.json")))!["facts"]!.AsArray().Select(f => f!["repo"]!.GetValue<string>()).Distinct().ToList();
+                var name = repos.Count == 1 ? repos[0] : Path.GetFileName(repoDir);
+                Push.Git(repoDir, $"remote add origin \"{Path.Combine(Path.GetTempPath(), "ua-origin-" + Guid.NewGuid().ToString("N")[..8], name)}\"", out _, out _);
+            }
+            return dir;
+        }
         try
         {
             // dry-run golden (fixture-only, no git, no checkout)
@@ -1220,8 +1274,9 @@ public static class Program
 
             // local execution: branch + gated commit + clean tree + waves[] golden + observed sha
             var repo1 = ScratchRepo("local");
+            var fx1 = Stating(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo1); // the evidence states the commit the clone is at
             var out1 = Path.Combine(Path.GetTempPath(), "ua-pl-" + Guid.NewGuid().ToString("N")[..8]);
-            if (Push.Run(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo1, "main", out1, false, false) != 0) throw new Exception("local push exited nonzero");
+            if (Push.Run(fx1, repo1, "main", out1, false, false) != 0) throw new Exception("local push exited nonzero");
             Push.Git(repo1, "rev-parse --verify ua/wave-1/Contoso.Core-1.0.0-to-1.1.0", out var sha1, out _);
             if (sha1.Trim().Length != 40) throw new Exception("branch missing");
             Push.Git(repo1, "log --format=%s -1 ua/wave-1/Contoso.Core-1.0.0-to-1.1.0", out var subj1, out _);
@@ -1237,7 +1292,7 @@ public static class Program
             Console.WriteLine("ok   push-local-F13 (branch+commit+gates, clean tree, sha observed)"); pass++;
             // idempotency-by-refusal: re-run refuses, mutates nothing
             Push.Git(repo1, "for-each-ref", out var refsBefore, out _);
-            if (Push.Run(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo1, "main", out1, false, false) != 7) throw new Exception("re-run must refuse exit 7");
+            if (Push.Run(fx1, repo1, "main", out1, false, false) != 7) throw new Exception("re-run must refuse exit 7");
             Push.Git(repo1, "for-each-ref", out var refsAfter, out _);
             if (refsBefore != refsAfter) throw new Exception("refusing re-run mutated refs");
             Console.WriteLine("ok   push-idempotency (re-run refuses, nothing force-updated)"); pass++;
@@ -1269,7 +1324,7 @@ public static class Program
             {
                 var repo = GateScratch(name);
                 var og = Path.Combine(Path.GetTempPath(), "ua-pg-" + Guid.NewGuid().ToString("N")[..8]);
-                if (Push.Run(Path.Combine(fixturesRoot, name), repo, "main", og, false, false) != 0) throw new Exception($"{name}: push exited nonzero");
+                if (Push.Run(Stating(Path.Combine(fixturesRoot, name), repo), repo, "main", og, false, false) != 0) throw new Exception($"{name}: push exited nonzero");
                 Push.Git(repo, "log --format=%b -1 ua/wave-2/Bogus.Pin-1.0.0-to-2.0.0", out var body, out _);
                 foreach (var line in want)
                     if (!body.Contains(line)) throw new Exception($"{name}: commit body missing '{line}'");
@@ -1305,20 +1360,21 @@ public static class Program
                 { /* Git for Windows runs hooks via its bundled sh without the exec bit */ }
                 else File.SetUnixFileMode(hookPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             var o3 = Path.Combine(Path.GetTempPath(), "ua-pr3-" + Guid.NewGuid().ToString("N")[..8]);
-            if (Push.Run(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo3, "main", o3, false, false) != 7) throw new Exception("hook failure must refuse exit 7");
+            if (Push.Run(Stating(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo3), repo3, "main", o3, false, false) != 7) throw new Exception("hook failure must refuse exit 7");
             Push.Git(repo3, "rev-parse --verify ua/wave-1/Contoso.Core-1.0.0-to-1.1.0", out var gone, out _);
             if (gone.Trim().Length > 0) throw new Exception("branch survived a failed commit — rollback broken");
             Console.WriteLine("ok   push-rollback-on-hook-failure (branch absent)"); pass++;
             ForceDelete(repo3); if (Directory.Exists(o3)) Directory.Delete(o3, true);
 
-            // base drift: base pin no longer matches evidence -> verification refusal even though the working tree is clean
+            // base drift: the base branch's tree no longer carries the version the evidence states -> the site
+            // verifier refuses, even though the tree is bound and the working tree is clean
             var repo4 = ScratchRepo("drift");
             File.WriteAllText(Path.Combine(repo4, "Directory.Packages.props"),
                 File.ReadAllText(Path.Combine(repo4, "Directory.Packages.props")).Replace("Version=\"1.0.0\"", "Version=\"9.9.9\""));
             Push.Git(repo4, "add -A", out _, out _);
             Push.Git(repo4, "-c user.email=ua@test -c user.name=ua commit -qm drift", out _, out _);
             var o4 = Path.Combine(Path.GetTempPath(), "ua-pr4-" + Guid.NewGuid().ToString("N")[..8]);
-            if (Push.Run(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo4, "main", o4, false, false) != 6) throw new Exception("base drift must refuse via apply verification (exit 6)");
+            if (Push.Run(Stating(Path.Combine(fixturesRoot, "F13-apply-cpm-override"), repo4), repo4, "main", o4, false, false) != 6) throw new Exception("base drift must refuse via apply verification (exit 6)");
             Console.WriteLine("ok   push-refusal-base-drift (verification targets the base tree)"); pass++;
             ForceDelete(repo4); if (Directory.Exists(o4)) Directory.Delete(o4, true);
         }
@@ -1456,7 +1512,7 @@ public static class Program
             {
                 var ctx = await listener.GetContextAsync();
                 var ok = ctx.Request.HttpMethod == "POST"
-                    && ctx.Request.Url!.AbsolutePath == "/repos/joefeser/glm-stub/pulls"
+                    && ctx.Request.Url!.AbsolutePath == "/repos/joefeser/glm-stub/pulls" // owner/repo as the origin below names them
                     && (ctx.Request.Headers["Authorization"] ?? "").StartsWith("Bearer ");
                 var resp = ctx.Response;
                 if (!ok) { resp.StatusCode = 400; resp.Close(); return; } // a bad request must FAIL the test, never pass
@@ -1488,7 +1544,8 @@ public static class Program
             var savedApi = Environment.GetEnvironmentVariable("GITHUB_API_URL");
             Environment.SetEnvironmentVariable("GITHUB_TOKEN", "stub-token");
             Environment.SetEnvironmentVariable("GITHUB_API_URL", null);
-            var rcGhe = Push.Run(Path.Combine(fixturesRoot, "F14-gated-apply-conditional"), stubRepo, "main", gheOut, false, true, $"http://127.0.0.1:{port}");
+            // binding: the evidence states the commit the repository is at, and names the repository its origin names
+            var rcGhe = Push.Run(Stating(Path.Combine(fixturesRoot, "F14-gated-apply-conditional"), stubRepo, ("R1", "glm-stub")), stubRepo, "main", gheOut, false, true, $"http://127.0.0.1:{port}");
             Environment.SetEnvironmentVariable("GITHUB_TOKEN", savedTok);
             if (savedApi is not null) Environment.SetEnvironmentVariable("GITHUB_API_URL", savedApi);
             var stubHit = File.ReadAllText(Path.Combine(gheOut, "push.v1.json")).Contains("stub-pr");
@@ -3429,9 +3486,21 @@ public static class Program
                 .Where(u => u.TryGetProperty("edits", out _))
                 .SelectMany(u => u.GetProperty("edits").EnumerateArray())
                 .Select(e => (e.GetProperty("path").GetString(), e.TryGetProperty("packageId", out var pid) ? pid.GetString() : null)).ToList();
-            if (!editIds.Contains(("src/App.csproj", "Newtonsoft.Json")) || !editIds.Contains(("src/App.csproj", "newtonsoft.json")))
-                throw new Exception("each edit must carry its own evidenced spelling: " + string.Join("|", editIds));
-            Console.WriteLine("ok   pkgcase-golden (F-case: both affected, own spellings emitted, Serilog untouched)"); pass++;
+            // no checkout was given: nothing is an edit. Each repository's site is named as advisory, and the
+            // site's own evidenced spelling rides the edit a verified checkout derives (acceptance 2, below)
+            var bareUnits = applyDoc.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).ToList();
+            if (editIds.Count != 0 || bareUnits.Any(u => u.GetProperty("action").GetString() == "edit"))
+                throw new Exception("a checkout-less manifest must derive no edit: " + string.Join("|", editIds));
+            foreach (var (repo, spelling) in new[] { ("caseA", "Newtonsoft.Json"), ("caseB", "newtonsoft.json") })
+            {
+                var unitsOf = bareUnits.Where(u => u.GetProperty("repo").GetString() == repo).ToList();
+                if (unitsOf.Count != 1) throw new Exception($"exactly one unit for {repo} (got {unitsOf.Count})");
+                var unit = unitsOf[0];
+                var note = unit.TryGetProperty("note", out var n) ? n.GetString() ?? "" : "";
+                if (unit.GetProperty("action").GetString() != "no-edit-site" || !note.Contains("advisory — no verified checkout for " + repo, StringComparison.Ordinal) || !note.Contains("candidate sites: src/App.csproj:3 12.0.3", StringComparison.Ordinal))
+                    throw new Exception($"{repo}: the site must be named as advisory (got {unit})");
+            }
+            Console.WriteLine("ok   pkgcase-golden (F-case: both affected, advisory without a checkout, Serilog untouched)"); pass++;
         }
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL pkgcase-golden: {ex.Message}"); }
 
@@ -3668,6 +3737,7 @@ public static class Program
             var covArr9 = px9["scanCoverage"]!.AsArray();
             for (int i = covArr9.Count - 1; i >= 0; i--) if (covArr9[i]!["repo"]!.GetValue<string>() == "caseB") covArr9.RemoveAt(i);
             File.WriteAllText(Path.Combine(scoped9, "input", "package-evidence.v0.json"), px9.ToJsonString());
+            scoped9 = Stating(scoped9, repo9); // the evidence states the commit the clone is at, and its origin names caseA
             var out9 = Path.Combine(Path.GetTempPath(), "ua-pc21k-" + Guid.NewGuid().ToString("N")[..8]);
             if (Push.Run(scoped9, repo9, "main", out9, false, false) != 0) throw new Exception("first push must succeed");
             var d9 = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(scoped9, "input", "delta.json")))!;
@@ -3743,7 +3813,12 @@ public static class Program
                     f0.DeepClone(),
                     System.Text.Json.Nodes.JsonNode.Parse("{\"repo\":\"caseA\",\"packageId\":\"newtonsoft.json\",\"declaredConstraint\":\"12.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"projects\":[],\"commitSha\":\"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c01\",\"path\":\"src/App.csproj\"}")!); // exact pin, NO line — at the revision of the row beside it
                 File.WriteAllText(Path.Combine(sV, "input", "package-evidence.v0.json"), pxV.ToJsonString());
-                var mV = Apply.BuildManifest(LoadEngine(sV), LoadEngine(sV).BuildPlan());
+                // edits are derived against a checkout bound to the evidence: here an immutable tree at its revision
+                var eV = LoadEngine(sV);
+                var dirV = Path.Combine(Path.GetTempPath(), "ua-pc21-v-src-" + Guid.NewGuid().ToString("N")[..8]);
+                CopyDir(Path.Combine(fixturesRoot, "..", "testdata-ingest", "tracemap-rich", "sources", "caseA"), dirV);
+                BindSnapshot(dirV, sV, "caseA");
+                var mV = Apply.BuildManifest(eV, eV.BuildPlan(), CheckoutBinding.Bind(dirV, eV.RepoOfOrigin, eV.RepoNamed, r => eV.EvidenceRevision(r)).Checkout ?? throw new Exception("the snapshot did not bind"));
                 var unitV = mV.Waves.SelectMany(w2 => w2.Units).Single(u2 => u2.Repo == "caseA");
                 if (unitV.Edits is not { Count: 1 } || unitV.Edits[0].PackageId != "Newtonsoft.Json")
                     throw new Exception("the located stale pin still edits");
@@ -3762,7 +3837,7 @@ public static class Program
                 var unitW = mW.Waves.SelectMany(w2 => w2.Units).Single();
                 if (unitW.Note is null || !unitW.Note.Contains("no evidenced location") || unitW.Note.Contains("ranged-or-prerelease"))
                     throw new Exception("an unlocated exact pin must be diagnosed as a location gap: " + unitW.Note);
-                Directory.Delete(sV, true); Directory.Delete(sW, true);
+                Directory.Delete(sV, true); Directory.Delete(sW, true); if (Directory.Exists(dirV)) Directory.Delete(dirV, true);
             }
             Console.WriteLine("ok   pkgcase-n4-honesty (satisfied pin + redacted variant ⇒ N3, never a hidden site; unlocated exact ⇒ location gap)"); pass++;
         }
@@ -4633,8 +4708,18 @@ public static class Program
                 "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Contoso.Tracking\" Version=\"4.19.0\" />\n    <PackageReference Include=\"UASamples.Component\" Version=\"13.0.1\" />\n  </ItemGroup>\n</Project>\n");
             File.WriteAllText(Path.Combine(repoB, "Directory.Packages.props"),
                 "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"UASamples.Component\" Version=\"15.0.3\" />\n  </ItemGroup>\n</Project>\n");
+            // ua update binds a checkout before it derives an edit: repo-a is a git repository at a commit, its
+            // origin names it, and its rows state that commit. (repo-b is only ever planned or refused.)
+            Push.Git(repoA, "init -q .", out _, out _);
+            Push.Git(repoA, "config user.email ua@test", out _, out _);
+            Push.Git(repoA, "config user.name ua-selftest", out _, out _);
+            Push.Git(repoA, "add -A", out _, out _);
+            Push.Git(repoA, "-c user.email=ua@test -c user.name=ua commit -qm base", out _, out _);
+            Push.Git(repoA, $"remote add origin \"{Path.Combine(root, "remotes", "repo-a")}\"", out _, out _);
+            Push.Git(repoA, "rev-parse HEAD", out var headA, out _);
+            string Ev(string json) => json.Replace("\"commitSha\":\"x\"", $"\"commitSha\":\"{headA.Trim()}\"", StringComparison.Ordinal); // the rows state the commit repo-a is at
             File.WriteAllText(Path.Combine(fixture2, "input", "package-evidence.v0.json"),
-                "{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[ {\"repo\":\"repo-a\",\"packageId\":\"Contoso.Tracking\",\"declaredConstraint\":\"4.19.0\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":6,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-a\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":7,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-a\",\"packageId\":\"Contoso.Json\",\"declaredConstraint\":\"11.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":8,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-b\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Directory.Packages.props\",\"tfm\":\"net10.0\",\"line\":3,\"path\":\"Directory.Packages.props\",\"projects\":[],\"commitSha\":\"x\"}]}");
+                Ev("{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[ {\"repo\":\"repo-a\",\"packageId\":\"Contoso.Tracking\",\"declaredConstraint\":\"4.19.0\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":6,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-a\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":7,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-a\",\"packageId\":\"Contoso.Json\",\"declaredConstraint\":\"11.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":8,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-b\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Directory.Packages.props\",\"tfm\":\"net10.0\",\"line\":3,\"path\":\"Directory.Packages.props\",\"projects\":[],\"commitSha\":\"x\"}]}"));
             // the caches: Component (13.0.2 net8-only / 15.0.4 net10-only — the per-TFM split),
             // Tracking (4.19.2 netstandard2.0 probed; feed list carries 4.25.0), none for Contoso.Json
             Program.WriteArtifactFile(CompatCache.CachePath(cacheDir2, "UASamples.Component"), JsonSerializer.Serialize(new CompatCacheFile
@@ -4679,9 +4764,9 @@ public static class Program
             // group comes only from this file.
             File.WriteAllText(Path.Combine(fixture2, "input", "lockfile-rows.v2.json"),
                 "{\"schemaVersion\":\"lockfile-rows.v2\",\"repos\":["
-                + "{\"repo\":\"repo-a\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"13.0.1\",\"tfm\":\"net8.0\"}]},"
-                + "{\"repo\":\"repo-b\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"15.0.3\",\"tfm\":\"net10.0\"}]},"
-                + "{\"repo\":\"repo-c\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"13.0.1\",\"tfm\":\"net9.0\"}]}]}");
+                + "{\"repo\":\"repo-a\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"13.0.1\",\"lockfile\":\"packages.lock.json\",\"tfm\":\"net8.0\"}]},"
+                + "{\"repo\":\"repo-b\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"15.0.3\",\"lockfile\":\"packages.lock.json\",\"tfm\":\"net10.0\"}]},"
+                + "{\"repo\":\"repo-c\",\"rows\":[{\"packageId\":\"UASamples.Component\",\"type\":\"direct\",\"version\":\"13.0.1\",\"lockfile\":\"packages.lock.json\",\"tfm\":\"net9.0\"}]}]}");
             var pegsMaster2 = Path.Combine(root, "pegs-master.json");
             File.WriteAllText(pegsMaster2, "{\"schemaVersion\":\"pegs.v0\",\"pegs\":[{\"packageName\":\"Contoso.Tracking\",\"kind\":\"maxExclusive\",\"version\":\"4.20.0\",\"note\":\"no telemetry\"}]}");
 
@@ -4748,15 +4833,17 @@ public static class Program
                 throw new Exception($"a pin above the computed ceiling must be pin-above-ceiling, never a downgrade (got {compB.GetProperty("status").GetString()})");
             if (compB.GetProperty("edits").EnumerateArray().Any()) throw new Exception("pin-above-ceiling must produce no edits");
 
-            // 4b) STALE: the evidence plans an edit but the FILE moved since the scan — the
-            // apply-time re-check must refuse, never overwrite (the apply law)
+            // 4b) STALE: the FILE moved since the scan. A checkout is bound before an edit is derived and
+            // bound again before anything is written, so a file that differs from the verified state
+            // refuses execution by name — never overwrite (the apply law)
             File.WriteAllText(Path.Combine(repoB, "Directory.Packages.props"),
                 "<Project>\n  <ItemGroup>\n    <PackageVersion Include=\"UASamples.Component\" Version=\"15.0.9\" />\n  </ItemGroup>\n</Project>\n");
-            var (rcStale, planS) = Upgrade.Update(new Upgrade.UpdateOptions(fixture2, "repo-b", reposRoot, cacheDir2, null, null, Apply: true, OutPath: null, UpdateDotNet: false));
-            if (rcStale != 0) throw new Exception("a refused edit must not fail the run (the refusal is IN the report)");
-            var staleEdit = JsonSerializer.Deserialize<JsonElement>(planS!).GetProperty("packages").EnumerateArray().Single().GetProperty("edits").EnumerateArray().Single();
-            if (staleEdit.GetProperty("applied").GetBoolean() || !staleEdit.GetProperty("refusal").GetString()!.Contains("stale evidence"))
-                throw new Exception("a moved file must refuse as stale evidence, never overwrite");
+            var movedB = File.ReadAllText(Path.Combine(repoB, "Directory.Packages.props"));
+            var (rcStale, planS) = (0, null as string);
+            var errStale = StderrOf(() => { (rcStale, planS) = Upgrade.Update(new Upgrade.UpdateOptions(fixture2, "repo-b", reposRoot, cacheDir2, null, null, Apply: true, OutPath: null, UpdateDotNet: false)); });
+            if (rcStale != Apply.RefusalExit || planS is not null || !errStale.Contains("checkout not verified", StringComparison.Ordinal))
+                throw new Exception($"a checkout whose file moved must refuse execution by name (got {rcStale}: {errStale.Trim()})");
+            if (File.ReadAllText(Path.Combine(repoB, "Directory.Packages.props")) != movedB) throw new Exception("a refused execution must never overwrite");
 
             // 5) CURRENT: bring repo-b's pin to the ceiling — status flips to current, zero edits
             File.WriteAllText(Path.Combine(fixture2, "input", "package-evidence.v0.json"),
@@ -4767,7 +4854,7 @@ public static class Program
 
             // 6) the estate VIEW: TFM groups, potential vs allowed, license shift flagged
             File.WriteAllText(Path.Combine(fixture2, "input", "package-evidence.v0.json"),
-                "{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[ {\"repo\":\"repo-a\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":7,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-b\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Directory.Packages.props\",\"tfm\":\"net10.0\",\"line\":3,\"path\":\"Directory.Packages.props\",\"projects\":[],\"commitSha\":\"x\"}]}");
+                Ev("{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[ {\"repo\":\"repo-a\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":7,\"path\":\"App.csproj\",\"projects\":[],\"commitSha\":\"x\"}, {\"repo\":\"repo-b\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Directory.Packages.props\",\"tfm\":\"net10.0\",\"line\":3,\"path\":\"Directory.Packages.props\",\"projects\":[],\"commitSha\":\"x\"}]}"));
             // repo-c: the fact carries NO tfm — its group must come from the lockfile channel
             var factsNow = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(fixture2, "input", "package-evidence.v0.json")));
             var factList = new List<string>();
@@ -5203,6 +5290,21 @@ public static class Program
                 lines.Add("  </ItemGroup>"); lines.Add("</Project>"); lines.Add("");
                 File.WriteAllText(Path.Combine(dir, leaf + ".csproj"), string.Join("\n", lines));
             }
+            // each checkout is a git repository at a commit, its origin names it, and its rows state that commit:
+            // ua update binds a checkout before it derives an edit, and binds it again before it writes
+            var amHead = new Dictionary<string, string>();
+            foreach (var (leaf, _) in new[] { ("am-api", Array.Empty<string>()), ("am-consumer1", Array.Empty<string>()), ("am-consumer2", Array.Empty<string>()) })
+            {
+                var dir = Path.Combine(amRepos, leaf);
+                Push.Git(dir, "init -q .", out _, out _);
+                Push.Git(dir, "config user.email ua@test", out _, out _);
+                Push.Git(dir, "config user.name ua-selftest", out _, out _);
+                Push.Git(dir, "add -A", out _, out _);
+                Push.Git(dir, "-c user.email=ua@test -c user.name=ua commit -qm base", out _, out _);
+                Push.Git(dir, $"remote add origin \"{Path.Combine(root, "am-remotes", leaf)}\"", out _, out _);
+                Push.Git(dir, "rev-parse HEAD", out var amSha, out _);
+                amHead[leaf] = amSha.Trim();
+            }
             var amFacts = new List<string>
             {
                 "{\"repo\":\"am-api\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"15.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net11.0\",\"line\":3,\"path\":\"am-api.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
@@ -5210,6 +5312,9 @@ public static class Program
                 "{\"repo\":\"am-consumer1\",\"packageId\":\"Contoso.Json\",\"declaredConstraint\":\"11.0.2\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":5,\"path\":\"am-consumer1.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
                 "{\"repo\":\"am-consumer2\",\"packageId\":\"UASamples.Component\",\"declaredConstraint\":\"13.0.1\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":4,\"path\":\"am-consumer2.csproj\",\"projects\":[],\"commitSha\":\"x\"}",
             };
+            for (var i = 0; i < amFacts.Count; i++) // each repository's rows state the commit its checkout is at
+                foreach (var (leaf, sha) in amHead)
+                    if (amFacts[i].Contains($"\"repo\":\"{leaf}\",", StringComparison.Ordinal)) amFacts[i] = amFacts[i].Replace("\"commitSha\":\"x\"", $"\"commitSha\":\"{sha}\"", StringComparison.Ordinal);
             File.WriteAllText(Path.Combine(amFixture, "input", "package-evidence.v0.json"),
                 "{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[" + string.Join(",", amFacts) + "]}");
             File.WriteAllText(Path.Combine(amFixture, "input", "repo-frameworks.v0.json"),
@@ -5586,16 +5691,20 @@ public static class Program
             FileHas("unknown", "src/App.csproj", "Include=\"Contoso.Modern\" Version=\"13.0.1\"");
             FileHas("pins48", "src/Pins.csproj", "Include=\"Contoso.Newer\" Version=\"1.0.0\"");
             FileHas("pins48", "src/Pins.csproj", "Include=\"Contoso.Legacy\" Version=\"2.0.0\"");
-            // a SECOND apply is a no-op at the file level: the evidence snapshot still names the old pins, so every
-            // already-applied edit is refused as stale evidence (a fresh ingest is the operator's next sweep), and an
-            // unsupported package never gains an edit
-            var snapshot = Directory.GetFiles(estate.Repos, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
-            _ = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(estate.Fixture, estate.Repos, estate.Cache, estate.PegsExclusion, null, Apply: true, outDir));
+            // a SECOND apply writes nothing. A checkout the first sweep wrote into is no longer the verified one
+            // — it differs from the commit its evidence names — so the sweep receipts each of the seven and
+            // leaves every file as the first sweep wrote it. (Commit, then rescan, before the next sweep.) The two
+            // checkouts no edit touched still verify.
+            var snapshot = Directory.GetFiles(estate.Repos, "*", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}.git{Path.DirectorySeparatorChar}", StringComparison.Ordinal)).ToDictionary(f => f, File.ReadAllText);
+            var (rcSecond, plannedSecond, appliedSecond, skippedSecond) = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(estate.Fixture, estate.Repos, estate.Cache, estate.PegsExclusion, null, Apply: true, outDir));
             foreach (var (file, text) in snapshot)
                 if (File.ReadAllText(file) != text) bad.Add($"{Path.GetRelativePath(estate.Repos, file)} moved on a SECOND apply");
-            var secondPlan = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(outDir, "legacy472.update-plan.json")));
-            if (!Row(secondPlan, "Contoso.Legacy").GetProperty("edits").EnumerateArray().All(e => e.TryGetProperty("applied", out var a) && a.ValueKind == JsonValueKind.False && (Str(e, "refusal") ?? "").Contains("stale evidence")))
-                bad.Add("a second apply must refuse an already-applied edit as stale evidence");
+            if (rcSecond != 0 || plannedSecond != 2 || skippedSecond.Count != 7 || skippedSecond.Any(s => !s.Contains("checkout not verified — the working tree differs from HEAD where an edit is decided", StringComparison.Ordinal) || !s.EndsWith("; nothing written)", StringComparison.Ordinal)))
+                bad.Add($"the second sweep must receipt the 7 checkouts it wrote into and verify the other 2 (got rc {rcSecond}, {plannedSecond} planned, receipts: {string.Join(" | ", skippedSecond)})");
+            // the plan of a changed checkout derives no edit — an already-applied one is not made again, and an
+            // unsupported package never gains one
+            var secondPlan = JsonSerializer.Deserialize<JsonElement>(Plan("legacy472").Text!);
+            if (Edits(Row(secondPlan, "Contoso.Legacy")) != 0) bad.Add("a second sweep must derive no edit from a checkout the first sweep wrote into");
             if (Edits(Row(secondPlan, "Contoso.Modern")) != 0 || Edits(Row(secondPlan, "Contoso.Probed")) != 0) bad.Add("an unsupported package must never gain an edit, on any sweep");
             if (bad.Count > 0) throw new Exception($"{bad.Count} update check(s) wrong: " + string.Join("; ", bad));
             Console.WriteLine("ok   legacy-tfm-update (per-repo plan and --all-max carry no false positive for net472/net48/net45 consumers; --apply leaves every unsupported csproj and packages.config pin untouched and still moves what supports the consumer; exclusion, exact peg and floor bind; the modern controls unchanged)");
@@ -6313,7 +6422,7 @@ public static class Program
         BindScan("b-own", "src/App.csproj");
         BindScan("b-other", "src/Other.csproj");
         var ownBind = Path.Combine(sidecars, "ownership-bind.json");
-        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+        File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "p-include", "p-orphan", "p-drift", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
         string BindFixture(string name, params string[] repos)
         {
             var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
@@ -6334,7 +6443,7 @@ public static class Program
             var outDir = Path.Combine(root, "apply-bind", "unbound");
             var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
             if (rc != Apply.RefusalExit) bad.Add($"an unbound checkout must refuse (6), got {rc}");
-            foreach (var text in new[] { "checkout not verified — the checkout is neither a git repository at a commit nor a tree with a verified snapshot descriptor; no edit is derived", "b-snap: advisory — the checkout is not verified, no edit is derived", "candidate sites: src/App.csproj:6 1.0.0" })
+            foreach (var text in new[] { "checkout not verified — the checkout is neither a git repository at a commit nor a tree with a verified snapshot descriptor; no edit is derived", "b-snap: advisory — no verified checkout for b-snap, no edit is derived (the checkout is neither", "candidate sites: src/App.csproj:6 1.0.0" })
                 if (!err.Contains(text, StringComparison.Ordinal)) bad.Add($"the refusal must say [{text}] (got [{err.Trim()}])");
             if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
             if (File.ReadAllText(Path.Combine(dir, "src", "App.csproj")) != string.Join("\n", declaredLines) + "\n") bad.Add("the checkout was touched");
@@ -6381,7 +6490,7 @@ public static class Program
             if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
         });
 
-        Case("checkout-binding-one-repository (a bound checkout is read for its own repository alone: another repository's site is never looked up in it)", () =>
+        Case("checkout-binding-one-repository (a bound checkout is read for its own repository alone: another repository's site is never looked up in it, and is advisory — this run verified no checkout for it)", () =>
         {
             var bad = new List<string>();
             var fixture = BindFixture("b-own+b-other", "b-own", "b-other");
@@ -6389,11 +6498,14 @@ public static class Program
             var dir = Checkout("b-own", ("src/App.csproj", declaredLines), ("src/Other.csproj", Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
             var outDir = Path.Combine(root, "apply-bind", "two-repos");
             var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
-            // b-other's site is not read, so nothing refuses it; the plan then carries edits for two repositories against one
-            // checkout — refused as before, before any patch is written
-            if (rc != 1 || !err.Contains("manifest carries edits for 2 repos", StringComparison.Ordinal)) bad.Add($"two repositories' edits against one checkout must be refused as before (got {rc}: {err.Trim()})");
-            if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
+            if (rc != 0) bad.Add($"one verified checkout must edit for its own repository (got {rc}: {err.Trim()})");
+            else if (EditsIn(outDir) != "src/App.csproj|6|1.0.0->2.0.0") bad.Add($"only b-own's site may be an edit (got [{EditsIn(outDir)}])");
             if (err.Contains("src/Other.csproj:6", StringComparison.Ordinal)) bad.Add($"the other repository's site was read through this checkout (got [{err.Trim()}])");
+            var other = JsonDocument.Parse(ApplyText(outDir)).RootElement.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == "b-other").ToList();
+            var note = other.Count == 1 && other[0].TryGetProperty("note", out var n) ? n.GetString() ?? "" : "";
+            if (other.Count != 1 || other[0].GetProperty("action").GetString() != "no-edit-site" || other[0].GetProperty("edits").GetArrayLength() != 0
+                || !note.Contains("advisory — no verified checkout for b-other", StringComparison.Ordinal) || !note.Contains("this run verified the checkout of b-own, not of b-other", StringComparison.Ordinal) || !note.Contains("src/Other.csproj:6 1.0.0", StringComparison.Ordinal))
+                bad.Add($"the other repository's unit must be advisory, saying which checkout was verified and naming its candidate site (got {string.Join(" | ", other.Select(u => u.ToString()))})");
             if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
         });
 
@@ -6673,6 +6785,301 @@ public static class Program
             }
             if (bad.Count > 0) throw new Exception($"{bad.Count} row check(s) wrong: " + string.Join("; ", bad));
         });
+
+        // ---- item 3: one rule for every consumer of edit derivation. No verified checkout, no edit ----
+        if (OperatingSystem.IsWindows()) Console.WriteLine("note: the one-rule cases run where the suite's shells are POSIX; skipped on Windows");
+        else
+        {
+            // a clone of a bare repository, at a commit of its own: the checkout `ua update --apply` and `ua push` write in
+            string Git(string dir, params string[] args)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("git", new[] { "-C", dir }.Concat(args)) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                var o = p.StandardOutput.ReadToEnd(); var e = p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new Exception($"git {string.Join(' ', args)} exited {p.ExitCode}: {e.Trim()}");
+                return o;
+            }
+            string[] identity = ["-c", "user.name=ua-selftest", "-c", "user.email=ua@example.invalid"];
+            string Clone(string repo, params (string Rel, string[] Lines)[] files) // -> the clone, whose HEAD the repository's scans then state
+            {
+                var gitRoot = Path.Combine(root, "git-rule", repo); Directory.CreateDirectory(gitRoot);
+                var bare = Path.Combine(gitRoot, repo + ".git"); Git(gitRoot, "init", "-q", "--bare", bare);
+                var clone = Path.Combine(root, "checkouts", repo); // ua update finds it as <repos-root>/<repo>
+                Git(gitRoot, "clone", "-q", bare, clone);
+                foreach (var (rel, lines) in files) { var full = Path.Combine(clone, rel); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllLines(full, lines); }
+                Git(clone, [.. identity, "add", "-A"]); Git(clone, [.. identity, "commit", "-q", "-m", "init"]);
+                Git(clone, "branch", "-M", "main"); // the base branch ua push is pointed at
+                var head = Git(clone, "rev-parse", "HEAD").Trim();
+                foreach (var f in new[] { "facts.ndjson", "scan-manifest.json" }) File.WriteAllText(Path.Combine(ScanDir(repo), f), File.ReadAllText(Path.Combine(ScanDir(repo), f)).Replace(placeholder, head, StringComparison.Ordinal));
+                return clone;
+            }
+            string Read(string clone, string rel) => File.ReadAllText(Path.Combine(clone, rel));
+
+            Case("one-rule-orphan-update (a site is an edit for no consumer without a verified checkout, and only when the verified checkout establishes it: bare apply lists it as advisory, update lists it as refused and writes nothing, plan and execution agree, and ua apply derives the same site from the same clone)", () =>
+            {
+                var bad = new List<string>();
+                void Want(string what, string got, string want) { if (got != want) bad.Add($"{what}: [{got}] (want [{want}])"); }
+                // the discrepancy as it was: an orphan Update (a project that never references the package) whose row a
+                // lock file corroborates. `ua apply --repo` refused it; bare `ua apply` made it an edit, and
+                // `ua update --apply` rewrote the line.
+                string[] Consumer(string repo) => [Ref(repo, site, 6, widget, "1.0.0", legacy), Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), ProjectAt(repo, site), Targets(repo, site, "net8.0")];
+                Scan("u-orphan", Consumer("u-orphan"));
+                Scan("u-include", Consumer("u-include"));
+                // a repository with more candidate sites than one packet line may hold (the contract caps a string at 1024 characters)
+                var many = Enumerable.Range(0, 45).Select(i => Ref("u-many", site, 6 + i, widget, "1.0.0", legacy)).ToList();
+                Scan("u-many", [.. many, Lock("u-many", "src/packages.lock.json", 60, widget, "1.0.0", "direct"), ProjectAt("u-many", site), Targets("u-many", site, "net8.0")]);
+                string[] Orphan() => Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />");
+                var include = Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />");
+                var cloneOrphan = Clone("u-orphan", (site, Orphan()));
+                var cloneInclude = Clone("u-include", (site, include));
+                var fixture = BindFixture("rule", "u-orphan", "u-include", "u-many");
+                var cacheDir = Path.Combine(root, "compat-cache-rule"); Directory.CreateDirectory(cacheDir);
+                Program.WriteArtifactFile(CompatCache.CachePath(cacheDir, widget), JsonSerializer.Serialize(new CompatCacheFile
+                {
+                    Id = widget, TotalVersionsAvailable = 2, AllVersionsSimple = ["2.0.0", "1.0.0"],
+                    Versions = [new CompatVersion { Version = "2.0.0", TargetFrameworks = ["net8.0"], IsLatestForMajor = true }, new CompatVersion { Version = "1.0.0", TargetFrameworks = ["net8.0"], IsLatestForMajor = true }],
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                var reposRoot = Path.Combine(root, "checkouts");
+                (int, string?) UpdateOf(bool apply, string repo) => Upgrade.Update(new Upgrade.UpdateOptions(fixture, repo, reposRoot, cacheDir, null, null, apply, null, UpdateDotNet: false));
+                string EditsOf(string text)
+                {
+                    var doc = JsonDocument.Parse(text).RootElement;
+                    return string.Join(" ; ", doc.GetProperty("packages").EnumerateArray().SelectMany(p2 => p2.GetProperty("edits").EnumerateArray())
+                        .Select(e => $"{e.GetProperty("path").GetString()}|{e.GetProperty("line").GetInt32()}|{e.GetProperty("attribute").GetString()}|{e.GetProperty("fromVersion").GetString()}->{e.GetProperty("toVersion").GetString()}|applied={e.TryGetProperty("applied", out var a) && a.GetBoolean()}"));
+                }
+                string NoteOf(string text) => string.Join(" | ", JsonDocument.Parse(text).RootElement.GetProperty("packages").EnumerateArray().Where(p2 => p2.GetProperty("packageName").GetString() == widget && p2.TryGetProperty("note", out _)).Select(p2 => p2.GetProperty("note").GetString() ?? ""));
+                string RepoNote(JsonElement manifest, string repo) => string.Join(" | ", manifest.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Where(u => u.GetProperty("repo").GetString() == repo).Select(u => u.GetProperty("action").GetString() + ": " + (u.TryGetProperty("note", out var n) ? n.GetString() : "")));
+
+                // ---- bare ua apply: every site of every repository is advisory, none is an edit ----
+                var outBare = Path.Combine(root, "apply-rule", "bare");
+                var (rcBare, errBare) = Captured(() => Apply.Run(fixture, null, outBare));
+                if (rcBare != 0) bad.Add($"bare apply must still write its manifest (exit {rcBare}: {errBare.Trim()})");
+                else
+                {
+                    var bare = JsonDocument.Parse(ApplyText(outBare)).RootElement;
+                    var edits = bare.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).SelectMany(u => u.GetProperty("edits").EnumerateArray()).ToList();
+                    if (edits.Count != 0) bad.Add($"bare apply must derive no edit without a checkout (got {edits.Count}: {string.Join(" ; ", edits.Select(e => e.ToString()))})");
+                    var (orphan, includeUnit) = (RepoNote(bare, "u-orphan"), RepoNote(bare, "u-include"));
+                    foreach (var (what, note) in new[] { ("the orphan Update's repository", orphan), ("the Include's repository", includeUnit) })
+                    {
+                        if (!note.StartsWith("no-edit-site: advisory — no verified checkout", StringComparison.Ordinal) || !note.Contains($"{site}:6 1.0.0", StringComparison.Ordinal) || !note.Contains("ua apply --repo", StringComparison.Ordinal))
+                            bad.Add($"bare apply must name {what}'s site as advisory, with the way to verify it (got [{note}])");
+                    }
+                    if (bare.GetProperty("waves").EnumerateArray().SelectMany(w => w.GetProperty("units").EnumerateArray()).Any(u => u.GetProperty("action").GetString() == "edit")) bad.Add("no unit of a checkout-less manifest may be an edit");
+                    if (!errBare.Contains("0 verified edit(s)", StringComparison.Ordinal)) bad.Add($"the summary line must count zero edits (got [{errBare.Trim()}])");
+                }
+
+                // ---- the task packet reads the same derivation: it names no checkout, so nothing in it is an edit —
+                // every candidate site rides as advisory, with its reason, one line each where a unit has many ----
+                {
+                    var editWave = 0;
+                    for (var w = 1; w <= 4 && editWave == 0; w++)
+                    {
+                        var (pkText, pkRc) = Packet.Run(fixture, w);
+                        if (pkRc == 0 && (pkText ?? "").Contains("u-many: advisory", StringComparison.Ordinal)) editWave = w;
+                    }
+                    if (editWave == 0) bad.Add("no wave of the packet names the consumers' advisory sites");
+                    else
+                    {
+                        var (packetOfWave, _) = Packet.Run(fixture, editWave);
+                        var expected = JsonDocument.Parse(packetOfWave ?? "").RootElement.GetProperty("expectedEvidence").EnumerateArray().Select(x => x.GetString() ?? "").ToList();
+                        if (expected.Any(x => x.Contains(" src/App.csproj " + widget + " ", StringComparison.Ordinal) && x.Contains("(E", StringComparison.Ordinal))) bad.Add($"a packet that names no checkout must list no edit: {string.Join(" | ", expected.Where(x => x.Contains("(E", StringComparison.Ordinal)))}");
+                        foreach (var repo in new[] { "u-orphan", "u-include", "u-many" })
+                            if (!expected.Any(x => x.StartsWith(repo + ": advisory — no verified checkout for " + repo + ", no edit is derived", StringComparison.Ordinal)))
+                                bad.Add($"the packet must say that {repo}'s sites are advisory and why (got {string.Join(" | ", expected.Where(x => x.StartsWith(repo + ":", StringComparison.Ordinal)).Select(x => x[..Math.Min(90, x.Length)]))})");
+                        var manySites = expected.Where(x => x.StartsWith("u-many: candidate site: ", StringComparison.Ordinal)).ToList();
+                        if (manySites.Count != 45 || !manySites.Contains($"u-many: candidate site: {site}:6 1.0.0") || !manySites.Contains($"u-many: candidate site: {site}:50 1.0.0")) bad.Add($"every candidate site of a unit with many must reach the packet, one line each (got {manySites.Count})");
+                        if (!expected.Any(x => x == $"u-include: advisory — no verified checkout for u-include, no edit is derived ({Apply.NoCheckoutGiven}) | candidate sites: {site}:6 1.0.0")) bad.Add($"a unit with few sites carries them on its advisory line (got {string.Join(" | ", expected.Where(x => x.StartsWith("u-include:", StringComparison.Ordinal)))})");
+                        if (expected.Any(x => x.Length > 1024)) bad.Add("a packet line exceeds the contract's 1024 characters");
+                    }
+                }
+
+                // ---- the orphan Update: refused by ua update's plan and by its execution alike, written by neither ----
+                var (rcPlan, planText) = UpdateOf(apply: false, "u-orphan");
+                if (rcPlan != 0 || planText is null) bad.Add($"the plan must be written (exit {rcPlan})");
+                else
+                {
+                    Want("update, plan: the orphan Update", EditsOf(planText), "");
+                    var planNote = NoteOf(planText);
+                    if (!planNote.Contains("refused, not edited: ", StringComparison.Ordinal) || !planNote.Contains($"{site}:6 1.0.0", StringComparison.Ordinal) || !planNote.Contains("does not declare", StringComparison.Ordinal)) bad.Add($"update must name the orphan Update as refused, with the site and the reason (got [{planNote}])");
+                    if (planNote.Contains("advisory", StringComparison.Ordinal)) bad.Add("a verified checkout leaves nothing advisory");
+                    var (rcApply, applyText) = UpdateOf(apply: true, "u-orphan");
+                    if (rcApply != 0 || applyText is null) bad.Add($"execution must run to its report (exit {rcApply})");
+                    else { Want("update, execution: the same decision", EditsOf(applyText), EditsOf(planText)); Want("update, execution: the same reason", NoteOf(applyText), planNote); }
+                    if (Read(cloneOrphan, site) != string.Join("\n", Orphan()) + "\n") bad.Add("update --apply rewrote an orphan Update");
+                }
+
+                // ---- control: a real Include. ua apply and ua update derive the same site from the same clone ----
+                var outApply = Path.Combine(root, "apply-rule", "include");
+                var (rcA, errA) = Captured(() => Apply.Run(fixture, cloneInclude, outApply));
+                if (rcA != 0) bad.Add($"apply must edit the Include's clone (exit {rcA}: {errA.Trim()})");
+                else if (EditsIn(outApply) != $"{site}|6|1.0.0->2.0.0") bad.Add($"apply did not derive the Include's site alone (got [{EditsIn(outApply)}])");
+                var (rcPlanI, planI) = UpdateOf(apply: false, "u-include");
+                if (rcPlanI != 0 || planI is null) bad.Add($"the Include's plan must be written (exit {rcPlanI})");
+                else
+                {
+                    Want("update, plan: the Include", EditsOf(planI), $"{site}|6|Version|1.0.0->2.0.0|applied=False");
+                    var (rcApplyI, applyI) = UpdateOf(apply: true, "u-include");
+                    if (rcApplyI != 0 || applyI is null) bad.Add($"execution must run to its report (exit {rcApplyI})");
+                    else if (EditsOf(applyI) != $"{site}|6|Version|1.0.0->2.0.0|applied=True") bad.Add($"update --apply must write the Include's edit (got [{EditsOf(applyI ?? "")}])");
+                    var after = Read(cloneInclude, site);
+                    if (after != string.Join("\n", Csproj($"<PackageReference Include=\"{widget}\" Version=\"2.0.0\" />")) + "\n") bad.Add("update --apply wrote something other than the one edit");
+                    // revalidated before writing: the clone is no longer the verified checkout, so nothing more is written
+                    var (rcAgain, textAgain) = UpdateOf(apply: true, "u-include");
+                    if (rcAgain != Apply.RefusalExit || textAgain is not null) bad.Add($"a checkout that changed since it was verified must refuse execution (got {rcAgain}: {(textAgain ?? "").Length} characters)");
+                    if (Read(cloneInclude, site) != after) bad.Add("a second update --apply wrote again");
+                    var (rcPlanAgain, planAgain) = UpdateOf(apply: false, "u-include");
+                    if (rcPlanAgain != 0 || EditsOf(planAgain ?? "") != "") bad.Add($"the plan of a checkout that changed must derive no edit (got {rcPlanAgain}: [{(planAgain is null ? "" : EditsOf(planAgain))}])");
+                }
+                if (bad.Count > 0) throw new Exception($"{bad.Count} one-rule check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("one-rule-unverified-checkout (a checkout ua update cannot verify yields no edit: the plan is advisory and says why, execution refuses by name and writes nothing — a changed file, a moved revision, no checkout and an immutable snapshot alike; the sweep receipts each)", () =>
+            {
+                var bad = new List<string>();
+                string[] Consumer(string repo) => [Ref(repo, site, 6, widget, "1.0.0", legacy), Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), ProjectAt(repo, site), Targets(repo, site, "net8.0")];
+                Scan("u-changed", Consumer("u-changed"));
+                Scan("u-moved", Consumer("u-moved"));
+                Scan("u-absent", Consumer("u-absent"));
+                Scan("u-snapshot", Consumer("u-snapshot"));
+                var include = Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />");
+                var changed = Clone("u-changed", (site, include));
+                var moved = Clone("u-moved", (site, include));
+                var snapshotDir = Checkout("u-snapshot", (site, include)); // a plain directory with a snapshot descriptor at the evidence's revision
+                var fixture = BindFixture("rule-unverified", "u-changed", "u-moved", "u-absent", "u-snapshot");
+                var cacheDir = Path.Combine(root, "compat-cache-rule"); // written by the case above
+                var reposRoot = Path.Combine(root, "checkouts");
+                // the clone that changed: its project file differs from HEAD where an edit is decided
+                File.AppendAllText(Path.Combine(changed, site), "<!-- local -->\n");
+                // the clone that moved on: a new commit, so HEAD is no longer the revision the evidence names
+                File.AppendAllText(Path.Combine(moved, "README.md"), "a note\n");
+                Git(moved, [.. identity, "add", "-A"]); Git(moved, [.. identity, "commit", "-q", "-m", "moved"]);
+                var before = new Dictionary<string, string> { ["u-changed"] = Read(changed, site), ["u-moved"] = Read(moved, site), ["u-snapshot"] = Read(snapshotDir, site) };
+                int UpdateEdits(string text) => JsonDocument.Parse(text).RootElement.GetProperty("packages").EnumerateArray().Sum(p2 => p2.GetProperty("edits").GetArrayLength());
+                string UpdateNote(string text) => string.Join(" | ", JsonDocument.Parse(text).RootElement.GetProperty("packages").EnumerateArray().Where(p2 => p2.TryGetProperty("note", out _)).Select(p2 => p2.GetProperty("note").GetString() ?? ""));
+                // plan: written for every one; it derives an edit only from the snapshot (verified), and names the reason for the rest.
+                // execution: refuses (6) with no report, naming the reason; nothing is written either way.
+                foreach (var (repo, planEdits, reason) in new (string, int, string)[]
+                {
+                    ("u-changed", 0, "the working tree differs from HEAD where an edit is decided (src/App.csproj)"),
+                    ("u-moved", 0, "the checkout is at"),
+                    ("u-absent", 0, "no checkout under --repos-root"),
+                    ("u-snapshot", 1, "the checkout is a verified snapshot — immutable"),
+                })
+                {
+                    var (rcPlan, planText) = Upgrade.Update(new Upgrade.UpdateOptions(fixture, repo, reposRoot, cacheDir, null, null, false, null, UpdateDotNet: false));
+                    if (rcPlan != 0 || planText is null) bad.Add($"[{repo}, plan] must be written (got {rcPlan})");
+                    else
+                    {
+                        if (UpdateEdits(planText) != planEdits) bad.Add($"[{repo}, plan] must derive {planEdits} edit(s) (got {UpdateEdits(planText)})");
+                        if (planText.Contains("\"applied\"", StringComparison.Ordinal)) bad.Add($"[{repo}, plan] a plan carries no applied edit");
+                        if (planEdits == 0 && (!UpdateNote(planText).Contains(reason, StringComparison.Ordinal) || !UpdateNote(planText).Contains("advisory — no verified checkout", StringComparison.Ordinal)))
+                            bad.Add($"[{repo}, plan] the note must say why no checkout was verified ([{reason}]) (got [{UpdateNote(planText)}])");
+                    }
+                    var (rcExec, execText) = (0, null as string);
+                    var (_, errExec) = Captured(() => { (rcExec, execText) = Upgrade.Update(new Upgrade.UpdateOptions(fixture, repo, reposRoot, cacheDir, null, null, true, null, UpdateDotNet: false)); return rcExec; });
+                    if (rcExec != Apply.RefusalExit || execText is not null) bad.Add($"[{repo}, execution] must refuse (6) with no report (got {rcExec}: {(execText ?? "").Length} characters)");
+                    var line = planEdits == 1 ? "error: the checkout is a verified snapshot — immutable, and ua does not write into it" : "error: checkout not verified — ";
+                    if (!errExec.Contains(line, StringComparison.Ordinal) || !errExec.Contains(reason, StringComparison.Ordinal)) bad.Add($"[{repo}, execution] the refusal must name the reason ([{line} … {reason}]) (got [{errExec.Trim()}])");
+                    if (Directory.Exists(Path.Combine(reposRoot, repo)) && Read(Path.Combine(reposRoot, repo), site) != before[repo]) bad.Add($"[{repo}] something was written into the checkout");
+                }
+                // the sweep: a plan per repository, each advisory; in execution a receipt per repository, nothing applied
+                var outAll = Path.Combine(root, "all-max-rule");
+                var (rcAll, plannedAll, _, skippedAll) = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(fixture, reposRoot, cacheDir, null, null, Apply: false, outAll));
+                if (rcAll != 0 || plannedAll != 4) bad.Add($"the advisory sweep must write four plans (got {rcAll}: {plannedAll})");
+                else if (new[] { "u-changed", "u-moved", "u-absent", "u-snapshot" }.Any(r => !File.Exists(Path.Combine(outAll, r + ".update-plan.json")) || File.ReadAllText(Path.Combine(outAll, r + ".update-plan.json")).Contains("\"applied\"", StringComparison.Ordinal)))
+                    bad.Add("every advisory plan must be written, and none may carry an applied edit");
+                var (rcAllApply, plannedApply, appliedAll, skippedApply) = Upgrade.UpdateAll(new Upgrade.UpdateAllOptions(fixture, reposRoot, cacheDir, null, null, Apply: true, outAll));
+                if (rcAllApply != 0 || plannedApply != 0 || appliedAll != 0) bad.Add($"an execution against unverified checkouts must apply nothing (got {rcAllApply}: planned {plannedApply}, applied {appliedAll})");
+                if (skippedApply.Count != 4 || skippedApply.Count(s2 => s2.Contains("checkout not verified — ", StringComparison.Ordinal) && s2.EndsWith("; nothing written)", StringComparison.Ordinal)) != 3 || !skippedApply.Any(s2 => s2.StartsWith("u-absent (no checkout under ", StringComparison.Ordinal)))
+                    bad.Add($"every repository must get a receipt: why its checkout was not verified and that nothing was written, or that it has no checkout (got {string.Join(" | ", skippedApply)})");
+                foreach (var (repo, text) in before) if (Read(Path.Combine(reposRoot, repo), site) != text) bad.Add($"[{repo}] the sweep wrote into the checkout");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} unverified-checkout check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("one-rule-push (ua push derives edits only from a tree bound to the evidence: with no checkout nothing is an edit; dry-run and execution read the base commit through the same reader and derive the same edits; a base at another revision, an origin naming another repository or an unestablished site refuse and leave no branch)", () =>
+            {
+                var bad = new List<string>();
+                string[] Consumer(string repo) => [Ref(repo, site, 6, widget, "1.0.0", legacy), Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), ProjectAt(repo, site), Targets(repo, site, "net8.0")];
+                Scan("p-include", Consumer("p-include"));
+                Scan("p-orphan", Consumer("p-orphan"));
+                Scan("p-drift", Consumer("p-drift"));
+                var include = Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />");
+                var clone = Clone("p-include", (site, include));
+                var cloneOrphan = Clone("p-orphan", (site, Csproj($"<PackageReference Update=\"{widget}\" Version=\"1.0.0\" />")));
+                // a repository whose base branch moved past the revision its evidence names
+                var cloneDrift = Clone("p-drift", (site, include));
+                File.AppendAllText(Path.Combine(cloneDrift, "README.md"), "a note\n");
+                Git(cloneDrift, [.. identity, "add", "-A"]); Git(cloneDrift, [.. identity, "commit", "-q", "-m", "drift"]);
+                var fixtureOf = (string name) => BindFixture("rule-push-" + name, "p-" + name);
+                string Branches(string dir) => Git(dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/ua").Trim();
+                string ReportEdits(string dir) => File.Exists(Path.Combine(dir, "push.v1.json"))
+                    ? string.Join(" ; ", JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "push.v1.json"))).RootElement.GetProperty("waves").EnumerateArray().Select(w => $"wave {w.GetProperty("index").GetInt32()}: {w.GetProperty("edits").GetInt32()} edit(s)")) : "(no report)";
+                string Observations(string dir) => File.Exists(Path.Combine(dir, "push.v1.json"))
+                    ? string.Join(" | ", JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "push.v1.json"))).RootElement.GetProperty("observed").EnumerateArray().Select(o2 => o2.TryGetProperty("failure", out var f2) ? f2.GetString() ?? "" : "")) : "";
+                var fixture = fixtureOf("include");
+
+                // ---- no checkout: the report is advisory — no edit, every candidate site named, nothing asked of git ----
+                var outNone = Path.Combine(root, "push-rule", "none");
+                var (rcNone, errNone) = Captured(() => Push.Run(fixture, null, null, outNone, true, false));
+                if (rcNone != 0) bad.Add($"a checkout-less dry-run must still write its report (exit {rcNone}: {errNone.Trim()})");
+                else if (ReportEdits(outNone).Contains("1 edit") || !ReportEdits(outNone).Contains("0 edit")) bad.Add($"a checkout-less dry-run must derive no edit (got [{ReportEdits(outNone)}])");
+                else if (!Observations(outNone).Contains("advisory (no checkout was given)", StringComparison.Ordinal) || !Observations(outNone).Contains($"{site}:6 1.0.0", StringComparison.Ordinal)) bad.Add($"the report must say it is advisory and name the candidate sites (got [{Observations(outNone)}])");
+
+                // ---- the base commit bound: dry-run and execution derive the same edits; execution commits exactly those ----
+                var outDry = Path.Combine(root, "push-rule", "dry");
+                var (rcDry, errDry) = Captured(() => Push.Run(fixture, clone, "main", outDry, true, false));
+                if (rcDry != 0) bad.Add($"the dry-run must succeed against a clone at the evidence's revision (exit {rcDry}: {errDry.Trim()})");
+                else if (!ReportEdits(outDry).Contains("1 edit")) bad.Add($"the dry-run must derive the Include's edit (got [{ReportEdits(outDry)}])");
+                if (Branches(clone).Length > 0) bad.Add("a dry-run created a branch");
+                var outLocal = Path.Combine(root, "push-rule", "local");
+                var (rcLocal, errLocal) = Captured(() => Push.Run(fixture, clone, "main", outLocal, false, false));
+                if (rcLocal != 0) bad.Add($"execution must succeed (exit {rcLocal}: {errLocal.Trim()})");
+                else
+                {
+                    if (ReportEdits(outLocal) != ReportEdits(outDry)) bad.Add($"dry-run and execution must derive the same edits ([{ReportEdits(outDry)}] vs [{ReportEdits(outLocal)}])");
+                    var editWaves = JsonDocument.Parse(File.ReadAllText(Path.Combine(outLocal, "push.v1.json"))).RootElement.GetProperty("waves").EnumerateArray().Where(w2 => w2.GetProperty("edits").GetInt32() > 0).ToList();
+                    var branch = editWaves.Count == 1 ? editWaves[0].GetProperty("branch").GetString() ?? "" : "";
+                    if (!branch.StartsWith("ua/wave-", StringComparison.Ordinal)) bad.Add($"exactly one wave must carry the edit, and the report must name its branch (got {editWaves.Count} wave(s) with edits)");
+                    // git's answers are evidence, never an exception: a probe that fails says so in the failure list
+                    string Probe(string dir, params string[] args)
+                    {
+                        var psi = new System.Diagnostics.ProcessStartInfo("git", new[] { "-C", dir }.Concat(args)) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                        using var p = System.Diagnostics.Process.Start(psi)!;
+                        var o = p.StandardOutput.ReadToEnd(); var e = p.StandardError.ReadToEnd(); p.WaitForExit();
+                        return p.ExitCode == 0 ? o : $"(git {string.Join(' ', args)} exited {p.ExitCode}: {e.Trim()})";
+                    }
+                    var committed = Probe(clone, "show", $"{branch}:{site}");
+                    if (committed.Trim() != string.Join("\n", Csproj($"<PackageReference Include=\"{widget}\" Version=\"2.0.0\" />")).Trim()) bad.Add($"the committed tree does not carry exactly the derived edit (got [{committed.Trim()}]; stderr of the run: [{errLocal.Trim()}]; refs [{Branches(clone)}])");
+                    if (Probe(clone, "rev-list", "--count", $"main..{branch}").Trim() != "1") bad.Add($"the wave must be one commit on top of the base (got [{Probe(clone, "rev-list", "--count", $"main..{branch}").Trim()}])");
+                    if (Read(clone, site) != string.Join("\n", include) + "\n" || Probe(clone, "rev-parse", "--abbrev-ref", "HEAD").Trim() != "main") bad.Add("the operator's own checkout must be left as it was");
+                    var (rcAgain, _) = Captured(() => Push.Run(fixture, clone, "main", outLocal, false, false));
+                    if (rcAgain != Push.RefusalExit) bad.Add($"a re-run must refuse on the existing branch (got {rcAgain})");
+                }
+
+                // ---- a base at another revision, and an origin naming another repository: refused before any edit, nothing created ----
+                foreach (var (what, fx, dir, reason) in new (string, string, string, string)[]
+                {
+                    ("a base past the evidence's revision", fixtureOf("drift"), cloneDrift, "'main' is at"),
+                    ("an origin naming another repository", fixtureOf("include"), cloneOrphan, "no repository in the evidence is the one"),
+                })
+                {
+                    var outR = Path.Combine(root, "push-rule", "refused-" + Path.GetFileName(dir));
+                    var (rcR, errR) = Captured(() => Push.Run(fx, dir, "main", outR, false, false));
+                    if (rcR != Apply.RefusalExit || !errR.Contains("checkout not verified", StringComparison.Ordinal) || !errR.Contains(reason, StringComparison.Ordinal)) bad.Add($"[{what}] must refuse (6) by name (got {rcR}: [{errR.Trim()}])");
+                    if (Branches(dir).Length > 0) bad.Add($"[{what}] created a branch");
+                }
+                // ---- a site the bound tree does not establish: the orphan Update is no edit here either ----
+                var orphanFixture = fixtureOf("orphan");
+                var outOrphan = Path.Combine(root, "push-rule", "orphan");
+                var (rcOrphan, errOrphan) = Captured(() => Push.Run(orphanFixture, cloneOrphan, "main", outOrphan, false, false));
+                if (rcOrphan != 0) bad.Add($"a wave with no edit commits nothing and succeeds (exit {rcOrphan}: {errOrphan.Trim()})");
+                else if (ReportEdits(outOrphan).Contains("1 edit") || Branches(cloneOrphan).Length > 0) bad.Add($"an orphan Update must be no edit for push (got [{ReportEdits(outOrphan)}]; branches [{Branches(cloneOrphan)}])");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} push check(s) wrong: " + string.Join("; ", bad));
+            });
+        }
+
     }
 
     // ---- checkout binding and the one reader (docs/contracts/ua-dependency-graph-v0.md §24) ----
@@ -7017,6 +7424,101 @@ public static class Program
                 var none = CheckoutBinding.Bind(tree, _ => null, Named, _ => (null, "names no revision"), new ScriptedGit(), f5);
                 Want("names no revision", f5, none.Why, none.Checkout);
                 if (bad.Count > 0) throw new Exception($"{bad.Count} snapshot check(s) wrong: " + string.Join("; ", bad));
+            });
+
+            Case("checkout-bind-commit (a commit of a git repository is read only through its object database — the tree ua push would commit on top of: a refused path costs no git call, a link or a submodule entry is not a file, nothing is written; and a name that is not a commit, a base at another revision, an origin naming another repository or none, and a checkout that is not the repository itself each refuse by name before anything is read)", () =>
+            {
+                var bad = new List<string>();
+                var K = ScriptedGit.K;
+                var git = new ScriptedGit();
+                git.Answers[K("rev-parse", "--verify", "--end-of-options", "main^{commit}")] = (0, sha + "\n");
+                git.Answers[K("rev-parse", "--show-toplevel")] = (0, checkout + "\n");
+                git.Answers[K("remote", "get-url", "origin")] = (0, "https://example.invalid/org/repo.git\n");
+                git.Answers[K("ls-tree", sha, "--", "src/App.csproj")] = (0, "100644 blob 3333333333333333333333333333333333333333\tsrc/App.csproj\n");
+                git.Answers[K("ls-tree", sha, "--", "src/Link.csproj")] = (0, "120000 blob 4444444444444444444444444444444444444444\tsrc/Link.csproj\n"); // a link: an entry whose text is a path
+                git.Answers[K("ls-tree", sha, "--", "src/Sub")] = (0, "160000 commit 5555555555555555555555555555555555555555\tsrc/Sub\n"); // a submodule: a commit of another repository
+                git.Answers[K("cat-file", "blob", sha + ":src/App.csproj")] = (0, project);
+                git.Answers[K("cat-file", "blob", sha + ":src/Link.csproj")] = (0, "../outside/App.csproj"); // never asked: a link is not followed
+                git.Answers[K("ls-tree", "-r", "--name-only", sha, "--", "src")] = (0, "src/App.csproj\nsrc/Other.fsproj\nsrc/notes.txt\n");
+                string? Named(string origin) => origin.Contains("example.invalid/org/repo", StringComparison.Ordinal) ? "org/repo" : null;
+                (string? Revision, string Why) At(string repo) => (sha, "");
+                (string? Revision, string Why) None(string repo) => (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
+                bool Content(IEnumerable<string> asked) => asked.Any(a => a.StartsWith("cat-file", StringComparison.Ordinal) || a.StartsWith("ls-tree", StringComparison.Ordinal));
+
+                var files = new CountingFiles();
+                var (c, why0) = CheckoutBinding.BindCommit(checkout, "main", Named, At, git, files);
+                if (c is null) throw new Exception("a commit of a repository whose origin names the evidence repository did not bind: " + Why(why0));
+                if (!c.Verified || c.Repo != "org/repo" || c.Revision != sha || c.Immutable || !c.How.StartsWith("git commit 111111111111", StringComparison.Ordinal) || !c.How.Contains("'main'", StringComparison.Ordinal)) bad.Add($"bound wrongly: {c.How}");
+                if (files.Calls.Any(call => call.StartsWith("read:", StringComparison.Ordinal))) bad.Add($"the working tree's content was read to bind a commit: {string.Join(" | ", files.Calls)}");
+                // an entry of the commit reads with the text the commit holds — not the working tree's
+                File.WriteAllText(appFull, "<Project>local change</Project>\n"); // the checkout's own file: irrelevant to the commit's tree
+                git.Asked.Clear();
+                var text = c.Read("src/App.csproj");
+                if (!text.Read || text.Text != project) bad.Add("an entry of the commit did not read with the commit's text");
+                if (text.Text!.Contains("local change", StringComparison.Ordinal)) bad.Add("the working tree's file was read in place of the commit's");
+                var contentCalls = git.Asked.Count(a => a.StartsWith("cat-file", StringComparison.Ordinal));
+                if (contentCalls != 1) bad.Add($"one read must cost one content call (got {contentCalls})");
+                if (c.Read("src/App.csproj").Text != project || git.Asked.Count(a => a.StartsWith("cat-file", StringComparison.Ordinal)) != 1) bad.Add("a second read of one entry must cost nothing");
+                // a refused path costs no git call at all
+                foreach (var (path, shown) in new (string, string)[] { ("../outside/App.csproj", "a parent path"), ("/etc/hosts", "an absolute path"), ("", "an empty path"), ("src/./App.csproj", "a dot segment"), ("src\\..\\..\\outside\\App.csproj", "a backslash parent"), ("file:stream", "a stream"), ("src/App.csproj\n", "a newline"), ("https://example.invalid/org/repo", "a URL") })
+                {
+                    git.Asked.Clear();
+                    var (absolute, why) = c.Resolve(path);
+                    var refused = c.Read(path);
+                    if (absolute is not null || refused.Read || refused.Text is not null) bad.Add($"[{shown}] came back resolved or as text");
+                    if (string.IsNullOrWhiteSpace(why) || string.IsNullOrWhiteSpace(refused.Why)) bad.Add($"[{shown}] refused without a reason");
+                    if (git.Asked.Count != 0) bad.Add($"[{shown}] cost {git.Asked.Count} git call(s): {string.Join(" | ", git.Asked)}");
+                }
+                // a link, a submodule and an absent path are not files: each is asked of the tree's index alone, and nothing is read
+                foreach (var path in new[] { "src/Link.csproj", "src/Sub", "src/Missing.csproj" })
+                {
+                    git.Asked.Clear();
+                    var notAFile = c.Read(path);
+                    if (notAFile.Read || notAFile.Text is not null || notAFile.Why != SiteText.Missing) bad.Add($"[{path}] read ({notAFile.Why})");
+                    if (git.Asked.Any(a => a.StartsWith("cat-file", StringComparison.Ordinal))) bad.Add($"[{path}] content was read: {string.Join(" | ", git.Asked)}");
+                    if (notAFile.Text?.Contains(marker, StringComparison.Ordinal) == true) bad.Add($"[{path}] followed a link out of the commit");
+                }
+                // the tree is listed through git, and never written to
+                git.Asked.Clear();
+                var listed = c.ProjectFilesUnder("src");
+                if (string.Join(",", listed.Select(x => x.Relative)) != "src/App.csproj,src/Other.fsproj") bad.Add($"the commit's project files were not listed through git ({string.Join(",", listed.Select(x => x.Relative ?? x.Why))})");
+                try { c.Write(c.Resolve("src/App.csproj").Absolute!, "x"); bad.Add("a commit's tree accepted a write"); }
+                catch (Exception ex) when (ex is InvalidOperationException) { }
+                File.WriteAllText(appFull, project);
+
+                // ---- refusals, each by name and before anything of the tree is read ----
+                ScriptedGit Probe() // the bound repository's answers, recorded afresh
+                {
+                    var probe = new ScriptedGit();
+                    foreach (var kv in git.Answers) probe.Answers[kv.Key] = kv.Value;
+                    return probe;
+                }
+                (BoundCheckout? Checkout, string? Why) BindWith(string revision, Func<string, string?> named, Func<string, (string? Revision, string Why)> at, ScriptedGit probe)
+                    => CheckoutBinding.BindCommit(checkout, revision, named, at, probe, new CountingFiles());
+                void RefusedBy(string what, (BoundCheckout? Checkout, string? Why) bound, ScriptedGit probe, string reason)
+                {
+                    if (bound.Checkout is not null || string.IsNullOrWhiteSpace(bound.Why) || !bound.Why.Contains(reason, StringComparison.Ordinal)) bad.Add($"[{what}] was not refused as expected [{reason}] (got [{Why(bound.Why)}])");
+                    if (Content(probe.Asked)) bad.Add($"[{what}] the tree was read before the binding held: {string.Join(" | ", probe.Asked)}");
+                }
+                var p1 = Probe(); p1.Answers.Remove(K("rev-parse", "--verify", "--end-of-options", "main^{commit}"));
+                RefusedBy("a name that is not a commit", BindWith("main", Named, At, p1), p1, "'main' is not a commit in the repository");
+                var p2 = Probe(); p2.Answers[K("rev-parse", "--verify", "--end-of-options", "main^{commit}")] = (0, other + "\n");
+                RefusedBy("a base at another revision", BindWith("main", Named, At, p2), p2, $"'main' is at {other[..12]}; the evidence was taken at {sha[..12]}");
+                var p3 = Probe();
+                RefusedBy("an origin naming another repository", BindWith("main", _ => null, At, p3), p3, "no repository in the evidence is the one 'https://example.invalid/org/repo.git' names");
+                var p4 = Probe(); p4.Answers[K("remote", "get-url", "origin")] = (128, "");
+                RefusedBy("no origin", BindWith("main", Named, At, p4), p4, "the repository has no origin remote: its identity cannot be checked against the evidence");
+                var p5 = Probe();
+                RefusedBy("evidence that names no revision", BindWith("main", Named, None, p5), p5, "names no revision");
+                var p6 = Probe(); p6.Answers[K("rev-parse", "--show-toplevel")] = (0, root + "\n");
+                RefusedBy("a checkout that is part of a repository", BindWith("main", Named, At, p6), p6, "the checkout is a part of a git repository, not the repository itself");
+                var p7 = new ScriptedGit();
+                RefusedBy("a checkout that is not there", CheckoutBinding.BindCommit(Path.Combine(root, "nowhere"), "main", Named, At, p7), p7, "checkout not found");
+                // a name reaches git as ONE argument, and is a commit or nothing
+                var p8 = new ScriptedGit();
+                RefusedBy("a name that carries options", CheckoutBinding.BindCommit(checkout, "main --exec=anything", Named, At, p8), p8, "is not a commit in the repository");
+                if (!p8.Asked.SequenceEqual([K("rev-parse", "--verify", "--end-of-options", "main --exec=anything^{commit}")])) bad.Add($"an unverified name reached git as anything but one argument: {string.Join(" | ", p8.Asked)}");
+                if (bad.Count > 0) throw new Exception($"{bad.Count} commit-binding check(s) wrong: " + string.Join("; ", bad));
             });
 
             Case("checkout-identity (an origin names an evidence repository by host and path when the evidence has both, else by name and only when one repository carries it; two candidates are never a guess)", () =>
@@ -7887,6 +8389,25 @@ public static class Program
         CsprojRepo("lockfile48", "Api.csproj", "net48", null, ("Contoso.Modern", "13.0.1"), ("Contoso.Legacy", "1.1.0"));
         // (9) pins48 — two pins sitting exactly at their ceiling
         CsprojRepo("pins48", "Pins.csproj", "net48", "net48", ("Contoso.Newer", "1.0.0"), ("Contoso.Legacy", "2.0.0"));
+        // every checkout is a git repository at a commit, its origin names it, and its rows state that commit:
+        // ua update binds a checkout before it derives an edit, and binds it again before it writes
+        var heads = new Dictionary<string, string>();
+        foreach (var checkout in Directory.GetDirectories(repos))
+        {
+            Push.Git(checkout, "init -q .", out _, out _);
+            Push.Git(checkout, "config user.email ua@test", out _, out _);
+            Push.Git(checkout, "config user.name ua-selftest", out _, out _);
+            Push.Git(checkout, "add -A", out _, out _);
+            Push.Git(checkout, "-c user.email=ua@test -c user.name=ua commit -qm base", out _, out _);
+            Push.Git(checkout, $"remote add origin \"{Path.Combine(root, "remotes", Path.GetFileName(checkout))}\"", out _, out _);
+            Push.Git(checkout, "rev-parse HEAD", out var head, out _);
+            heads[Path.GetFileName(checkout)] = head.Trim();
+        }
+        for (var i = 0; i < facts.Count; i++)
+        {
+            var repoOf = System.Text.RegularExpressions.Regex.Match(facts[i], "^\\{\"repo\":\"([^\"]+)\"").Groups[1].Value;
+            facts[i] = facts[i].Replace("\"commitSha\":\"x\"", $"\"commitSha\":\"{heads[repoOf]}\"", StringComparison.Ordinal);
+        }
         File.WriteAllText(Path.Combine(fixture, "input", "package-evidence.v0.json"),
             "{\"schemaVersion\":\"package-evidence.v0\",\"source\":\"selftest\",\"facts\":[" + string.Join(",", facts) + "]}");
         File.WriteAllText(Path.Combine(fixture, "input", "repo-frameworks.v0.json"),

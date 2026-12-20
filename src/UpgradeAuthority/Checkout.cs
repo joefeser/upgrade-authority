@@ -91,6 +91,7 @@ internal sealed class BoundCheckout
     public string Revision { get; }
     public string How { get; }
     public bool Verified { get; }               // repository and revision bound; false only for a containment-only reader
+    public bool Immutable => listed is not null; // a snapshot binding: read, never written
     readonly ICheckoutFiles files;
     readonly IReadOnlyDictionary<string, string>? listed;   // a snapshot binding: the files that make up the snapshot, by digest
     readonly Func<string, string?>? partOfRevision;         // a git binding: a repository-relative path is part of HEAD and equal to it, or why not
@@ -227,6 +228,48 @@ internal sealed class BoundCheckout
     }
 }
 
+// One commit of a git repository, read through its object database: no working tree is consulted and
+// nothing is written. A path is an entry of that commit's tree or it is nothing — a link is an entry
+// whose text is a path ua does not follow. Text is read as UTF-8; bytes that are not text do not pass
+// the site verifier, so a file is never edited on a misreading.
+internal sealed class GitTreeFiles : ICheckoutFiles
+{
+    readonly string root; readonly string dir; readonly string commit; readonly IGitProbe git;
+    internal GitTreeFiles(string root, string dir, string commit, IGitProbe git) { this.root = root; this.dir = dir; this.commit = commit; this.git = git; }
+
+    // (mode, type) of the entry at a path below the root, or null when the commit holds no entry there
+    (string Mode, string Type)? Entry(string absolutePath)
+    {
+        var rel = Path.GetRelativePath(root, absolutePath).Replace(Path.DirectorySeparatorChar, '/');
+        if (rel == "." || rel.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return null;
+        var (rc, out_) = git.Run(dir, "ls-tree", commit, "--", rel);
+        if (rc != 0) return null;
+        var line = out_.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => l.EndsWith("\t" + rel, StringComparison.Ordinal)) ?? "";
+        var parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries); // mode SP type SP object TAB path
+        return parts.Length >= 4 ? (parts[0], parts[1]) : null;
+    }
+    public bool DirectoryExists(string absolutePath) => Entry(absolutePath) is { Type: "tree" };
+    public bool FileExists(string absolutePath) => Entry(absolutePath) is { Type: "blob", Mode: "100644" or "100755" };
+    public byte[]? ReadAllBytes(string absolutePath)
+    {
+        var rel = Path.GetRelativePath(root, absolutePath).Replace(Path.DirectorySeparatorChar, '/');
+        if (!FileExists(absolutePath)) return null;
+        var (rc, text) = git.Run(dir, "cat-file", "blob", commit + ":" + rel);
+        return rc == 0 ? Encoding.UTF8.GetBytes(text) : null;
+    }
+    public IEnumerable<string> ProjectFiles(string absoluteDirectory)
+    {
+        var prefix = Path.GetRelativePath(root, absoluteDirectory).Replace(Path.DirectorySeparatorChar, '/');
+        var (rc, names) = git.Run(dir, "ls-tree", "-r", "--name-only", commit, "--", prefix == "." ? "" : prefix);
+        if (rc != 0) yield break;
+        foreach (var name in names.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
+                yield return Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
+    }
+    public void WriteAllText(string absolutePath, string text) => throw new InvalidOperationException("a commit's tree is not written to");
+    public string? LinkTarget(string absolutePath) => null;
+}
+
 internal interface IGitProbe
 {
     (int Rc, string Out) Run(string dir, params string[] args);
@@ -312,12 +355,9 @@ internal static class CheckoutBinding
         var (rcTop, top) = git.Run(dir, "rev-parse", "--show-toplevel");
         if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files) ?? top.Trim(), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
         var (rcOrigin, origin) = git.Run(dir, "remote", "get-url", "origin");
-        if (rcOrigin != 0 || origin.Trim().Length == 0) return (null, "the repository has no origin remote: its identity cannot be checked against the evidence");
-        var repoKey = repoOfOrigin(origin);
-        if (repoKey is null) return (null, $"no repository in the evidence is the one '{origin.Trim()}' names");
-        var (revision, why) = revisionOf(repoKey);
-        if (revision is null) return (null, why);
-        if (!string.Equals(headSha, revision, StringComparison.OrdinalIgnoreCase)) return (null, $"the checkout is at {Short(headSha)}; the evidence was taken at {Short(revision)}");
+        var (repoKey, revision, why) = Identify(rcOrigin == 0 ? origin : "", repoOfOrigin, revisionOf);
+        if (repoKey is null) return (null, why);
+        if (!string.Equals(headSha, revision!, StringComparison.OrdinalIgnoreCase)) return (null, $"the checkout is at {Short(headSha)}; the evidence was taken at {Short(revision!)}");
         var (rcStatus, status) = git.Run(dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching");
         if (rcStatus != 0) return (null, "the working tree cannot be compared with HEAD");
         var drift = RelevantDrift(status);
@@ -332,7 +372,39 @@ internal static class CheckoutBinding
             var (rcDiff, _) = git.Run(dir, "diff", "--quiet", "HEAD", "--", spec);
             return rcDiff == 0 ? null : "differs from the revision the evidence was taken at";
         }
-        return (new BoundCheckout(root, repoKey, revision!, $"git HEAD {Short(revision)}, origin {origin.Trim()}", true, files, null, PartOfHead), null);
+        return (new BoundCheckout(root, repoKey, revision!, $"git HEAD {Short(revision!)}, origin {origin.Trim()}", true, files, null, PartOfHead), null);
+    }
+
+    // A commit of a git repository, read through its object database: the tree `ua push` would commit on top
+    // of. Bound like a checkout — the origin names the repository, the commit IS the revision the evidence
+    // was taken at — with no working tree in between: what is read is what the commit holds, whatever the
+    // checkout's own branch or local changes are. `revision` is a name or sha the caller chose (a base branch).
+    internal static (BoundCheckout? Checkout, string? Why) BindCommit(string repoDir, string revision, Func<string, string?> repoOfOrigin, Func<string, (string? Revision, string Why)> revisionOf, IGitProbe? git = null, ICheckoutFiles? files = null)
+    {
+        git ??= new GitProbe();
+        files ??= new RealCheckoutFiles();
+        if (!files.DirectoryExists(Path.GetFullPath(repoDir))) return (null, $"checkout not found: {Path.GetFullPath(repoDir)}");
+        var root = BoundCheckout.Canonicalize(Path.GetFullPath(repoDir), files) ?? Path.GetFullPath(repoDir);
+        var (rcSha, sha) = git.Run(repoDir, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}");
+        var commit = sha.Trim();
+        if (rcSha != 0 || !Regex.IsMatch(commit, "^[0-9a-fA-F]{40}$")) return (null, $"'{revision}' is not a commit in the repository");
+        var (rcTop, top) = git.Run(repoDir, "rev-parse", "--show-toplevel");
+        if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files) ?? top.Trim(), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
+        var (rcOrigin, origin) = git.Run(repoDir, "remote", "get-url", "origin");
+        var (repoKey, evidenceRevision, why) = Identify(rcOrigin == 0 ? origin : "", repoOfOrigin, revisionOf);
+        if (repoKey is null) return (null, why);
+        if (!string.Equals(commit, evidenceRevision!, StringComparison.OrdinalIgnoreCase)) return (null, $"'{revision}' is at {Short(commit)}; the evidence was taken at {Short(evidenceRevision!)}");
+        return (new BoundCheckout(root, repoKey, evidenceRevision!, $"git commit {Short(commit)} ('{revision}'), origin {origin.Trim()}", true, new GitTreeFiles(root, repoDir, commit, git)), null);
+    }
+
+    // The repository an origin names and the one revision its evidence was taken at — each answered exactly once, or null with the reason.
+    static (string? Repo, string? Revision, string? Why) Identify(string origin, Func<string, string?> repoOfOrigin, Func<string, (string? Revision, string Why)> revisionOf)
+    {
+        if (origin.Trim().Length == 0) return (null, null, "the repository has no origin remote: its identity cannot be checked against the evidence");
+        var repoKey = repoOfOrigin(origin);
+        if (repoKey is null) return (null, null, $"no repository in the evidence is the one '{origin.Trim()}' names");
+        var (revision, why) = revisionOf(repoKey);
+        return revision is null ? (null, null, why) : (repoKey, revision, null);
     }
 
     static string Short(string sha) => sha[..Math.Min(12, sha.Length)];

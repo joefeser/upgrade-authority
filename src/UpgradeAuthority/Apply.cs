@@ -6,6 +6,10 @@ namespace UpgradeAuthority;
 // facts (never invents), applies the upgrade-only policy, emits the canonical apply.v1 manifest and,
 // with --repo, verifies each site against the checkout before emitting per-wave unified diffs.
 // Read-only: no git, no branches, no PRs, no network (SPEC-010).
+// A site is an edit only when a checkout bound to the evidence establishes it (docs/contracts/
+// ua-dependency-graph-v0.md §24); without one every candidate site is advisory (§26). One function
+// answers every consumer of edit derivation — ua apply, ua update, ua push and the task packet:
+// DecideSites, below.
 public static class Apply
 {
     public const int RefusalExit = 6;
@@ -15,11 +19,11 @@ public static class Apply
     static readonly StringComparer FsIdentity = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     // ---- manifest model (apply.v1) ----
-    public sealed class ApplyManifest { public string SchemaVersion = "apply.v1"; public ApplyDelta Delta = new(); public List<ApplyWave> Waves = new(); internal readonly List<string> Unread = new(); } // Unread: sites the checkout's reader could not vouch for — a refusal, never an edit (not serialized)
+    public sealed class ApplyManifest { public string SchemaVersion = "apply.v1"; public ApplyDelta Delta = new(); public List<ApplyWave> Waves = new(); internal readonly List<string> Refusals = new(); } // Refusals: each is printed as `error: <line>` and refuses the run — a site the checkout could not vouch for or the site verifier refused. Never an edit (not serialized)
     public sealed class ApplyDelta { public string PackageName = "", Ecosystem = "", ChangeType = "", OldVersion = "", NewVersion = ""; }
     public sealed class ApplyWave { public int Index; public string Status = ""; public List<string> Prerequisites = new(); public string? Condition; public string? BlockedOn; public List<ApplyUnit> Units = new(); }
     public sealed class ApplyUnit { public string Repo = ""; public string Action = ""; public List<ApplyEdit>? Edits; public string? Note; }
-    public sealed class ApplyEdit { public string Kind = "", Path = "", Attribute = "", OldVersion = "", NewVersion = ""; public int Line; public int? EndLine; public string EvidenceKind = ""; public bool Shared; public string PackageId = ""; } // PackageId: the SITE's evidenced spelling (SPEC-021 §2(d)) — emitted only when it differs from delta.packageName
+    public sealed class ApplyEdit { public string Kind = "", Path = "", Attribute = "", OldVersion = "", NewVersion = ""; public int Line; public int? EndLine; public string EvidenceKind = ""; public bool Shared; public string PackageId = ""; internal string ConstraintSource = ""; } // PackageId: the SITE's evidenced spelling (SPEC-021 §2(d)) — emitted only when it differs from delta.packageName; ConstraintSource: the row's own, for ua update's report
 
     public static int Run(string fixtureDir, string? repoDir, string? outDir)
     {
@@ -37,10 +41,10 @@ public static class Apply
             Console.Error.WriteLine($"error: checkout not verified — {unbound}; no edit is derived" + (advisory.Count > 0 ? "\n  " + string.Join("\n  ", advisory) : ""));
             return RefusalExit;
         }
-        // a site the reader could not vouch for — outside the checkout, not its revision's file, not there — is a
-        // typed refusal like any other stale evidence: it never becomes an edit, and the run does not read as a clean "nothing to do"
-        foreach (var unread in manifest.Unread) Console.Error.WriteLine($"error: stale evidence: {unread} — refused");
-        if (manifest.Unread.Count > 0) return RefusalExit;
+        // a site the reader could not vouch for, or the site verifier refused, is a typed refusal like any
+        // other stale evidence: it never becomes an edit, and the run does not read as a clean "nothing to do"
+        foreach (var refusal in manifest.Refusals) Console.Error.WriteLine($"error: {refusal}");
+        if (manifest.Refusals.Count > 0) return RefusalExit;
 
         if (outDir is null)
         {
@@ -94,8 +98,11 @@ public static class Apply
     static string SiteOf(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"} {(f.DeclaredConstraint.Length > 0 ? f.DeclaredConstraint : "-")}";
 
 
-    internal static ApplyManifest BuildManifest(Engine engine, Plan plan, BoundCheckout? checkout = null, string? unbound = null) // also used by Push (SPEC-010) and the task packet
+    // `checkout`: a checkout bound for ONE repository, or null when the run verified none. `unbound`: why —
+    // the binding's own reason, or that no checkout was given.
+    internal static ApplyManifest BuildManifest(Engine engine, Plan plan, BoundCheckout? checkout = null, string? unbound = null) // also used in Push (SPEC-010) and the task packet
     {
+        if (unbound is null) unbound = checkout is null ? NoCheckoutGiven : null;
         var target = plan.Delta.PackageName;
         var m = new ApplyManifest
         {
@@ -120,58 +127,33 @@ public static class Apply
                     continue;
                 }
 
-                var rows = engine.ApplyFacts(repo).Where(f => Engine.PkgEq(f.PackageId, target)).ToList(); // SPEC-021 §2(c)
-                if (unbound is not null)
-                {
-                    // the checkout could not be verified: every site is named and none of them is an edit
-                    var candidates = rows.Select(SiteOf).Concat((engine.UnqualifiedView.TryGetValue(repo, out var audit0) ? audit0 : []).Where(f => Engine.PkgEq(f.PackageId, target) && f.Line is not null).Select(SiteOf)).Distinct(StringComparer.Ordinal).ToList();
-                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = "advisory — the checkout is not verified, no edit is derived (" + unbound + ")" + (candidates.Count > 0 ? " | candidate sites: " + string.Join("; ", candidates) : "") });
-                    continue;
-                }
-                // edit ownership: one site per owning project — the one its resolution actually goes through
-                // the reader belongs to ONE repository: another repository's paths never reach it
-                var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, string.Equals(repo, checkout?.Repo, StringComparison.Ordinal) ? checkout : null, m.Unread);
-                var edits = new List<ApplyEdit>();
-                string? highestSatisfied = null;
-                var unresolved = unlocated; // PR6 Codex r4: pin-bearing sites that could not be evaluated — N4 must not hide them
-                foreach (var f in owners)
-                {
-                    var (kind, attr, shared) = f.ConstraintSource switch
-                    {
-                        "Directory.Packages.props" => ("E2", "PackageVersion/Version", true),
-                        "VersionOverride" => ("E3", "VersionOverride", false),
-                        _ => f.Format == "packages.config" ? ("E4", "version", false) : ("E1", "Version", false),
-                    };
-                    var old = f.DeclaredConstraint;
-                    if (old.Length == 0) continue; // no local pin at this site (CPM reference inheriting the central version — expected shape, not unresolved)
-                    if (old.StartsWith("redacted:")) { unresolved++; continue; } // a real pin ua cannot read — N3 territory, never hidden by N4
-                    if (f.Line is null) { unresolved++; continue; } // unlocated: no evidenced line, no edit site — never invent a location (PR14 Q8/C3)
-                    var cmp = CompareCore(old, plan.Delta.NewVersion);
-                    if (cmp is null) { unresolved++; continue; } // prerelease/floating — a range site could still admit the new version; N3 names it
-                    if (cmp >= 0) { if (highestSatisfied is null || CompareCore(old, highestSatisfied) > 0) highestSatisfied = old; continue; } // already-satisfied: never a downgrade
-                    edits.Add(new ApplyEdit { Kind = kind, Path = f.Path, Attribute = attr, OldVersion = old, NewVersion = plan.Delta.NewVersion, Line = f.Line ?? 0, EndLine = f.EndLine, EvidenceKind = f.ConstraintSource == "Directory.Packages.props" ? "central-package-version.v0" : "package-evidence.v0", Shared = shared, PackageId = f.PackageId }); // SPEC-021 §2(d): the file's own spelling
-                }
-                edits = edits.OrderBy(e => e.Path, StringComparer.Ordinal).ThenBy(e => e.Line).ToList();
-                // dedup identical (path, line, attribute, old) sites from overlapping facts
-                edits = edits.GroupBy(e => (e.Path, e.Line, e.Attribute, e.OldVersion, e.PackageId)).Select(g => g.First()).ToList(); // SPEC-021 R2-3: the evidenced spelling joins the key — a variant element sharing the line is never silently dropped
-                var keptNote = kept.Count == 0 ? null : "not edited: " + string.Join("; ", kept.Distinct(StringComparer.Ordinal));
+                // the reader belongs to ONE repository: another repository's paths never reach it, and a
+                // repository whose checkout this run did not verify has no verified checkout
+                var sites = DecideSites(engine, repo, target, plan.Delta.NewVersion, checkout is not null && string.Equals(repo, checkout.Repo, StringComparison.Ordinal) ? checkout : null,
+                    checkout is null ? unbound : $"this run verified the checkout of {checkout.Repo}, not of {repo}", m.Refusals);
                 // the operations the scan keeps for audit only are named, so a consumer that resolves the package through a
                 // conditional, removed or unresolvable site is read as that — never as "transitive exposure" and never as gone.
                 // A stated Update can be the site a project's version goes through while staying, as a row, no consumer
                 // evidence: the note says which of the two it is.
                 var auditNote = (engine.UnqualifiedView.TryGetValue(repo, out var auditRows) ? auditRows : []).Where(f => Engine.PkgEq(f.PackageId, target) && f.Operation is not null)
-                    .Select(f => $"{f.Path}:{f.Line?.ToString() ?? "?"} {f.Operation} ({f.OperationReason ?? "unqualified"}{(owners.Any(o => o.Path == f.Path && o.Line == f.Line && o.ConstraintSource == f.ConstraintSource) ? $"; version site for {f.Projects.FirstOrDefault() ?? f.Path}" : "")})").Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } audit ? "audit only, never consumer evidence: " + string.Join("; ", audit) : null;
+                    .Select(f => $"{f.Path}:{f.Line?.ToString() ?? "?"} {f.Operation} ({f.OperationReason ?? "unqualified"}{(sites.Owners.Any(o => o.Path == f.Path && o.Line == f.Line && o.ConstraintSource == f.ConstraintSource) ? $"; version site for {f.Projects.FirstOrDefault() ?? f.Path}" : "")})").Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } audit ? "audit only, never consumer evidence: " + string.Join("; ", audit) : null;
+                var keptNote = sites.Kept.Count == 0 ? null : "not edited: " + string.Join("; ", sites.Kept.Distinct(StringComparer.Ordinal));
                 // every candidate site refused: the refusal IS the diagnosis — a constraint template would misname it
-                string? With(string? template) => string.Join(" | ", new[] { template, keptNote, auditNote, refused.List.Count == 0 || refused.All ? null : "no edit: " + string.Join("; ", refused.List.Distinct(StringComparer.Ordinal)) }.Where(x => x is not null));
-                if (edits.Count == 0 && refused is { List.Count: > 0, All: true } && highestSatisfied is null)
+                string? With(string? template) => string.Join(" | ", new[] { template, keptNote, auditNote, sites.Refused.Count == 0 || sites.AllRefused ? null : "no edit: " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal)) }.Where(x => x is not null));
+                if (sites.Advisory is not null)
                 {
-                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With("no edit for " + target + " in " + repo + ": every candidate site is " + string.Join("; ", refused.List.Distinct(StringComparer.Ordinal))) });
+                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(sites.Advisory) });
+                    continue;
+                }
+                if (sites.Edits.Count == 0 && sites.AllRefused && sites.HighestSatisfied is null)
+                {
+                    aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With("no edit for " + target + " in " + repo + ": every candidate site is " + string.Join("; ", sites.Refused.Distinct(StringComparer.Ordinal))) });
                     continue;
                 }
 
-                if (edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = edits, Note = string.Join(" | ", new[] { keptNote, auditNote }.Where(x => x is not null)) is { Length: > 0 } unitNote ? unitNote : null });
-                else if (highestSatisfied is not null && unresolved == 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N4(repo, target, highestSatisfied, plan.Delta.NewVersion)) }); // satisfied AND every pin-bearing site evaluated — otherwise the constraint note is the honest one
-                else if (rows.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N3(repo, target, ConstraintKind(engine, repo, target))) });
+                if (sites.Edits.Count > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "edit", Edits = sites.Edits, Note = string.Join(" | ", new[] { keptNote, auditNote }.Where(x => x is not null)) is { Length: > 0 } unitNote ? unitNote : null });
+                else if (sites.HighestSatisfied is not null && sites.Unresolved == 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N4(repo, target, sites.HighestSatisfied, plan.Delta.NewVersion)) }); // satisfied AND every pin-bearing site evaluated — otherwise the constraint note is the honest one
+                else if (sites.RowCount > 0) aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N3(repo, target, ConstraintKind(engine, repo, target))) });
                 else aw.Units.Add(new ApplyUnit { Repo = repo, Action = "no-edit-site", Note = With(N1(repo, target)) });
             }
             m.Waves.Add(aw);
@@ -179,14 +161,102 @@ public static class Apply
         return m;
     }
 
+    internal const string NoCheckoutGiven = "no checkout was given — ua apply --repo <checkout> verifies the sites against it before any edit is derived";
+
+    // ---- the one rule (docs/contracts/ua-dependency-graph-v0.md §26) ----
+    // Which sites of `target` in `repo` are edits towards `newVersion`, for EVERY consumer of edit
+    // derivation — ua apply, ua update, ua push and the task packet read this answer and nothing else.
+    // A site is an edit only when all of this holds: its row is consumer evidence carrying an exact
+    // version at a located line; it is the site its project's resolution goes through (VersionOwners);
+    // and a checkout verified for this repository at the evidence revision establishes it AND the site
+    // verifier finds exactly one occurrence of the version there. Without a verified checkout nothing is
+    // an edit: every candidate site is named as advisory, with the reason there is no checkout. With
+    // one, a site it does not establish is refused, with the reason. Neither is ever listed as an edit.
+    internal sealed class SiteSet
+    {
+        public List<ApplyEdit> Edits = new();       // actionable: established and verified in the checkout
+        public List<Fact> Owners = new();           // the sites each project's resolution goes through
+        public List<string> Kept = new();           // versioned sites a project's resolution does not go through
+        public List<string> Refused = new();       // a site the verified checkout does not establish, and why
+        public string? Advisory;                    // no verified checkout for the repository: why, and the candidate sites
+        public string? HighestSatisfied;            // PR6 Codex r4: an already-satisfied owner — N4 must not hide an unevaluated site
+        public int Unresolved;                      // pin-bearing sites that could not be evaluated
+        public bool AllRefused;                     // every versioned site of every project was refused
+        public int RowCount;                        // consumer rows of the package in this repository
+    }
+
+    internal static SiteSet DecideSites(Engine engine, string repo, string target, string newVersion, BoundCheckout? checkout, string? noCheckout, List<string>? refusals = null)
+        => DecideSites(engine, repo, target, newVersion, checkout, noCheckout, refusals, CompareCore);
+
+    // `compare` is the caller's own law for "below the target" (null: not comparable): apply compares numeric
+    // cores, ua update exact versions by semver. Everything else that makes a site an edit is decided here, once.
+    internal static SiteSet DecideSites(Engine engine, string repo, string target, string newVersion, BoundCheckout? checkout, string? noCheckout, List<string>? refusals, Func<string, string, int?> compare)
+    {
+        var d = new SiteSet();
+        var rows = engine.ApplyFacts(repo).Where(f => Engine.PkgEq(f.PackageId, target)).ToList(); // SPEC-021 §2(c)
+        d.RowCount = rows.Count;
+        var audit = engine.UnqualifiedView.TryGetValue(repo, out var auditRows) ? auditRows.Where(f => Engine.PkgEq(f.PackageId, target)).ToList() : [];
+        if (checkout is null)
+        {
+            // No verified checkout for this repository: nothing is an edit. The sites the evidence alone puts
+            // below the target are named as candidates — each is an edit only if a verified checkout establishes
+            // it. A repository with no such site keeps the note its evidence earns (N1, N3, N4): there is
+            // nothing a checkout could add to it.
+            var candidates = rows.Concat(audit).Where(f => f.Line is not null && f.DeclaredConstraint.Length > 0 && compare(f.DeclaredConstraint, newVersion) is < 0).Select(SiteOf).Distinct(StringComparer.Ordinal).ToList();
+            if (candidates.Count > 0) d.Advisory = "advisory — no verified checkout for " + repo + ", no edit is derived (" + noCheckout + ") | candidate sites: " + string.Join("; ", candidates);
+            d.Unresolved = rows.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
+            return d;
+        }
+        // edit ownership: one site per owning project — the one its resolution actually goes through
+        var (owners, kept, unlocated, refused) = VersionOwners(engine, repo, target, rows, checkout, refusals);
+        d.Owners = owners; d.Kept = kept; d.Refused = refused.List; d.AllRefused = refused.All;
+        var unresolved = unlocated;
+        var verifiedTexts = new Dictionary<string, (string Resolved, string Text)>(FsIdentity); // per-RESOLVED-file snapshot (PR6 r11-r13)
+        foreach (var f in owners)
+        {
+            var (kind, attr, shared) = f.ConstraintSource switch
+            {
+                "Directory.Packages.props" => ("E2", "PackageVersion/Version", true),
+                "VersionOverride" => ("E3", "VersionOverride", false),
+                _ => f.Format == "packages.config" ? ("E4", "version", false) : ("E1", "Version", false),
+            };
+            var old = f.DeclaredConstraint;
+            if (old.Length == 0) continue; // no local pin at this site (CPM reference inheriting the central version — expected shape, not unresolved)
+            if (old.StartsWith("redacted:")) { unresolved++; continue; } // a real pin ua cannot read — N3 territory, never hidden by N4
+            if (f.Line is null) { unresolved++; continue; } // unlocated: no evidenced line, no edit site — never invent a location (PR14 Q8/C3)
+            var cmp = compare(old, newVersion);
+            if (cmp is null) { unresolved++; continue; } // prerelease/floating — a range site could still admit the new version; N3 names it
+            if (cmp >= 0) { if (d.HighestSatisfied is null || compare(old, d.HighestSatisfied) > 0) d.HighestSatisfied = old; continue; } // already-satisfied: never a downgrade
+            d.Edits.Add(new ApplyEdit { Kind = kind, Path = f.Path, Attribute = attr, OldVersion = old, NewVersion = newVersion, Line = f.Line ?? 0, EndLine = f.EndLine, EvidenceKind = f.ConstraintSource == "Directory.Packages.props" ? "central-package-version.v0" : "package-evidence.v0", Shared = shared, PackageId = f.PackageId, ConstraintSource = f.ConstraintSource }); // SPEC-021 §2(d): the file's own spelling
+        }
+        d.Edits = d.Edits.OrderBy(e => e.Path, StringComparer.Ordinal).ThenBy(e => e.Line).ToList();
+        // dedup identical (path, line, attribute, old) sites from overlapping facts
+        d.Edits = d.Edits.GroupBy(e => (e.Path, e.Line, e.Attribute, e.OldVersion, e.PackageId)).Select(g => g.First()).ToList(); // SPEC-021 R2-3: the evidenced spelling joins the key — a variant element sharing the line is never silently dropped
+        // an edit is verified where it is derived: exactly one occurrence of the version, in an element naming the
+        // package, at the evidence line. A site the verifier refuses is not an edit; `refusals` decides what
+        // that means for the run (apply and push refuse the whole run, ua update reports the site).
+        var established = new List<ApplyEdit>();
+        foreach (var e in d.Edits)
+        {
+            var (ok, err, _) = VerifySite(checkout, e, verifiedTexts);
+            if (ok) { established.Add(e); continue; }
+            d.Refused.Add($"{e.Path}:{e.Line} {e.OldVersion} — {err}");
+            refusals?.Add(err);
+        }
+        d.Edits = established;
+        d.Unresolved = unresolved;
+        return d;
+    }
+
     // ---- edit ownership (TraceMap #1026; the contract notice's first consumer check, item 4) ----
     // A project resolves a package through ONE site: the last operation in its evaluation that sets a version —
     // a stated Update carrying an override, a stated Update carrying a version, the reference's own override,
     // its own version, else the central pin. Every other site of that package is kept and reported, never
     // edited: an edit there changes no resolved version. A stated Update is considered only for a project that
-    // holds a reference for the same package — an Update of nothing is not an edit site. `establish`, when a
-    // checkout is given, decides the sites whose operation the scan did not state.
-    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, BoundCheckout? checkout, List<string>? unread = null)
+    // holds a reference for the same package — an Update of nothing is not an edit site. `checkout` is a
+    // checkout verified for `repo`: it decides the operation of a site the scan did not state, and confirms
+    // the one the scan did.
+    internal static (List<Fact> Owners, List<string> Kept, int Unlocated, (List<string> List, bool All) Refused) VersionOwners(Engine engine, string repo, string target, List<Fact> rows, BoundCheckout checkout, List<string>? refusals = null)
     {
         static string ProjectOf(Fact f) => f.Projects.FirstOrDefault() ?? f.Path;
         static string Site(Fact f) => $"{f.Path}:{f.Line?.ToString() ?? "?"}";
@@ -207,14 +277,15 @@ public static class Apply
             // an unlocated exact pin has no place in the order: an evidence gap (PR6 Codex r5), never a superseded site
             unlocated += refs.Count(f => f.Line is null && IsExactPin(f.DeclaredConstraint));
             var mine = updates.Where(f => string.Equals(ProjectOf(f), project, StringComparison.Ordinal)).OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ToList();
-            // a site the scan did not state is edited only when the verified checkout establishes it
+            // a site is a version site only when the verified checkout establishes it
             var refused = new List<string>();
             bool Established(Fact f)
             {
-                if (f.Operation is not null || checkout is null || f.DeclaredConstraint.Length == 0) return true;
-                if (CheckoutEstablishes(checkout, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is (string why, var notRead))
-                { refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); if (notRead) unread?.Add($"{Site(f)} {f.DeclaredConstraint} — {why}"); return false; }
-                return true;
+                if (f.DeclaredConstraint.Length == 0) return true;
+                if (CheckoutEstablishes(checkout, f, (p, l) => rows.Concat(updates).Any(r => string.Equals(r.Path, p, StringComparison.Ordinal) && r.Line == l)) is not (string why, var notRead)) return true;
+                refused.Add($"{Site(f)} {f.DeclaredConstraint} — {why}");
+                if (notRead) refusals?.Add($"stale evidence: {Site(f)} {f.DeclaredConstraint} — {why} — refused"); // a file the reader could not vouch for refuses the run
+                return false;
             }
             projects += refs.Any(f => f.DeclaredConstraint.Length > 0) ? 1 : 0;
             refs.RemoveAll(f => !Established(f));
@@ -237,6 +308,7 @@ public static class Apply
     // the checkout does not. An Include is a declaration. An Update modifies an item the project must declare
     // before it — earlier in the same project file, or in the Directory.Build.props the project imports. An
     // Update of anything else changes no resolved version. A project that imports other files is not guessed at.
+    // Where the scan DOES state the operation, the checkout at the evidence revision must state the same one.
     // null: established. Otherwise (why, notRead): the site is refused; `notRead` when the checkout's reader could not vouch for the file at all
     static (string? Why, bool NotRead) CheckoutEstablishes(BoundCheckout checkout, Fact f, Func<string, int, bool> known)
     {
@@ -245,7 +317,10 @@ public static class Apply
         var site = checkout.Read(f.Path);
         if (!site.Read) return (site.Why == SiteText.Missing ? "the file does not exist in the checkout at the evidence revision" : "not read — " + site.Why, true);
         if (f.Format == "packages.config") return (null, false);
-        if (line < 1 || line > site.Lines.Length || OperationAt(site.Lines[line - 1], f) is not string operation) return (null, false); // neither or both: the site verifier decides
+        var stated = line >= 1 && line <= site.Lines.Length ? OperationAt(site.Lines[line - 1], f) : null;
+        if (f.Operation is not null && stated is not null && stated != f.Operation) return ($"the checkout states {stated} where the evidence states {f.Operation} — rescan", false);
+        var operation = f.Operation ?? stated;
+        if (operation is null) return (null, false); // neither or both at this line, and nothing stated: the site verifier decides
         if (operation == "Include")
         {
             // stale evidence: a later Update in the same file sets the version the scan holds no row for
@@ -489,8 +564,10 @@ public static class Apply
     }
 
     // ---- site verification (SPEC-009 §5): exactly one full-selector match in the window ----
+    // The one verifier of an edit's occurrence: apply and push call it for every edit of a manifest (again,
+    // at patch time), ua update at decision time and once more before it writes.
 
-    static (bool Ok, string Error, (int Line, string Old, string New, int Col, string Resolved, string Text)? Change) VerifySite(BoundCheckout checkout, ApplyEdit e, Dictionary<string, (string Resolved, string Text)> verifiedByResolved)
+    internal static (bool Ok, string Error, (int Line, string Old, string New, int Col, string Resolved, string Text)? Change) VerifySite(BoundCheckout checkout, ApplyEdit e, Dictionary<string, (string Resolved, string Text)> verifiedByResolved)
     {
         // PR6 Baz r7/Codex r8: the edit's Path is untrusted evidence — it must resolve INSIDE the
         // canonical checkout with EVERY symlink component (and chained links) resolved (an ancestor

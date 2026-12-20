@@ -86,11 +86,6 @@ public static class Push
 
         var engine = Program.LoadEngine(fixtureDir);
         var plan = engine.BuildPlan();
-        var manifest = Apply.BuildManifest(engine, plan);
-        var repo = manifest.Waves.SelectMany(w => w.Units).Where(u => u.Edits is { Count: > 0 }).Select(u => u.Repo).Distinct().ToList();
-        if (repo.Count > 1)
-        { Console.Error.WriteLine($"error: manifest carries edits for {repo.Count} repos ({string.Join(", ", repo)}) — ua push executes ONE checkout per run"); return 1; }
-
         var mode = dryRun ? "dry-run" : openPr ? "pr" : "local";
         var report = new PushReport { Mode = mode };
 
@@ -101,21 +96,61 @@ public static class Push
             if (gitOk != 0) { Console.Error.WriteLine($"error: git CLI not available on PATH ({gitErr}) — required for checkout-backed runs"); return RefusalExit; }
         }
 
-        // execution preconditions (checked, not mutated, when dry-run with --repo)
-        if (repoDir is not null)
+        // the state of the checkout, before anything is derived from it: a dirty tree or a missing base
+        // refuses execution (checked, not mutated, when dry-run with --repo)
+        if (repoDir is not null && !CheckoutStateHolds(repoDir!, baseBranch!, out var stateFailure))
         {
-            if (!PreconditionsHold(repoDir!, baseBranch!, manifest, out var failure))
+            Console.Error.WriteLine($"error: {stateFailure}");
+            if (!dryRun) return RefusalExit;
+            report.Observations.Add(new Observed { Wave = "*", Failure = $"precondition (not mutated, dry-run): {stateFailure}" });
+        }
+
+        // The edits are derived from the tree execution would commit on top of — the base branch's commit —
+        // bound to the repository and the revision the evidence describes BEFORE anything in it is read
+        // (docs/contracts/ua-dependency-graph-v0.md §24, §26). With no checkout nothing is an edit: the
+        // report is advisory. Dry-run and execution read the same commit through the same reader, so a
+        // dry-run derives exactly the edits execution commits.
+        Apply.ApplyManifest manifest;
+        if (repoDir is null)
+        {
+            manifest = Apply.BuildManifest(engine, plan);
+            var advisory = manifest.Waves.SelectMany(w => w.Units).Where(u => u.Action == "no-edit-site" && u.Note is not null && u.Note.Contains("candidate sites:", StringComparison.Ordinal)).Select(u => $"{u.Repo}: {u.Note}").ToList();
+            if (advisory.Count > 0) report.Observations.Add(new Observed { Wave = "*", Failure = "advisory (no checkout was given) — " + string.Join(" | ", advisory) });
+        }
+        else
+        {
+            var (tree, why) = CheckoutBinding.BindCommit(repoDir!, baseBranch!, engine.RepoOfOrigin, r => engine.EvidenceRevision(r));
+            if (tree is null)
             {
-                Console.Error.WriteLine($"error: {failure}");
+                Console.Error.WriteLine($"error: checkout not verified — {why}; no edit is derived");
+                report.Observations.Add(new Observed { Wave = "*", Failure = $"checkout not verified: {why}" });
+                WriteReport(outDir, report);
+                return Apply.RefusalExit;
+            }
+            manifest = Apply.BuildManifest(engine, plan, tree);
+            if (manifest.Refusals.Count > 0)
+            {
+                foreach (var refusal in manifest.Refusals) Console.Error.WriteLine($"error: {refusal}");
+                report.Observations.Add(new Observed { Wave = "*", Failure = $"site refused: {manifest.Refusals[0]}" + (manifest.Refusals.Count > 1 ? $" (+{manifest.Refusals.Count - 1} more)" : "") });
+                WriteReport(outDir, report);
+                return Apply.RefusalExit; // an unverified site is an apply refusal wherever it happens
+            }
+            // SPEC-021 §3: idempotency-by-refusal against every existing ua/wave-* ref (needs the derived edits)
+            if (!NoPriorWave(repoDir!, manifest, out var prior))
+            {
+                Console.Error.WriteLine($"error: {prior}");
                 if (!dryRun) return RefusalExit;
-                report.Observations.Add(new Observed { Wave = "*", Failure = $"precondition (not mutated, dry-run): {failure}" });
+                report.Observations.Add(new Observed { Wave = "*", Failure = $"precondition (not mutated, dry-run): {prior}" });
             }
         }
+        var repo = manifest.Waves.SelectMany(w => w.Units).Where(u => u.Edits is { Count: > 0 }).Select(u => u.Repo).Distinct().ToList();
+        if (repo.Count > 1)
+        { Console.Error.WriteLine($"error: manifest carries edits for {repo.Count} repos ({string.Join(", ", repo)}) — ua push executes ONE checkout per run"); return 1; }
 
         foreach (var w in manifest.Waves)
         {
             var edits = w.Units.Sum(u => u.Edits?.Count ?? 0);
-            var rw = BuildReportWave(plan, manifest, w, edits, baseBranch ?? "<base>", openPr, apiBase);
+            var rw = BuildReportWave(plan, manifest, w, edits, baseBranch ?? "<base>", openPr, apiBase, repoDir is null);
             report.Waves.Add(rw);
             if (edits == 0) continue;
 
@@ -132,9 +167,21 @@ public static class Push
                 if (Git(repoDir!, $"worktree add \"{worktree}\" {rw.Branch}", out _, out var we) != 0) // NOT detached: the worktree holds the branch checked out, so commits update the branch ref
                 { Rollback(repoDir!, rw.Branch, worktree); Console.Error.WriteLine($"error: worktree creation failed: {we}"); return Fail(report, w.Index, "worktree", outDir); }
 
-                // verification + patch against the WORKTREE (the tree being committed) — SPEC-010 §3.3
+                // verification + patch against the WORKTREE (the tree being committed) — SPEC-010 §3.3. The
+                // worktree is bound before it is read, like any checkout: the repository the evidence names, at
+                // its revision, with nothing relevant changed. What was derived from the base commit is
+                // verified again here, in the tree that will hold the commit.
                 Directory.CreateDirectory(patchDir);
-                var rc = Apply.WriteVerifiedPatches(manifest, BoundCheckout.Contained(worktree), patchDir); // SPEC-021 §2(d): per-edit evidenced spelling
+                var (bound, unbound) = CheckoutBinding.Bind(worktree, engine.RepoOfOrigin, name => engine.RepoNamed(name), r => engine.EvidenceRevision(r));
+                if (bound is null)
+                {
+                    Rollback(repoDir!, rw.Branch, worktree);
+                    Console.Error.WriteLine($"error: the worktree could not be verified — {unbound}; nothing was committed");
+                    report.Observations.Add(new Observed { Wave = rw.Branch, Failure = $"worktree not verified: {unbound}" });
+                    WriteReport(outDir, report);
+                    return Apply.RefusalExit;
+                }
+                var rc = Apply.WriteVerifiedPatches(manifest, bound, patchDir); // SPEC-021 §2(d): per-edit evidenced spelling
                 if (rc != 0) { Rollback(repoDir!, rw.Branch, worktree); return rc; } // apply-semantics exit (6) — a verification refusal is an apply refusal wherever it happens
                 var patchFile = Path.Combine(patchDir, $"wave-{w.Index}.patch");
                 if (File.Exists(patchFile) && new FileInfo(patchFile).Length > 0)
@@ -212,7 +259,8 @@ public static class Push
     static List<string> PatchFiles(string patchFile) =>
         File.ReadLines(patchFile).Where(l => l.StartsWith("+++ b/", StringComparison.Ordinal)).Select(l => l[6..]).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-    static bool PreconditionsHold(string repoDir, string baseBranch, Apply.ApplyManifest manifest, out string failure)
+    // The checkout's own state, before anything is derived: a git work tree, clean, with the base branch present.
+    static bool CheckoutStateHolds(string repoDir, string baseBranch, out string failure)
     {
         failure = "";
         if (Git(repoDir, "status --porcelain", out var status, out _) != 0)
@@ -220,12 +268,18 @@ public static class Push
         if (status.Trim().Length > 0) { failure = "working tree is dirty — commit or stash first (ua push never mixes with uncommitted changes)"; return false; }
         if (Git(repoDir, $"rev-parse --verify {baseBranch}", out _, out _) != 0)
         { failure = $"base branch '{baseBranch}' does not exist in the checkout"; return false; }
-        // SPEC-021 §3: idempotency-by-refusal extends to SPELLING variants — git refs are case-sensitive,
-        // so a differently-spelled delta for the same logical upgrade would otherwise mint a second
-        // branch/PR. Compare the constructed ref against every existing ua/wave-* ref ignoring case.
-        // The ref-glob must be refs/heads/ua/** — a "ua/wave-" prefix pattern matches NOTHING in git's
-        // glob semantics (the wave- prefix is filtered here). Caught by Linux CI: macOS passed only via
-        // its case-insensitive filesystem colliding at branch creation.
+        return true;
+    }
+
+    // SPEC-021 §3: idempotency-by-refusal extends to SPELLING variants — git refs are case-sensitive,
+    // so a differently-spelled delta for the same logical upgrade would otherwise mint a second
+    // branch/PR. Compare the constructed ref against every existing ua/wave-* ref ignoring case.
+    // The ref-glob must be refs/heads/ua/** — a "ua/wave-" prefix pattern matches NOTHING in git's
+    // glob semantics (the wave- prefix is filtered here). Caught by Linux CI: macOS passed only via
+    // its case-insensitive filesystem colliding at branch creation.
+    static bool NoPriorWave(string repoDir, Apply.ApplyManifest manifest, out string failure)
+    {
+        failure = "";
         Git(repoDir, "for-each-ref --format=%(refname:short) refs/heads/ua/**", out var existingWaveRefs, out _);
         var existingFolded = existingWaveRefs.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(r => r.Trim()).Where(r => r.StartsWith("ua/wave-", StringComparison.Ordinal))
@@ -239,7 +293,8 @@ public static class Push
         return true;
     }
 
-    static ReportWave BuildReportWave(Plan plan, Apply.ApplyManifest manifest, Apply.ApplyWave w, int edits, string baseBranch, bool openPr, string apiBase)
+    // `advisory`: no checkout was verified, so nothing in the manifest is an edit — the bodies say so, and never claim a verification that did not happen
+    static ReportWave BuildReportWave(Plan plan, Apply.ApplyManifest manifest, Apply.ApplyWave w, int edits, string baseBranch, bool openPr, string apiBase, bool advisory)
     {
         var pkg = manifest.Delta.PackageName;
         var branch = $"ua/wave-{w.Index}/{pkg}-{manifest.Delta.OldVersion}-to-{manifest.Delta.NewVersion}";
@@ -248,7 +303,7 @@ public static class Push
         if (w.Condition is not null) body.Add($"condition: {w.Condition}");
         if (w.BlockedOn is not null) body.Add($"blocked-on: {w.BlockedOn}");
         body.AddRange(w.Prerequisites.Select(p => $"prerequisite: {p}"));
-        body.Add($"evidence: upgrade-authority apply.v1 verified {edits} edit(s)");
+        body.Add(advisory ? $"evidence: upgrade-authority apply.v1 advisory (no checkout verified) — 0 edit(s) derived" : $"evidence: upgrade-authority apply.v1 verified {edits} edit(s)");
         body.Add("generated-by: ua push (SPEC-010)");
         body.Add("");
 
@@ -265,7 +320,9 @@ public static class Push
                 prBody.Add($"- edit: {e.Path} ({e.Kind}, {e.EvidenceKind})");
         foreach (var f in plan.Uncertainty.Findings ?? new List<PlanFinding>())
             prBody.Add($"- finding: {f.Subject} — {f.Detail}");
-        prBody.Add("Human merges. Generated by ua push; every edit was evidence-verified against this checkout before commit.");
+        prBody.Add(advisory
+            ? "Advisory dry-run: no checkout was verified, so nothing above is an edit. Run ua push --repo <checkout> --base <branch> to derive and verify the sites against the base commit."
+            : "Human merges. Generated by ua push; every edit was evidence-verified against this checkout before commit.");
 
         var commands = new List<string> { $"git branch {branch} {baseBranch}", $"git worktree add <wt> {branch}", "<verify+patch in worktree>", "git add <patched files>", "git commit --file <msg>" };
         if (openPr) { commands.Add($"git push -u origin {branch}"); commands.Add($"POST {apiBase}/repos/<owner>/<repo>/pulls (head: {branch}, base: {baseBranch})"); }
