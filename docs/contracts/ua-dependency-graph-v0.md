@@ -1434,3 +1434,142 @@ for two repositories against one checkout are refused as before.
   when it is read (it is not part of HEAD), not by the status check.
 - **The boundary is stated for `apply` only.** `scan-estate` and the compat cache read checkouts
   through their own code and are not part of this section.
+
+## 25. Evidence intake — NuGet rows only, each qualified by evidence of its own revision, project and target
+
+Added 2026-12-20 from the two independent reviews of `4bb7d3f..2e05fbb`. They found that ingest
+read a row's ecosystem in two of its loops only, so a lock row labelled with another ecosystem
+qualified a NuGet row and reached the lock rows; that a lock row qualified a reference row taken at
+another revision, for another target, or in a project it could not be named for; and that two
+snapshots of a repository collapsed into one row across revisions. Three rules replace that. They
+tighten §21.2 and §23.2, which say *same repository* and *same revision* more loosely than ua now
+reads them. The two-review quorum has not reviewed this section.
+
+### 25.1 Which rows ua reads
+
+Decided once, before any index is built from a row (`Ingest.ReadsAsNuGet`).
+
+- A package row is NuGet's when it says so (`ecosystem` or `packageManager` is `nuget`). When it
+  names another ecosystem it is not read — whatever its package name, its manifest kind or its
+  extractor. When it names no ecosystem it is NuGet's only by naming a NuGet manifest: `csproj`,
+  `vbproj`, `fsproj`, `packages.config`, `packages.lock.json`, `deps.json`,
+  `Directory.Packages.props`.
+- The rule covers every index: consumer rows, lock rows, central pins, and the declared references
+  and resolutions that qualify other rows. A structural row — a project, a target, a solution — is
+  read unless it names another ecosystem.
+- A row not read qualifies nothing, owns nothing, pins nothing. It is counted: one coverage gap per
+  repository, by ecosystem and by what the row is, and one note on stderr for the run.
+
+Producer rows (`PackageProduced`) keep their own rule, which already refuses another ecosystem by
+name: a CI workflow that packs is not a NuGet manifest, and is not a row this section is about.
+
+### 25.2 What qualifies a reference row the scan could not name the operation of
+
+A row the scan does not state is consumer evidence only when something independent establishes
+membership (§21.2). What counts as *that something* is now four conditions, all of which must be
+known — none may be merely unknown:
+
+**A resolved direct dependency** (`packages.lock.json`, or `deps.json` build output):
+
+1. the revision of the lock row and of the reference row are both stated, and equal;
+2. the lock file's project is one project: exactly one NuGet project a scan declares where the lock
+   file sits — NuGet writes it beside its project — or, for build output, exactly one at the nearest
+   directory above it. None, or two, names no project;
+3. the lock row is for a target that project declares;
+4. when the reference row names a target, the lock row is for that target.
+
+**A declared reference of the same project** (§21.2's second source): both taken at one stated
+revision, and the declaration unconditional or for the row's own target.
+
+**A central pin** feeds only a reference taken at the revision the pin was taken at.
+
+When a resolved direct row exists for the row's package and the row is still not qualified, the
+repository's coverage says which condition failed and how many rows: *revision unknown or
+different*, *owner not established*, *target not applicable*.
+
+### 25.3 One site, several source rows
+
+A site is a package at a path and line, for one owning project, with one constraint source and
+constraint — **at one revision and for one target** (`Eligibility.SiteOf`). On disk, only an exact
+duplicate collapses: two rows of one site that say the same thing are one statement. Everything
+else stays:
+
+- a snapshot at another revision — another site, never merged with the first;
+- a row for another target at the same line — another site;
+- an older extractor's row beside a newer one's, at one revision and target — two source rows.
+
+What every reader sees is one row per site: the row that states more at that site
+(`Eligibility.StrongestPerSite` — a scan that names the operation outranks one that cannot, then
+the stronger eligibility; a tie never depends on file order). The engine holds every row as ingested
+and derives that view when it loads; the ingest's diagnostics and `Eligibility.ConsumerFacts` use
+the same function. The stronger row decides the site whichever list it arrived in, so a newer scan
+that states *Update* for a site an older scan corroborated makes that site an operation row.
+
+### 25.4 A repository taken at more than one revision
+
+When the rows of one repository were taken at more than one revision, nothing says which revision's
+rows describe it now. By default ua does not plan across revisions:
+
+- ingest keeps every row and writes one coverage gap naming the revisions and the rows taken at each;
+- the plan classifies the repository `unknown`, schedules it in no wave, and carries a gap
+  `<repo> revision` that names the revisions and the fix — *ingest one snapshot*;
+- its rows, and its lock rows — which state no revision of their own — are read by nothing: not
+  classified, not drawn as edges, not edited;
+- `ua apply --repo` refuses to bind a checkout to it (§24.1).
+
+A producer stands on its sidecar, not on its rows, and is still scheduled.
+
+### 25.5 What it withdraws — measured
+
+- **The synthetic estate, 39 repositories, real scans, four scan sets.** Pinned scans: 62 rows (37
+  corroborated, 16 unqualified, 9 derived) before and after. Draft scans: 74 rows before and after.
+  Both scans of every repository in one ingest: 76 rows on disk before, 127 after — the older scan's
+  rows now stay as source rows. A repository-level mix of the two extractors: unchanged. In every set
+  the plans, the graph edges and the coverage records are the same as the preserved runs.
+  **No classification moved.**
+- **What the stricter rule adds there:** on the pinned set, four reference rows sit beside a resolved
+  direct row and stay unqualified for a named reason — three are a row in a project with no lock file
+  of its own, beside a sibling project's lock file; one is a row whose lock row is for a target the
+  project does not declare. They were unqualified before too; the reason is new.
+- **The committed corpus:** no golden moved.
+- **The selftest's own scans** were minimal, and some leaned on what ua used to assume. They now
+  carry what a real scan carries: the project and the target behind a lock row (`app-include-locked`,
+  `app-include-update-locked`, `t-sibling`, both snapshots of `t-twice-op`, the stub scanner), and —
+  where a test appended rows to a scan — the revision of the snapshot they join and a project that
+  scan declares (`gap-scope`, `pkgcase-t10-fold`, `pkgcase-n4-honesty`).
+
+### 25.6 Open
+
+- **A row states its source only by what it says.** Rows carry no scan id or extractor: two rows of
+  one site that say the same thing are one statement, and which scan said it is not on disk. A
+  source member on each row is a change to the evidence file — for the two-review quorum, with the
+  proposal of §24.6.
+- **Lock rows state no revision.** Two snapshots of one lock file give one row when identical and a
+  typed refusal when they differ; which revision the row describes is not recorded.
+- **`ua update` reads the evidence file itself.** It takes one row per site now, but for a repository
+  taken at several revisions it still sees a row per revision. It is bound and given one rule with
+  apply, push and the task packet in the next round.
+- **The graph counts the revision gap as scan coverage.** It emits no unknown of its own for a
+  repository taken at several revisions; a named kind is a schema change.
+- **The four conditions are read from what the scan declares.** A scan that declares no project, or
+  no target, beside a lock file leaves every row of that package unqualified until it does.
+
+### 25.7 How it was proven
+
+- **Red first.** The three cases were run against the engine of `af0d0fe` with this round's tests in
+  place: `ingest-ecosystem` fails with 9 checks wrong, `ingest-corroboration` with 15,
+  `ingest-rows` at its first assertion; the tightened two-snapshot assertions of `contract-1036`
+  fail with 4. The other 259 cases pass. On the new engine all 263 pass.
+- **Both orders.** Every two-snapshot scenario is ingested with either directory first.
+- **Foreign evidence with a NuGet name.** A row carrying a NuGet package name, labelled with another
+  ecosystem, as a lock row, a declared reference, a central pin and a declared project: it qualifies
+  no row, reaches no lock rows, emits no pin and owns no lock file.
+- **Ambiguous ownership.** No project where the lock file sits; two; the lock file in the project's
+  parent directory; a project the scan declares with no target; a lock row with no target; a lock
+  row for a target the project does not declare; a lock row for a target other than the row's own.
+  Each leaves the row unqualified and names the condition. Controls: one declared project with one
+  declared target beside its lock file; a lock row for one of several declared targets; build output
+  under the project's tree.
+- **The estate.** Each scan set was run through the whole chain under a new label and compared with
+  the preserved runs: rows, plans, edges and coverage identical (§25.5). Both scan sets were
+  checksummed before and after: unchanged.

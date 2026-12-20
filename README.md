@@ -352,7 +352,7 @@ for consumers of these reports:
 | `ua audit` | Advisory worst-status report: joins an operator-provided `advisory-versions.v1` truth file (operator-provided rows, or OSV/GHSA exports) against the estate's installed versions — per (repo, version) classification with worst-status arithmetic (`affected` > `unclassified` > `not-affected`), per-advisory reasons preserved, export gaps rendered `unclassified` with a manual-review note, never fabricated clean. |
 | `ua export-packet` | Emits one wave as a self-describing [HACP](docs/contracts/hacp/README.md) task packet (digest-bound, RFC 8785 canonical) — the seam an external executor/reviewer consumes; ua's own execution of the same wave (`apply`/`push`) remains the reference path. |
 | `ua export-campaign` | The whole plan as a `campaign-manifest.v1` — every wave's packet id + digest, input/plan content hashes over raw bytes, the complete-estate campaign id — the handoff artifact for coordinating outside ua (review tooling, queues, a human process). |
-| `ua selftest` | The full offline deterministic self-check (260 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (43 fixtures — it also re-derives every dependency-graph golden's key order and both digests, and checks the graph contract's worked example). |
+| `ua selftest` | The full offline deterministic self-check (263 cases, byte-exact on Windows/macOS/Linux). The fixture validator is a separate companion command: `node tools/validate-fixtures.mjs` (43 fixtures — it also re-derives every dependency-graph golden's key order and both digests, and checks the graph contract's worked example). |
 
 ## Honesty model (the short version)
 

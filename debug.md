@@ -288,6 +288,61 @@ Verdicts:
   `stated` line at all while the new snapshot does state operations: the ingest ran on an older
   build, or only the historical directories were passed. Ingest again with this build.
 
+## WHAT INGEST READS, AND WHAT IT TAKES ON TRUST (2026-12-20)
+
+Three rules (docs/contracts/ua-dependency-graph-v0.md §25). (1) Only NuGet rows are read: a row of
+another ecosystem — or one naming no ecosystem and no NuGet manifest — qualifies nothing, is counted
+per repository, and is said once in that repository's coverage. (2) A reference row the scan could
+not name the operation of is consumer evidence only through something of its own revision, project
+and target: a resolved direct row at a known equal revision, for the one project declared where the
+lock file sits, at a target that project declares; a declared reference of the same project at the
+same revision; a central pin at the pin's revision. (3) Only an exact duplicate collapses: a snapshot
+at another revision stays beside the first, and a repository taken at more than one revision is
+`unknown` and unscheduled until one snapshot is ingested.
+
+READ BACK TO THE AGENT: counts and condition names — never package or repository names beyond what
+the operator typed.
+
+```powershell
+$fx = "C:\ua-estate\fixture"
+$ev = Get-Content (Join-Path $fx "input\package-evidence.v0.json") -Raw | ConvertFrom-Json
+
+# 0) rows by eligibility
+$ev.facts | Group-Object eligibility | ForEach-Object { "$($_.Name): $($_.Count)" }
+
+# 1) rows not read: another ecosystem, or no ecosystem and no NuGet manifest
+$ev.scanCoverage | Where-Object { @($_.gaps | Where-Object { $_ -like '*not read — another ecosystem*' }).Count -gt 0 } |
+  ForEach-Object { $g = @($_.gaps | Where-Object { $_ -like '*not read — another ecosystem*' }) -join ' | '; "$($_.repo) | $g" }
+
+# 2) reference rows that stay unqualified beside a resolved direct row, and the condition that failed
+$ev.scanCoverage | ForEach-Object { $_.gaps } | Where-Object { $_ -like '*does not qualify them:*' } |
+  ForEach-Object { if ($_ -match 'does not qualify them: (.+)$') { $Matches[1] -split ', ' } } |
+  ForEach-Object { if ($_ -match '^(.*?) \((\d+)\)$') { [pscustomobject]@{ Condition = $Matches[1]; Rows = [int]$Matches[2] } } } |
+  Group-Object Condition | Sort-Object Name | ForEach-Object { "$($_.Name): $(($_.Group | Measure-Object Rows -Sum).Sum)" }
+
+# 3) a repository whose evidence was taken at more than one revision
+$ev.scanCoverage | Where-Object { @($_.gaps | Where-Object { $_ -like 'evidence taken at * revisions*' }).Count -gt 0 } |
+  ForEach-Object { $g = @($_.gaps | Where-Object { $_ -like 'evidence taken at*' }) -join ' | '; "$($_.repo) | $g" }
+$repo = 'svc'
+$ev.facts | Where-Object repo -eq $repo | Where-Object { $_.commitSha } | Group-Object commitSha | ForEach-Object { "$($_.Name): $($_.Count)" }
+```
+
+Verdicts:
+- step 1 names a repository: its scan holds rows of another ecosystem. Correct and expected for a
+  mixed repository; nothing of those rows was used for NuGet. A row naming no ecosystem and no NuGet
+  manifest is a scanner contract question — report it; do not hand it a kind.
+- step 2 — `owner not established`: the scan declares no project, or more than one, where the lock
+  file sits (a lock file in a parent directory counts as none: NuGet writes it beside its project).
+  Rescan; if the scan is right, the repository is a consumer through its own lock row and no edit is
+  derived from that reference.
+- step 2 — `target not applicable`: the lock row is for a target the project does not declare, or
+  not for the row's own target, or the scan declares no target for the project. Rescan.
+- step 2 — `revision unknown or different`: the lock row and the reference row are not both at one
+  stated revision. Rescan; evidence built from two snapshots cannot qualify itself.
+- step 3 names a repository: two snapshots of it were ingested as one. Ingest one scan directory for
+  it (the last line shows the rows per revision); the repository stays `unknown` and unscheduled and
+  `ua apply --repo` refuses it until then.
+
 ## THE CHECKOUT AND `ua apply --repo` — bound before it is read (2026-12-20)
 
 `ua apply --repo` now reads the checkout only after showing that it is the repository the evidence

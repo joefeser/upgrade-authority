@@ -193,11 +193,37 @@ public static class Eligibility
     // a row that establishes membership on its own
     public static bool IsConsumerEvidence(Fact fact, string? source) => Of(fact, source) is Declared or Corroborated;
 
+    // ---- one site, several source rows ----
+    // Rows from different sources stay separate on disk: a snapshot at another revision, a row per
+    // target, an older extractor's row beside a newer one's. A reader sees ONE row per site — the row
+    // that states more, at its own revision and target. A row of another revision or target is another
+    // site (docs/contracts/ua-dependency-graph-v0.md §25).
+    public static (string Repo, string Pkg, string Path, int? Line, string Owner, string Source, string Constraint, string Revision, string Tfm) SiteOf(Fact f)
+        => (f.Repo, f.PackageId.ToLowerInvariant(), f.Path, f.Line, f.Format == "packages.config" ? "" : f.Projects.FirstOrDefault() ?? f.Path, f.ConstraintSource, f.DeclaredConstraint, f.CommitSha ?? "", (f.Tfm ?? "").ToLowerInvariant());
+    // two rows of one site that say the same thing are one statement, however many times it was scanned
+    public static bool SameStatement(Fact a, Fact b)
+        => SiteOf(a) == SiteOf(b) && a.Operation == b.Operation && a.Eligibility == b.Eligibility && a.OperationReason == b.OperationReason
+           && a.Guards == b.Guards && a.EndLine == b.EndLine && string.Join("\0", a.Projects) == string.Join("\0", b.Projects);
+    public static int States(Fact x) => (x.Operation is not null ? 100 : 0) + (x.Eligibility == Declared ? 2 : x.Eligibility == Corroborated ? 1 : 0);
+    // how much a row states, then what it says, so the choice never depends on file order
+    static string TieBreak(Fact x) => $"{x.OperationReason ?? ""}\0{x.Guards ?? ""}\0{x.EndLine?.ToString() ?? ""}";
+    // The rows of one evidence file, one per site, in file order.
+    public static List<Fact> StrongestPerSite(IEnumerable<Fact> rows)
+    {
+        var best = new Dictionary<(string, string, string, int?, string, string, string, string, string), Fact>();
+        foreach (var f in rows)
+        {
+            var key = SiteOf(f);
+            if (!best.TryGetValue(key, out var held) || States(f) > States(held) || (States(f) == States(held) && string.CompareOrdinal(TieBreak(f), TieBreak(held)) < 0)) best[key] = f;
+        }
+        return rows.Where(best.ContainsValue).ToList();
+    }
+
     // The consumer rows of one evidence file: declarations, corroborated rows, and the central
     // pins they cite. Everything else is edit-site metadata (kept on disk, never a consumer).
     public static List<Fact> ConsumerFacts(PackageEvidence evidence)
     {
-        var rows = evidence.Facts;
+        var rows = StrongestPerSite(evidence.Facts);
         var cites = rows.Where(f => IsConsumerEvidence(f, evidence.Source))
             .Select(f => (Repo: f.Repo, Pkg: f.PackageId.ToLowerInvariant())).ToHashSet();
         return rows.Where(f => IsConsumerEvidence(f, evidence.Source)

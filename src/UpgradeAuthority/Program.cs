@@ -1729,11 +1729,13 @@ public static class Program
             {
                 var scratchG = Path.Combine(Path.GetTempPath(), "ua-g15c-" + Guid.NewGuid().ToString("N")[..8]);
                 CopyDir(Path.Combine(richG, "scans", "svc"), scratchG);
-                File.AppendAllText(Path.Combine(scratchG, "facts.ndjson"),
-                    "{\"factId\":\"fact-nopin0001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App.csproj\",\"startLine\":9,\"endLine\":9},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoPin.Package\",\"version\":\"\"}}\n" +
-                    "{\"factId\":\"fact-nopinlock1\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App/packages.lock.json\",\"startLine\":9,\"endLine\":9,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"NoPin.Package\",\"version\":\"1.0.0\",\"resolvedVersion\":\"1.0.0\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/App/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}\n" +
-                    "{\"factId\":\"fact-nolock001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/App.csproj\",\"startLine\":10,\"endLine\":10},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoLock.Package\",\"version\":\"\"}}\n");
-                var outG = Path.Combine(Path.GetTempPath(), "ua-g15c-out-" + Guid.NewGuid().ToString("N")[..8]);
+                // the appended rows belong to the snapshot they join — one revision, a project the scan declares, a target it declares (contract §25)
+                var shaG = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratchG, "scan-manifest.json"))).RootElement.GetProperty("commitSha").GetString()!;
+                File.AppendAllText(Path.Combine(scratchG, "facts.ndjson"), (
+                    "{\"factId\":\"fact-nopin0001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/Worker/Worker.csproj\",\"startLine\":9,\"endLine\":9},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoPin.Package\",\"version\":\"\"}}\n" +
+                    "{\"factId\":\"fact-nopinlock1\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/Worker/packages.lock.json\",\"startLine\":9,\"endLine\":9,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"NoPin.Package\",\"version\":\"1.0.0\",\"resolvedVersion\":\"1.0.0\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/Worker/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}\n" +
+                    "{\"factId\":\"fact-nolock001\",\"scanId\":\"scan-svc\",\"repo\":\"svc\",\"commitSha\":\"c1\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{\"filePath\":\"src/Worker/Worker.csproj\",\"startLine\":10,\"endLine\":10},\"properties\":{\"ecosystem\":\"nuget\",\"manifestKind\":\"csproj\",\"packageName\":\"NoLock.Package\",\"version\":\"\"}}\n").Replace("\"commitSha\":\"c1\"", $"\"commitSha\":\"{shaG}\"", StringComparison.Ordinal));
+            var outG = Path.Combine(Path.GetTempPath(), "ua-g15c-out-" + Guid.NewGuid().ToString("N")[..8]);
                 if (Ingest.Run(new[] { scratchG }, outG, Path.Combine(richG, "sidecars", "producer-evidence.v0.json"), Path.Combine(richG, "sidecars", "ownership.v0.json"), Path.Combine(richG, "sidecars", "delta.json")) != 0) throw new Exception("nopin ingest failed");
                 var covG = JsonDocument.Parse(File.ReadAllText(Path.Combine(outG, "input", "package-evidence.v0.json"))).RootElement.GetProperty("scanCoverage")[0];
                 var gapsG = string.Join("\n", covG.GetProperty("gaps").EnumerateArray().Select(g2 => g2.GetString()));
@@ -1916,8 +1918,11 @@ public static class Program
             Directory.CreateDirectory(r.ScanOutDir);
             var n = string.IsNullOrEmpty(r.RepoName) ? Path.GetFileName(r.RepoPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) : r.RepoName;
             File.WriteAllText(Path.Combine(r.ScanOutDir, "facts.ndjson"),
-                $"{{\"factId\":\"fact-stub-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App.csproj\",\"startLine\":4,\"endLine\":4}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packagereference\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\"}}}}\n" +
-                $"{{\"factId\":\"fact-stub-lock-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/packages.lock.json\",\"startLine\":5,\"endLine\":5,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\",\"resolvedVersion\":\"12.0.3\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/App/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}}}\n");
+                $"{{\"factId\":\"fact-stub-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/App.csproj\",\"startLine\":4,\"endLine\":4}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packagereference\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\"}}}}\n" +
+                $"{{\"factId\":\"fact-stub-lock-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"factType\":\"PackageReferenced\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/packages.lock.json\",\"startLine\":5,\"endLine\":5,\"extractorId\":\"NuGetLockfileExtractor\",\"extractorVersion\":\"nuget-lockfile/0.1.0\"}},\"properties\":{{\"ecosystem\":\"nuget\",\"manifestKind\":\"packages.lock.json\",\"packageName\":\"Newtonsoft.Json\",\"version\":\"12.0.3\",\"resolvedVersion\":\"12.0.3\",\"dependencyRelation\":\"direct\",\"lockfilePath\":\"src/App/packages.lock.json\",\"lockfileHash\":\"00000000000000000000000000000000\",\"targetFramework\":\"net8.0\",\"dependencyGroup\":\"lockfile\",\"sourceKind\":\"lockfile\"}}}}\n" +
+                $"{{\"factId\":\"fact-stub-project-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"projectPath\":\"src/App/App.csproj\",\"factType\":\"ProjectDeclared\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/App.csproj\",\"startLine\":1,\"endLine\":1,\"extractorId\":\"ProjectFileExtractor\",\"extractorVersion\":\"project-file/0.4.2\"}},\"properties\":{{\"path\":\"src/App/App.csproj\"}}}}\n" +
+                $"{{\"factId\":\"fact-stub-tfm-{n}\",\"scanId\":\"scan-stub\",\"repo\":\"{n}\",\"commitSha\":\"{r.HeadSha}\",\"projectPath\":\"src/App/App.csproj\",\"factType\":\"TargetFrameworkDeclared\",\"ruleId\":\"project.file.v1\",\"evidenceTier\":\"Tier2Structural\",\"evidence\":{{\"filePath\":\"src/App/App.csproj\",\"startLine\":1,\"endLine\":1,\"extractorId\":\"ProjectFileExtractor\",\"extractorVersion\":\"project-file/0.4.2\"}},\"properties\":{{\"targetFramework\":\"net8.0\"}}}}\n");
+
             File.WriteAllText(Path.Combine(r.ScanOutDir, "scan-manifest.json"),
                 $"{{\"scanId\":\"scan-stub\",\"repoName\":\"{n}\",\"remoteUrl\":null,\"branch\":\"main\",\"commitSha\":\"{r.HeadSha}\",\"scannerVersion\":\"stub\",\"buildStatus\":\"Succeeded\",\"knownGaps\":[]}}\n");
             return 0;
@@ -3614,7 +3619,7 @@ public static class Program
             var s7 = Path.Combine(Path.GetTempPath(), "ua-pc21g-" + Guid.NewGuid().ToString("N")[..8]);
             CopyDir(fc6, s7);
             var px7 = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(s7, "input", "package-evidence.v0.json")))!;
-            px7["facts"]!.AsArray().Add(System.Text.Json.Nodes.JsonNode.Parse("{\"repo\":\"caseA\",\"packageId\":\"newtonsoft.json\",\"declaredConstraint\":\"12.0.3\",\"format\":\"packages.config\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":3,\"projects\":[\"src/B.csproj\"],\"commitSha\":\"c1\",\"path\":\"src/B.csproj\"}")!);
+            px7["facts"]!.AsArray().Add(System.Text.Json.Nodes.JsonNode.Parse("{\"repo\":\"caseA\",\"packageId\":\"newtonsoft.json\",\"declaredConstraint\":\"12.0.3\",\"format\":\"packages.config\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"line\":3,\"projects\":[\"src/B.csproj\"],\"commitSha\":\"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c01\",\"path\":\"src/B.csproj\"}")!);
             File.WriteAllText(Path.Combine(s7, "input", "package-evidence.v0.json"), px7.ToJsonString());
             var plan7 = LoadEngine(s7).BuildPlan();
             var caseA7 = plan7.Repos.First(r => r.Repo == "caseA");
@@ -3736,7 +3741,7 @@ public static class Program
                 var f0 = pxV["facts"]![0]!;
                 pxV["facts"] = new System.Text.Json.Nodes.JsonArray(
                     f0.DeepClone(),
-                    System.Text.Json.Nodes.JsonNode.Parse("{\"repo\":\"caseA\",\"packageId\":\"newtonsoft.json\",\"declaredConstraint\":\"12.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"projects\":[],\"commitSha\":\"c4\",\"path\":\"src/App.csproj\"}")!); // exact pin, NO line
+                    System.Text.Json.Nodes.JsonNode.Parse("{\"repo\":\"caseA\",\"packageId\":\"newtonsoft.json\",\"declaredConstraint\":\"12.0.3\",\"format\":\"packagereference\",\"constraintSource\":\"Project\",\"tfm\":\"net8.0\",\"projects\":[],\"commitSha\":\"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c01\",\"path\":\"src/App.csproj\"}")!); // exact pin, NO line — at the revision of the row beside it
                 File.WriteAllText(Path.Combine(sV, "input", "package-evidence.v0.json"), pxV.ToJsonString());
                 var mV = Apply.BuildManifest(LoadEngine(sV), LoadEngine(sV).BuildPlan());
                 var unitV = mV.Waves.SelectMany(w2 => w2.Units).Single(u2 => u2.Repo == "caseA");
@@ -5681,6 +5686,7 @@ public static class Program
         const string capable = "project-file/0.0.0-synthetic"; // a SYNTHETIC qualifying extractor — UA knows no real one yet
         const string widget = "Example.Widget";
         var seq = 0;
+        const string placeholder = "0000000000000000000000000000000000000001"; // the revision every scan of this suite is taken at unless a case says otherwise
         // one scanner row, byte-for-byte the pinned shape (properties are strings, identity is synthetic)
         string Row(string repo, string type, string file, int line, string pkg, Dictionary<string, string> props, string extractorId, string extractor, string? projectPath = null)
         {
@@ -5733,8 +5739,19 @@ public static class Program
         // ---- the witnesses, from the real reproduction: Include and Update are the SAME row to the scanner ----
         Scan("app-orphan", Ref("app-orphan", "src/App.csproj", 6, widget, "1.0.0", legacy));                                   // an orphan Update (the row cannot say so)
         Scan("app-include-update", Ref("app-include-update", "src/App.csproj", 6, widget, "1.0.0", legacy), Ref("app-include-update", "src/App.csproj", 7, widget, "1.1.0", legacy));
-        Scan("app-include-locked", Ref("app-include-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Lock("app-include-locked", "src/packages.lock.json", 5, widget, "1.0.0", "direct"));
-        Scan("app-include-update-locked", Ref("app-include-update-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Ref("app-include-update-locked", "src/App.csproj", 7, widget, "1.1.0", legacy), Lock("app-include-update-locked", "src/packages.lock.json", 5, widget, "1.1.0", "direct")); // a real Include and the Update that supersedes it: one project, one lock row
+        string Declared(string repo, string type, string projectPath, string property, string value, string? ecosystem = null) => JsonSerializer.Serialize(new
+        {
+            factId = $"fact-{++seq:D20}", scanId = $"scan-{repo}", repo, commitSha = placeholder, projectPath, factType = type, ruleId = "project.file.v1",
+            evidenceTier = "Tier2Structural", sourceSymbol = (string?)null, targetSymbol = (string?)null, contractElement = (string?)null,
+            evidence = new { filePath = projectPath, startLine = 1, endLine = 1, snippetHash = (string?)null, extractorId = "ProjectFileExtractor", extractorVersion = legacy },
+            properties = ecosystem is null ? new Dictionary<string, string> { [property] = value } : new Dictionary<string, string> { [property] = value, ["ecosystem"] = ecosystem },
+        });
+        string ProjectAt(string repo, string path, string? ecosystem = null) => Declared(repo, "ProjectDeclared", path, "path", path, ecosystem);
+        string Targets(string repo, string path, params string[] tfms) => string.Join("\n", tfms.Select(t => Declared(repo, "TargetFrameworkDeclared", path, "targetFramework", t)));
+        Scan("app-include-locked", Ref("app-include-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Lock("app-include-locked", "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+            ProjectAt("app-include-locked", "src/App.csproj"), Targets("app-include-locked", "src/App.csproj", "net8.0")); // the lock file sits beside one declared project, for a target it declares
+        Scan("app-include-update-locked", Ref("app-include-update-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Ref("app-include-update-locked", "src/App.csproj", 7, widget, "1.1.0", legacy), Lock("app-include-update-locked", "src/packages.lock.json", 5, widget, "1.1.0", "direct"),
+            ProjectAt("app-include-update-locked", "src/App.csproj"), Targets("app-include-update-locked", "src/App.csproj", "net8.0")); // a real Include and the Update that supersedes it: one project, one lock row
         Scan("app-transitive-locked", Ref("app-transitive-locked", "src/App.csproj", 6, widget, "1.0.0", legacy), Lock("app-transitive-locked", "src/packages.lock.json", 5, widget, "1.0.0", "transitive")); // transitive is NOT direct consumption
         Scan("app-cpm-orphan", Ref("app-cpm-orphan", "src/App.csproj", 6, widget, "", legacy), Ref("app-cpm-orphan", "src/App.csproj", 7, "Example.Other", "", legacy),
             Pin("app-cpm-orphan", "Directory.Packages.props", 3, widget, "1.0.0"), Pin("app-cpm-orphan", "Directory.Packages.props", 4, "Example.Other", "2.0.0")); // versionless rows: the pin correlation is what would give them a version
@@ -6117,7 +6134,7 @@ public static class Program
             Scan("t-guard", StatedRef("t-guard", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", draft, "unqualified"));               // stated, and not qualified by the scan
             Scan("t-import", StatedRef("t-import", "Directory.Build.props", 3, widget, "", "src/Api/Api.csproj"), StatedRef("t-import", "Directory.Build.props", 3, widget, "", "src/Worker/Worker.csproj"),
                 Pin("t-import", "Directory.Packages.props", 6, widget, "1.0.0"));                                                             // one shared declaration, two owning projects, one pin
-            Scan("t-sibling", Project("t-sibling", "src/A/A.csproj"), Project("t-sibling", "src/B/B.csproj"),
+            Scan("t-sibling", Project("t-sibling", "src/A/A.csproj"), Framework("t-sibling", "src/A/A.csproj", "net8.0"), Project("t-sibling", "src/B/B.csproj"),
                 Ref("t-sibling", "src/A/A.csproj", 6, widget, "1.0.0", legacy), Lock("t-sibling", "src/A/packages.lock.json", 5, widget, "1.0.0", "direct"),
                 Ref("t-sibling", "src/B/B.csproj", 6, widget, "1.0.0", legacy));                                                               // A resolves the package; B's row has no resolution of its own
             Scan("t-target", Project("t-target", "src/Api/Api.csproj"), Framework("t-target", "src/Api/Api.csproj", "net10.0"),
@@ -6232,8 +6249,10 @@ public static class Program
                 var historical = Snapshot("twice-historical", twice, Ref(twice, "src/App.csproj", 6, widget, "1.0.0", legacy));                        // under the pinned extractor: a row that cannot say Include from Update
                 var current = Snapshot("twice-current", twice, StatedRef(twice, "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj"));
                 // the historical scan corroborated this site through a resolved direct dependency; the new scan states that it is an Update
-                var historicalOp = Snapshot("twice-op-historical", twiceOp, Ref(twiceOp, "src/App.csproj", 6, widget, "1.0.0", legacy), Lock(twiceOp, "src/packages.lock.json", 5, widget, "1.0.0", "direct"));
-                var currentOp = Snapshot("twice-op-current", twiceOp, Op(twiceOp, "src/App.csproj", 6, widget, "Update", "modification", "1.0.0", projectPath: "src/App.csproj"), Lock(twiceOp, "src/packages.lock.json", 5, widget, "1.0.0", "direct"));
+                var historicalOp = Snapshot("twice-op-historical", twiceOp, Ref(twiceOp, "src/App.csproj", 6, widget, "1.0.0", legacy), Lock(twiceOp, "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+                    Project(twiceOp, "src/App.csproj"), Framework(twiceOp, "src/App.csproj", "net8.0"));
+                var currentOp = Snapshot("twice-op-current", twiceOp, Op(twiceOp, "src/App.csproj", 6, widget, "Update", "modification", "1.0.0", projectPath: "src/App.csproj"), Lock(twiceOp, "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+                    Project(twiceOp, "src/App.csproj"), Framework(twiceOp, "src/App.csproj", "net8.0"));
                 var ownTwice = Path.Combine(sidecars, "ownership-1036-twice.json");
                 File.WriteAllText(ownTwice, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { twice, twiceOp, "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
                 var read = 0;
@@ -6245,9 +6264,14 @@ public static class Program
                     var dir = Path.Combine(root, "fixtures-1036", $"twice-{++read}"); Directory.CreateDirectory(dir);
                     if (Ingest.Run([.. includeScans, .. updateScans, ScanDir("lib-producer")], dir, Path.Combine(sidecars, "producer-evidence.v0.json"), ownTwice, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero ({readLabel})");
                     var e2 = EvidenceOf(dir);
-                    string RowsOf(string repo) => string.Join(",", e2.Facts.Where(f => f.Repo == repo && f.PackageId == widget && f.ConstraintSource != "Directory.Packages.props").OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).Select(f => $"{f.ConstraintSource}={f.Eligibility}/{f.Operation ?? "-"}"));
-                    Want($"{readLabel}: the Include", RowsOf(twice), "Project=declared/Include");
-                    Want($"{readLabel}: the Update", RowsOf(twiceOp), "Project=unqualified/Update");
+                    // on disk every source row; what a reader sees is the row that states more at the site
+                string RowsIn(string repo, IEnumerable<Fact> rows) => string.Join(",", rows.Where(f => f.Repo == repo && f.PackageId == widget && f.ConstraintSource != "Directory.Packages.props").OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ThenBy(f => f.Operation ?? "", StringComparer.Ordinal).Select(f => $"{f.ConstraintSource}={f.Eligibility}/{f.Operation ?? "-"}"));
+                string RowsOf(string repo) => RowsIn(repo, e2.Facts);
+                string SeenOf(string repo) => RowsIn(repo, (LoadEngine(dir).FactsView.GetValueOrDefault(repo) ?? []).Concat(LoadEngine(dir).UnqualifiedView.GetValueOrDefault(repo) ?? [])); // what a reader sees: one row per site
+                    Want($"{readLabel}: the Include, on disk", RowsOf(twice), "Project=corroborated/-,Project=declared/Include"); // the older scan's row is corroborated by the declaration beside it and stays a source row
+                    Want($"{readLabel}: the Include, as read", SeenOf(twice), "Project=declared/Include");
+                    Want($"{readLabel}: the Update, on disk", RowsOf(twiceOp), "Project=corroborated/-,Project=unqualified/Update");
+                    Want($"{readLabel}: the Update, as read", SeenOf(twiceOp), "Project=unqualified/Update");
                     var plan2 = PlanOf(dir);
                     Want($"{readLabel}: the stated Include is a consumer", ClassOf(plan2, twice), "affected");
                     Want($"{readLabel}: the Update's repository is a consumer on its lockfile", ClassOf(plan2, twiceOp), "affected");
@@ -6271,7 +6295,6 @@ public static class Program
         // ---- the checkout is bound before anything in it is read (contract §24) ----
         // What follows goes through the real apply entry point. The reader itself — what it refuses, what it
         // costs, what it hands back — is driven with counting fakes in CheckoutBoundarySelfTest.
-        const string placeholder = "0000000000000000000000000000000000000001";
         (int Rc, string Err) Captured(Func<int> run)
         {
             var prior = Console.Error; var sw = new StringWriter();
@@ -6284,7 +6307,7 @@ public static class Program
             .SelectMany(u => u.TryGetProperty("edits", out var ed) ? ed.EnumerateArray() : (IEnumerable<JsonElement>)Array.Empty<JsonElement>())
             .Select(x => $"{x.GetProperty("path").GetString()}|{x.GetProperty("line").GetInt32()}|{x.GetProperty("oldVersion").GetString()}->{x.GetProperty("newVersion").GetString()}"));
         // a repository whose consumer evidence is a lock file beside a site the scan cannot name the operation of
-        void BindScan(string repo, string site) => Scan(repo, Ref(repo, site, 6, widget, "1.0.0", legacy), Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct"));
+        void BindScan(string repo, string at) => Scan(repo, Ref(repo, at, 6, widget, "1.0.0", capable, declaration: "include")); // a declaration the scan states: a consumer with no lock file behind it
         BindScan("b-snap", "src/App.csproj");
         BindScan("b-out", "../outside.csproj");
         BindScan("b-own", "src/App.csproj");
@@ -6294,7 +6317,10 @@ public static class Program
         string BindFixture(string name, params string[] repos)
         {
             var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
-            if (Ingest.Run([.. repos.Select(ScanDir), ScanDir("lib-producer")], dir, Path.Combine(sidecars, "producer-evidence.v0.json"), ownBind, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero ({name})");
+            var prior = Ingest.ExplicitDeclaration;
+            Ingest.ExplicitDeclaration = (extractor, props) => extractor == capable && props is not null && props.TryGetValue("syntheticDeclaration", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+            try { if (Ingest.Run([.. repos.Select(ScanDir), ScanDir("lib-producer")], dir, Path.Combine(sidecars, "producer-evidence.v0.json"), ownBind, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero ({name})"); }
+            finally { Ingest.ExplicitDeclaration = prior; }
             return dir;
         }
         var declaredLines = Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />");
@@ -6459,6 +6485,193 @@ public static class Program
             var outX = Path.Combine(root, "apply-bind", "git-ignored-site");
             RefusedBy("a site HEAD does not hold", fixtureX, cloneX, outX, "stale evidence: ignored-dir/x.csproj:6 1.0.0 — not read — is not part of the revision the evidence was taken at — refused");
             if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        // ---- item 4: an ecosystem is decided before a row is indexed; a row is qualified only by evidence of its own
+        // revision, project and target; rows from different sources are kept apart ----
+        string With(string row, string key, string value) { var n = System.Text.Json.Nodes.JsonNode.Parse(row)!; n["properties"]![key] = value; return n.ToJsonString(); }
+        string Without(string row, params string[] keys) { var n = System.Text.Json.Nodes.JsonNode.Parse(row)!; foreach (var key in keys) n["properties"]!.AsObject().Remove(key); return n.ToJsonString(); }
+        string At(string row, string commit) { var n = System.Text.Json.Nodes.JsonNode.Parse(row)!; n["commitSha"] = commit; return n.ToJsonString(); }
+        string Foreign(string row, string ecosystem) => With(With(row, "ecosystem", ecosystem), "packageManager", ecosystem);
+        const string sha2 = "0000000000000000000000000000000000000002";
+        const string site = "src/App.csproj";
+        string ShapeOf(PackageEvidence e, string repo) => string.Join(",", e.Facts.Where(f => f.Repo == repo && f.PackageId.Equals(widget, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).ThenBy(f => f.Tfm, StringComparer.Ordinal)
+            .Select(f => $"{f.ConstraintSource}={f.Eligibility}/{f.Operation ?? "-"}/{(string.IsNullOrEmpty(f.CommitSha) ? "norev" : f.CommitSha[^1])}/{f.Tfm ?? ""}"));
+        List<string> LockRowsOf(string fx) => File.Exists(Path.Combine(fx, "input", "lockfile-rows.v2.json"))
+            ? JsonDocument.Parse(File.ReadAllText(Path.Combine(fx, "input", "lockfile-rows.v2.json"))).RootElement.GetProperty("repos").EnumerateArray()
+                .SelectMany(r => r.GetProperty("rows").EnumerateArray().Select(x => $"{r.GetProperty("repo").GetString()}|{x.GetProperty("packageId").GetString()}|{x.GetProperty("lockfile").GetString()}|{x.GetProperty("tfm").GetString()}")).ToList()
+            : [];
+
+        Case("ingest-ecosystem (a row of another ecosystem is decided before it is indexed: it qualifies no NuGet row, reaches no lock rows and no pin, and owns no lock file; a row that names no NuGet kind is not read)", () =>
+        {
+            var bad = new List<string>();
+            void Want(string what, string got, string want) { if (got != want) bad.Add($"{what}: [{got}] (want [{want}])"); }
+            Scan("x-foreign-lock", Ref("x-foreign-lock", site, 6, widget, "1.0.0", legacy), Foreign(Lock("x-foreign-lock", "poetry.lock", 5, widget, "1.0.0", "direct"), "python"));
+            Scan("x-foreign-declared", Ref("x-foreign-declared", site, 6, widget, "1.0.0", legacy), Foreign(Ref("x-foreign-declared", site, 7, widget, "1.0.0", capable, declaration: "include"), "python"));
+            Scan("x-foreign-pin", Ref("x-foreign-pin", site, 6, widget, "", legacy), Foreign(Pin("x-foreign-pin", "Directory.Packages.props", 3, widget, "1.0.0"), "python"));
+            Scan("x-foreign-owner", Ref("x-foreign-owner", site, 6, widget, "1.0.0", legacy), Lock("x-foreign-owner", "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+                ProjectAt("x-foreign-owner", site, "python")); // the only project the scan declares where the lock file sits is not a NuGet one
+            Scan("x-no-kind", Without(With(Ref("x-no-kind", site, 6, widget, "1.0.0", legacy), "manifestKind", "pyproject.toml"), "ecosystem", "packageManager", "sourceKind", "surfaceKind"));
+            Scan("x-nuget-kind", Without(Ref("x-nuget-kind", site, 6, widget, "1.0.0", legacy), "ecosystem", "packageManager"));
+            Scan("x-mixed-ok", Ref("x-mixed-ok", "src/Other.csproj", 6, widget, "1.0.0", legacy), Lock("x-mixed-ok", "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+                ProjectAt("x-mixed-ok", "src/pyproject.toml", "python"), ProjectAt("x-mixed-ok", "src/Other.csproj"), Targets("x-mixed-ok", "src/Other.csproj", "net8.0"));
+            var fx = Path.Combine(root, "fixtures-x", "ecosystem"); Directory.CreateDirectory(fx);
+            if (IngestInto(fx, "x-foreign-lock", "x-foreign-declared", "x-foreign-pin", "x-foreign-owner", "x-no-kind", "x-nuget-kind", "x-mixed-ok") != 0) throw new Exception("ingest exited non-zero");
+            var e = EvidenceOf(fx);
+            Want("a python lock row beside a NuGet row", ShapeOf(e, "x-foreign-lock"), "Project=unqualified/-/1/");
+            Want("a python declaration beside a NuGet row", ShapeOf(e, "x-foreign-declared"), "Project=unqualified/-/1/");
+            Want("a python pin beside a NuGet row", ShapeOf(e, "x-foreign-pin"), "Project=unqualified/-/1/");
+            Want("a python project where the lock file sits", ShapeOf(e, "x-foreign-owner"), "Project=unqualified/-/1/");
+            Want("a row that names no NuGet kind", e.Facts.Count(f => f.Repo == "x-no-kind").ToString(), "0");
+            Want("a NuGet row that states no ecosystem", ShapeOf(e, "x-nuget-kind"), "Project=unqualified/-/1/");
+            Want("control: the one NuGet project beside the lock file", ShapeOf(e, "x-mixed-ok"), "Project=corroborated/-/1/");
+            var lockRows = LockRowsOf(fx);
+            if (lockRows.Any(l => l.Contains("poetry.lock", StringComparison.Ordinal))) bad.Add($"a row of another ecosystem reached the lock rows: {string.Join(" ; ", lockRows)}");
+            if (lockRows.Count != 2 || lockRows.Count(l => l.StartsWith("x-foreign-owner|", StringComparison.Ordinal)) != 1 || lockRows.Count(l => l.StartsWith("x-mixed-ok|", StringComparison.Ordinal)) != 1)
+                bad.Add($"the NuGet lock rows and only those (got {string.Join(" ; ", lockRows)})");
+            foreach (var repo in new[] { "x-foreign-lock", "x-foreign-declared", "x-foreign-pin", "x-foreign-owner" })
+            {
+                var gaps = CoverageOf(e, repo)?.Gaps ?? [];
+                if (!gaps.Any(g => g.Contains("ecosystem 'python'", StringComparison.Ordinal) || g.Contains("another ecosystem", StringComparison.Ordinal)))
+                    bad.Add($"{repo}: the coverage must say that rows of another ecosystem were not read (got [{string.Join(" | ", gaps)}])");
+            }
+            if (bad.Count > 0) throw new Exception($"{bad.Count} ecosystem check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("ingest-corroboration (a resolved direct row qualifies a reference row only at a known, equal revision, for a project it unambiguously belongs to, at a target that project declares — the same for a declared reference and for a central pin)", () =>
+        {
+            var bad = new List<string>();
+            void Want(string what, string got, string want) { if (got != want) bad.Add($"{what}: [{got}] (want [{want}])"); }
+            string Site(string repo) => Ref(repo, site, 6, widget, "1.0.0", legacy);
+            string RefAt(string repo, string tfm) => With(Site(repo), "targetFramework", tfm);
+            string Beside(string repo) => Lock(repo, "src/packages.lock.json", 5, widget, "1.0.0", "direct");
+            string LockTfm(string repo, string tfm) => With(Beside(repo), "targetFramework", tfm);
+            string Deps(string repo) => Without(With(With(With(Lock(repo, "deps.json", 1, widget, "1.0.0", "direct"), "manifestKind", "deps.json"), "manifestPath", "src/App/bin/Debug/net8.0/deps.json"), "targetFramework", "net8.0"), "lockfilePath", "lockfileHash");
+            Scan("x-lock-norev", Site("x-lock-norev"), At(Beside("x-lock-norev"), "unknown"), ProjectAt("x-lock-norev", site), Targets("x-lock-norev", site, "net8.0"));
+            Scan("x-lock-rev2", Site("x-lock-rev2"), At(Beside("x-lock-rev2"), sha2), ProjectAt("x-lock-rev2", site), Targets("x-lock-rev2", site, "net8.0"));
+            Scan("x-ref-norev", At(Site("x-ref-norev"), "unknown"), Beside("x-ref-norev"), ProjectAt("x-ref-norev", site), Targets("x-ref-norev", site, "net8.0"));
+            Scan("x-ref-rev2", At(Site("x-ref-rev2"), sha2), Beside("x-ref-rev2"), ProjectAt("x-ref-rev2", site), Targets("x-ref-rev2", site, "net8.0"));
+            Scan("x-owner-none", Site("x-owner-none"), Lock("x-owner-none", "packages.lock.json", 5, widget, "1.0.0", "direct"), ProjectAt("x-owner-none", site), Targets("x-owner-none", site, "net8.0"));
+            Scan("x-owner-two", Site("x-owner-two"), Beside("x-owner-two"), ProjectAt("x-owner-two", site), ProjectAt("x-owner-two", "src/Other.csproj"), Targets("x-owner-two", site, "net8.0"));
+            Scan("x-owner-parent", Ref("x-owner-parent", "src/App/App.csproj", 6, widget, "1.0.0", legacy), Lock("x-owner-parent", "src/packages.lock.json", 5, widget, "1.0.0", "direct"),
+                ProjectAt("x-owner-parent", "src/App/App.csproj"), Targets("x-owner-parent", "src/App/App.csproj", "net8.0"));
+            Scan("x-target-none", Site("x-target-none"), Without(Beside("x-target-none"), "targetFramework"), ProjectAt("x-target-none", site), Targets("x-target-none", site, "net8.0"));
+            Scan("x-target-unknown", Site("x-target-unknown"), Beside("x-target-unknown"), ProjectAt("x-target-unknown", site));
+            Scan("x-target-other", Site("x-target-other"), LockTfm("x-target-other", "net10.0"), ProjectAt("x-target-other", site), Targets("x-target-other", site, "net8.0"));
+            Scan("x-row-target", RefAt("x-row-target", "net8.0"), LockTfm("x-row-target", "net10.0"), ProjectAt("x-row-target", site), Targets("x-row-target", site, "net8.0", "net10.0"));
+            Scan("x-row-target-ok", RefAt("x-row-target-ok", "net10.0"), LockTfm("x-row-target-ok", "net10.0"), ProjectAt("x-row-target-ok", site), Targets("x-row-target-ok", site, "net8.0", "net10.0"));
+            Scan("x-ok", Site("x-ok"), Beside("x-ok"), ProjectAt("x-ok", site), Targets("x-ok", site, "net8.0"));
+            Scan("x-ok-multi", Site("x-ok-multi"), LockTfm("x-ok-multi", "net10.0"), ProjectAt("x-ok-multi", site), Targets("x-ok-multi", site, "net8.0", "net10.0"));
+            Scan("x-ok-deps", Site("x-ok-deps"), Deps("x-ok-deps"), ProjectAt("x-ok-deps", site), Targets("x-ok-deps", site, "net8.0"));
+            Scan("x-ok-nostructure", Site("x-ok-nostructure"), Beside("x-ok-nostructure")); // the scan inventories no project and no target at all
+            // a declared reference of the same project, and a central pin
+            Scan("x-decl-rev", Site("x-decl-rev"), At(Ref("x-decl-rev", site, 7, widget, "1.0.0", capable, declaration: "include"), sha2));
+            Scan("x-decl-target", RefAt("x-decl-target", "net10.0"), With(Ref("x-decl-target", site, 7, widget, "1.0.0", capable, declaration: "include"), "targetFramework", "net8.0"));
+            Scan("x-decl-ok", Site("x-decl-ok"), Ref("x-decl-ok", site, 7, widget, "1.0.0", capable, declaration: "include"));
+            Scan("x-pin-rev", Ref("x-pin-rev", site, 6, widget, "", capable, declaration: "include"), At(Pin("x-pin-rev", "Directory.Packages.props", 3, widget, "1.0.0"), sha2));
+            Scan("x-pin-ok", Ref("x-pin-ok", site, 6, widget, "", capable, declaration: "include"), Pin("x-pin-ok", "Directory.Packages.props", 3, widget, "1.0.0"));
+            var all = new[] { "x-lock-norev", "x-lock-rev2", "x-ref-norev", "x-ref-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-row-target", "x-row-target-ok", "x-ok", "x-ok-multi", "x-ok-deps", "x-ok-nostructure", "x-decl-rev", "x-decl-target", "x-decl-ok", "x-pin-rev", "x-pin-ok" };
+            var fx = Path.Combine(root, "fixtures-x", "corroboration"); Directory.CreateDirectory(fx);
+            if (IngestInto(fx, all) != 0) throw new Exception("ingest exited non-zero");
+            var e = EvidenceOf(fx);
+            const string uq = "Project=unqualified/-/1/";
+            foreach (var repo in new[] { "x-lock-norev", "x-lock-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-ok-nostructure" })
+                Want(repo, ShapeOf(e, repo), uq);
+            Want("a reference row with no revision", ShapeOf(e, "x-ref-norev"), "Project=unqualified/-/norev/");
+            Want("a reference row of another revision", ShapeOf(e, "x-ref-rev2"), "Project=unqualified/-/2/");
+            Want("a row whose own target the lock row is not for", ShapeOf(e, "x-row-target"), "Project=unqualified/-/1/net8.0");
+            Want("a lock row of another revision", ShapeOf(e, "x-ref-rev2"), "Project=unqualified/-/2/");
+            Want("control: one project, one target", ShapeOf(e, "x-ok"), "Project=corroborated/-/1/");
+            Want("control: a lock row for one of the project's targets", ShapeOf(e, "x-ok-multi"), "Project=corroborated/-/1/");
+            Want("control: build output under the project's tree", ShapeOf(e, "x-ok-deps"), "Project=corroborated/-/1/");
+            Want("control: the row's own target", ShapeOf(e, "x-row-target-ok"), "Project=corroborated/-/1/net10.0");
+            Want("a declaration at another revision", ShapeOf(e, "x-decl-rev"), "Project=unqualified/-/1/,Project=declared/-/2/");
+            Want("a declaration for another target", ShapeOf(e, "x-decl-target"), "Project=unqualified/-/1/net10.0,Project=declared/-/1/net8.0");
+            Want("control: a declaration of the same revision", ShapeOf(e, "x-decl-ok"), "Project=corroborated/-/1/,Project=declared/-/1/");
+            Want("a pin at another revision", ShapeOf(e, "x-pin-rev"), "Project=declared/-/1/");
+            Want("control: a pin of the same revision", ShapeOf(e, "x-pin-ok"), "Directory.Packages.props=derived/-/1/,Project=declared/-/1/");
+            // the withdrawal is counted and named
+            var gap = CoverageOf(e, "x-owner-two")?.Gaps.FirstOrDefault(g => g.Contains("cannot establish consumption", StringComparison.Ordinal)) ?? "";
+            if (!gap.Contains("owner not established", StringComparison.Ordinal)) bad.Add($"the diagnostic must say why a row beside a resolved direct row is still not qualified (got [{gap}])");
+            var gapRev = CoverageOf(e, "x-lock-norev")?.Gaps.FirstOrDefault(g => g.Contains("cannot establish consumption", StringComparison.Ordinal)) ?? "";
+            if (!gapRev.Contains("revision unknown or different", StringComparison.Ordinal)) bad.Add($"the diagnostic must name an unknown revision (got [{gapRev}])");
+            var gapTarget = CoverageOf(e, "x-target-other")?.Gaps.FirstOrDefault(g => g.Contains("cannot establish consumption", StringComparison.Ordinal)) ?? "";
+            if (!gapTarget.Contains("target not applicable", StringComparison.Ordinal)) bad.Add($"the diagnostic must name a target that does not apply (got [{gapTarget}])");
+            if (bad.Count > 0) throw new Exception($"{bad.Count} corroboration check(s) wrong: " + string.Join("; ", bad));
+        });
+
+        Case("ingest-rows (rows from different sources stay separate rows: a second snapshot at another revision, a row per target, a row per extractor — one site is read as the row that states more at ITS revision; a repository whose evidence spans revisions is unknown, unscheduled and named, and no checkout binds to it)", () =>
+        {
+            var bad = new List<string>();
+            void Want(string what, string got, string want) { if (got != want) bad.Add($"{what}: [{got}] (want [{want}])"); }
+            string Snap(string name, string repo, params string[] rows)
+            {
+                Scan(repo, rows);
+                var dir = Path.Combine(root, "snapshots-rows", name); Directory.CreateDirectory(dir);
+                foreach (var file in Directory.GetFiles(ScanDir(repo))) File.Copy(file, Path.Combine(dir, Path.GetFileName(file)), true);
+                var manifest = Path.Combine(dir, "scan-manifest.json");
+                File.WriteAllText(manifest, File.ReadAllText(manifest).Replace($"\"scanId\":\"scan-{repo}\"", $"\"scanId\":\"scan-{name}\"", StringComparison.Ordinal));
+                return dir;
+            }
+            const string twice = "x-two-revisions", perTfm = "x-two-targets", perScan = "x-two-extractors";
+            var old1 = Snap("old", twice, At(Ref(twice, site, 6, widget, "1.0.0", legacy), placeholder), At(Lock(twice, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), placeholder), At(ProjectAt(twice, site), placeholder), At(Targets(twice, site, "net8.0"), placeholder));
+            var new1 = Snap("new", twice, At(Ref(twice, site, 6, widget, "1.0.0", legacy), sha2), At(Lock(twice, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), sha2), At(ProjectAt(twice, site), sha2), At(Targets(twice, site, "net8.0"), sha2));
+            Scan(perTfm, With(Ref(perTfm, site, 6, widget, "1.0.0", legacy), "targetFramework", "net8.0"), With(Ref(perTfm, site, 6, widget, "1.0.0", legacy), "targetFramework", "net10.0"),
+                With(Lock(perTfm, "src/packages.lock.json", 5, widget, "1.0.0", "direct"), "targetFramework", "net8.0"), With(Lock(perTfm, "src/packages.lock.json", 6, widget, "1.0.0", "direct"), "targetFramework", "net10.0"),
+                ProjectAt(perTfm, site), Targets(perTfm, site, "net8.0", "net10.0"));
+            var pinned1 = Snap("pinned", perScan, Ref(perScan, site, 6, widget, "1.0.0", legacy));
+            var stated1 = Snap("stated", perScan, Ref(perScan, site, 6, widget, "1.0.0", capable, declaration: "include"));
+            var own = Path.Combine(sidecars, "ownership-rows.json");
+            File.WriteAllText(own, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { twice, perTfm, perScan, "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+            string Ingested(string name, params string[] scans)
+            {
+                var dir = Path.Combine(root, "fixtures-rows", name); Directory.CreateDirectory(dir);
+                var prior = Ingest.ExplicitDeclaration;
+                Ingest.ExplicitDeclaration = (extractor, props) => extractor == capable && props is not null && props.TryGetValue("syntheticDeclaration", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                try { if (Ingest.Run([.. scans, ScanDir("lib-producer")], dir, Path.Combine(sidecars, "producer-evidence.v0.json"), own, Path.Combine(sidecars, "delta.json")) != 0) throw new Exception($"ingest exited non-zero ({name})"); }
+                finally { Ingest.ExplicitDeclaration = prior; }
+                return dir;
+            }
+            // ---- two revisions of one repository, in either directory order ----
+            foreach (var oldFirst in new[] { true, false })
+            {
+                var label = oldFirst ? "older snapshot first" : "newer snapshot first";
+                var fx = Ingested(oldFirst ? "rev-old-first" : "rev-new-first", oldFirst ? [old1, new1] : [new1, old1]);
+                var onDisk = EvidenceOf(fx).Facts.Where(f => f.Repo == twice && f.PackageId == widget).OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).Select(f => $"{f.Eligibility}/{(string.IsNullOrEmpty(f.CommitSha) ? "norev" : f.CommitSha[^1])}").Order(StringComparer.Ordinal).ToList(); // the file keeps the rows in the order it read them
+                Want($"{label}: on disk, one row per revision", string.Join(",", onDisk), "corroborated/1,corroborated/2");
+                var plan = PlanOf(fx);
+                if (ClassOf(plan, twice) == "affected") bad.Add($"{label}: a repository whose evidence spans revisions must not be classified from it (got affected)");
+                if (ClassOf(plan, twice) != "unknown") bad.Add($"{label}: the repository must read unknown (got {ClassOf(plan, twice)})");
+                if (plan.Waves.SelectMany(w => w.ReleaseUnits).Any(u => u.Repo == twice)) bad.Add($"{label}: the repository must not be scheduled");
+                var gap = plan.Uncertainty.Gaps.FirstOrDefault(g => g.Subject == $"{twice} revision") ?? throw new Exception($"{label}: no revision gap (got [{string.Join(" | ", plan.Uncertainty.Gaps.Select(g => g.Subject))}])");
+                if (!gap.Detail.Contains(placeholder[..12], StringComparison.Ordinal) || !gap.Detail.Contains(sha2[..12], StringComparison.Ordinal) || !gap.Detail.Contains("Ingest one snapshot", StringComparison.Ordinal)) bad.Add($"{label}: the gap must name both revisions and the fix (got [{gap.Detail}])");
+                var outDir = Path.Combine(root, "apply-rows", oldFirst ? "a" : "b");
+                var (rc, err) = Captured(() => Apply.Run(fx, Checkout(twice, (site, Csproj($"<PackageReference Include=\"{widget}\" Version=\"1.0.0\" />"))), outDir));
+                if (rc != Apply.RefusalExit || !err.Contains("spans revisions", StringComparison.Ordinal) || Directory.Exists(outDir)) bad.Add($"{label}: no checkout may bind to two revisions (got {rc}: {err.Trim()})");
+            }
+            // ---- a row per target at one line ----
+            {
+                var fx = Ingested("targets", [ScanDir(perTfm)]);
+                var rows = EvidenceOf(fx).Facts.Where(f => f.Repo == perTfm && f.PackageId == widget).OrderBy(f => f.Tfm, StringComparer.Ordinal).Select(f => $"{f.Eligibility}/{f.Tfm}").ToList();
+                Want("two targets, two rows", string.Join(",", rows), "corroborated/net10.0,corroborated/net8.0"); // ordinal by target: what is preserved is that both are there
+                if (ClassOf(PlanOf(fx), perTfm) != "affected") bad.Add("a repository whose rows are per target is a consumer");
+            }
+            // ---- two extractors, one revision, either directory order ----
+            foreach (var pinnedFirst in new[] { true, false })
+            {
+                var label = pinnedFirst ? "unstating snapshot first" : "stating snapshot first";
+                var fx = Ingested(pinnedFirst ? "scan-pinned-first" : "scan-stated-first", pinnedFirst ? [pinned1, stated1] : [stated1, pinned1]);
+                var onDisk = EvidenceOf(fx).Facts.Where(f => f.Repo == perScan && f.PackageId == widget).Select(f => $"{f.Eligibility}/{f.Operation ?? "-"}").OrderBy(x => x, StringComparer.Ordinal).ToList();
+                Want($"{label}: on disk, one row per extractor", string.Join(",", onDisk), "corroborated/-,declared/-");
+                var engine = LoadEngine(fx);
+                Want($"{label}: read as one site", string.Join(",", engine.FactsView.GetValueOrDefault(perScan, []).Concat(engine.UnqualifiedView.GetValueOrDefault(perScan, [])).Select(f => $"{f.ConstraintSource}={f.Eligibility}/{f.Operation ?? "-"}")), "Project=declared/-");
+                if (engine.SourceRowsView.GetValueOrDefault(perScan, []).Count != 2) bad.Add($"{label}: both source rows must stay on disk as ingested (got {engine.SourceRowsView.GetValueOrDefault(perScan, []).Count})");
+                var gaps = CoverageOf(EvidenceOf(fx), perScan)?.Gaps ?? [];
+                if (gaps.Any(g => g.Contains("cannot establish consumption", StringComparison.Ordinal))) bad.Add($"{label}: a site the newer scan states is not diagnosed from the older scan's row (got [{string.Join(" | ", gaps)}])");
+                if (ClassOf(PlanOf(fx), perScan) != "affected") bad.Add($"{label}: the site is a consumer");
+            }
+            if (bad.Count > 0) throw new Exception($"{bad.Count} row check(s) wrong: " + string.Join("; ", bad));
         });
     }
 

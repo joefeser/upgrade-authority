@@ -39,6 +39,10 @@ public sealed class Engine
     // and the graph's declared edges read that index) and kept HERE so the plan and the graph can say
     // what they could not establish. Never consulted by a planner rule.
     readonly Dictionary<string, List<Fact>> _unqualified = new();
+    readonly Dictionary<string, List<Fact>> _sourceRows = new();   // every row as ingested, per repository (contract §25)
+    readonly Dictionary<string, List<string>> _spanning = new();    // repository → the revisions its rows were taken at, when more than one
+    internal IReadOnlyDictionary<string, List<Fact>> SourceRowsView => _sourceRows;
+    internal IReadOnlyDictionary<string, List<string>> SpanningRevisions => _spanning;
     readonly Dictionary<string, List<LockRow>> _lockRows = new();
     readonly Dictionary<string, ScanCoverage> _coverage = new();
     readonly Dictionary<(string Repo, string Pkg), string> _pubStatus = new();
@@ -221,6 +225,25 @@ public sealed class Engine
                 || (f.Format == "cpm" && Eligibility.Of(f, px.Source) == Eligibility.Derived && citing.Contains((f.Repo, f.PackageId.ToLowerInvariant())));
             (consumer ? (_facts.GetValueOrDefault(f.Repo) ?? (_facts[f.Repo] = new())) : (_unqualified.GetValueOrDefault(f.Repo) ?? (_unqualified[f.Repo] = new()))).Add(f);
         }
+        // Rows from different sources stay separate on disk. What every reader sees is one row per site —
+        // the row that states more at its own revision and target (contract §25); the rest are kept as
+        // source rows. A repository whose rows were taken at more than one revision has no usable rows
+        // until one snapshot is ingested: nothing is classified, drawn, scheduled or edited from it.
+        bool IsConsumer(Fact f) => Eligibility.IsConsumerEvidence(f, px.Source)
+            || (f.Format == "cpm" && Eligibility.Of(f, px.Source) == Eligibility.Derived && citing.Contains((f.Repo, f.PackageId.ToLowerInvariant())));
+        foreach (var repo in _facts.Keys.Concat(_unqualified.Keys).Distinct(StringComparer.Ordinal).ToList())
+        {
+            var all = (_facts.GetValueOrDefault(repo) ?? new List<Fact>()).Concat(_unqualified.GetValueOrDefault(repo) ?? new List<Fact>()).ToList();
+            _sourceRows[repo] = all;
+            var revisions = all.Where(f => f.CommitSha is { Length: > 0 }).Select(f => f.CommitSha!).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            if (revisions.Count > 1) _spanning[repo] = revisions;
+            // the strongest row of a site decides the site, whichever list it arrived in; existing keys only, so enumeration order stays a function of identity
+            all = revisions.Count > 1 ? new List<Fact>() : Eligibility.StrongestPerSite(all);
+            var consumer = all.Where(IsConsumer).ToList();
+            var metadata = all.Where(f => !IsConsumer(f)).ToList();
+            if (consumer.Count > 0) _facts[repo] = consumer; else _facts.Remove(repo);
+            if (metadata.Count > 0) _unqualified[repo] = metadata; else _unqualified.Remove(repo);
+        }
         foreach (var kv in _unqualified) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId, b.PackageId) is var c && c != 0 ? c : string.CompareOrdinal(a.Path, b.Path));
         foreach (var kv in _facts) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId + "\0" + a.Path, b.PackageId + "\0" + b.Path));
         foreach (var r in px.ScanCoverage) { r.Repo = Norm(r.Repo); r.Gaps.Sort(StringComparer.Ordinal); _coverage[r.Repo] = r; }
@@ -265,7 +288,7 @@ public sealed class Engine
     List<Fact> FactsOf(string repo) => _facts.GetValueOrDefault(repo, new List<Fact>());
     internal List<Fact> ApplyFacts(string repo) => FactsOf(repo); // SPEC-009: ua apply reads the same evidence
     // ---- checkout binding (contract §24): the repositories the evidence describes, and the revision each was taken at ----
-    IEnumerable<string> EvidenceRepos() => _facts.Keys.Concat(_unqualified.Keys).Distinct();
+    IEnumerable<string> EvidenceRepos() => _sourceRows.Keys.Concat(_facts.Keys).Concat(_unqualified.Keys).Distinct(); // as ingested — a repository taken at several revisions is still named
     internal string? RepoOfOrigin(string origin) => CheckoutBinding.RepoForOrigin(origin, EvidenceRepos());
     // The one evidence repository a snapshot descriptor names.
     internal string? RepoNamed(string repo)
@@ -276,15 +299,15 @@ public sealed class Engine
     }
     internal (string? Revision, string Why) EvidenceRevision(string repo)
     {
-        var revisions = FactsOf(repo).Concat(_unqualified.GetValueOrDefault(repo) ?? new List<Fact>()).Where(f => f.CommitSha is { Length: > 0 }).Select(f => f.CommitSha!)
+        var revisions = (_sourceRows.GetValueOrDefault(repo) ?? new List<Fact>()).Where(f => f.CommitSha is { Length: > 0 }).Select(f => f.CommitSha!)
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.Ordinal).ToList();
         if (revisions.Count == 0) return (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
         if (revisions.Count > 1) return (null, $"the evidence of {repo} spans revisions {string.Join(", ", revisions.Select(Short))}: a checkout cannot be verified against both");
         return (revisions[0], "");
-        static string Short(string sha) => sha[..Math.Min(12, sha.Length)];
     }
+    static string Short(string sha) => sha[..Math.Min(12, sha.Length)];
     internal bool ProducesTarget(string repo) => ProducersOf(Target).Contains(repo);
-    List<LockRow> LockOf(string repo) => _lockRows.GetValueOrDefault(repo, new List<LockRow>());
+    List<LockRow> LockOf(string repo) => _spanning.ContainsKey(repo) ? new List<LockRow>() : _lockRows.GetValueOrDefault(repo, new List<LockRow>()); // lock rows say no revision of their own: for a repository taken at several they prove nothing either way
     // SPEC-019 §5.3: build-resolved rows participate in PROOF (rule-c affectedness, producer/consumer
     // edges, not-affected closure) only when fresh — stale/absent rows stay visible for suspicion
     // (touches) and findings (input observations) but prove nothing in either direction.
@@ -295,7 +318,7 @@ public sealed class Engine
 
     IEnumerable<string> ConsumersOf(string pkg)
     {
-        foreach (var (repo, facts) in _facts) if (facts.Any(f => PkgEq(f.PackageId, pkg))) yield return repo; // SPEC-021 §2(a)
+        foreach (var (repo, facts) in _facts) if (!_spanning.ContainsKey(repo) && facts.Any(f => PkgEq(f.PackageId, pkg))) yield return repo; // SPEC-021 §2(a)
         foreach (var (repo, rows) in _lockRows) if (LockProvable(repo).Any(r => PkgEq(r.PackageId, pkg) && r.Type == "direct")) yield return repo; // SPEC-019: provable rows only; SPEC-021 §2(a)
     }
 
@@ -383,7 +406,7 @@ public sealed class Engine
         var affected = new HashSet<string>();
         _dEdge.Clear(); // causative ripple edge per consumer (this plan's closure)
         foreach (var r in producers) { affected.Add(r); AddRule(r, 'a'); }
-        foreach (var (repo, facts) in _facts.Where(kv => kv.Value.Any(f => PkgEq(f.PackageId, Target)))) { affected.Add(repo); AddRule(repo, 'b'); }
+        foreach (var (repo, facts) in _facts.Where(kv => !_spanning.ContainsKey(kv.Key) && kv.Value.Any(f => PkgEq(f.PackageId, Target)))) { affected.Add(repo); AddRule(repo, 'b'); }
         foreach (var lf in _lockRepos.Where(l => LockProvable(l.Repo).Any(r => PkgEq(r.PackageId, Target) && r.Type == "transitive"))) { affected.Add(lf.Repo); AddRule(lf.Repo, 'c'); } // SPEC-019: freshness-gated — stale build output never schedules work; SPEC-021 §2(a)
         for (bool changed = true; changed;)
         {
@@ -426,6 +449,7 @@ public sealed class Engine
         var classification = new Dictionary<string, string>();
         foreach (var repo in AllRepos())
         {
+            if (_spanning.ContainsKey(repo) && !producers.Contains(repo)) { classification[repo] = "unknown"; continue; } // taken at several revisions: which revision's rows describe it now, nothing says
             if (affected.Contains(repo)) { classification[repo] = "affected"; continue; }
             bool complete = _coverage.GetValueOrDefault(repo)?.Status == "complete";
             bool hasIndependentLockfile = LockOf(repo).Any(r => r.Provenance is null); // checked-in resolution truth
@@ -449,7 +473,7 @@ public sealed class Engine
             return cp;
         }
 
-        var scheduled = affected.Where(r => OwnershipOf(r) != "unknown" && !IsArchived(r)).ToList(); // archived repos: evidence rows stay, wave scheduling goes (they can never take the PR)
+        var scheduled = affected.Where(r => OwnershipOf(r) != "unknown" && !IsArchived(r) && classification[r] != "unknown").ToList(); // archived repos: evidence rows stay, wave scheduling goes (they can never take the PR)
         bool producerGated = contradiction || producerUnknown;
 
         // root gate: own unpublished dep, else inherited from deps (transitive propagation).
@@ -1047,6 +1071,10 @@ public sealed class Engine
             gaps.Add(new PlanGap { Subject = $"{repo} content exposure", Detail = $"no lockfile-rows for {repo}; whether {Target} itself flows into {repo} via {dep.pkg} is unresolved — ripple obligation stands (affected), content exposure stays unknown (gap), never not-affected" });
             gaps.Add(new PlanGap { Subject = $"{dep.pkg} -> {Target} dependency edge", Detail = $"{dep.producer}'s own reference to {Target} is evidenced, but {dep.pkg}'s manifest dependency on {Target} is a future rung (nuspec-in-index); only {repo}'s lockfile (absent here) could evidence the consumer-side path" });
         }
+        // a repository whose evidence was taken at more than one revision is not planned from — which revision's
+        // rows describe it now, nothing says. Said here, so its absence from every wave is explained.
+        foreach (var (repo, revisions) in _spanning.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            gaps.Add(new PlanGap { Subject = $"{repo} revision", Detail = $"{repo}'s evidence was taken at {revisions.Count} revisions ({string.Join(", ", revisions.Select(Short))}) — ua plans one revision of a repository. {repo} is NOT classified from these rows, NOT scheduled and NOT edited. Ingest one snapshot of {repo} (one scan directory), or rescan it" });
         foreach (var repo in affected.Where(r => !_team.ContainsKey(r)).OrderBy(r => r, StringComparer.Ordinal))
             gaps.Add(new PlanGap { Subject = $"{repo} ownership", Detail = $"{repo} absent from ownership.v0 — ownership unknown (never 'ours'); {repo} is NOT scheduled into a wave until ownership is established" });
         if (producers.Count == 0 && !externalTarget)

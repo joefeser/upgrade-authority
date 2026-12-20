@@ -70,6 +70,24 @@ public static class Ingest
 
     static string? ExtractorOf(TmFact f) => f.Evidence?.ExtractorVersion is { ValueKind: JsonValueKind.String } ev ? ev.GetString() : null; // which scanner version read the row (a non-string reads as absent)
 
+    // ---- which rows ua reads (docs/contracts/ua-dependency-graph-v0.md §25) ----
+    // Decided once, here, before any index is built from a row. A package row is NuGet's when it says so;
+    // when it names no ecosystem it is NuGet's only by naming a NuGet manifest. A row that names another
+    // ecosystem — or none and no NuGet manifest — is counted and not read: it qualifies no NuGet row,
+    // reaches no lock rows and no pin, and owns no lock file.
+    static readonly HashSet<string> NuGetManifestKinds = new(StringComparer.OrdinalIgnoreCase) { "csproj", "vbproj", "fsproj", "packages.config", "packages.lock.json", "deps.json", "Directory.Packages.props" };
+    static bool ReadsAsNuGet(TmFact f)
+    {
+        var ecosystem = Prop(f, "ecosystem", "packageManager");
+        if (!string.IsNullOrWhiteSpace(ecosystem)) return string.Equals(ecosystem.Trim(), "nuget", StringComparison.OrdinalIgnoreCase);
+        var kind = Prop(f, "manifestKind");
+        return kind is not null && NuGetManifestKinds.Contains(kind);
+    }
+    // a structural row — a project, a target, a solution — names no manifest: it is read unless it names another ecosystem
+    static bool StructureIsNuGet(TmFact f) => Prop(f, "ecosystem", "packageManager") is not { } stated || string.Equals(stated.Trim(), "nuget", StringComparison.OrdinalIgnoreCase);
+    // only a NuGet project file can own a lock file
+    static bool IsNuGetProject(string path) => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase);
+
     static string? Prop(TmFact f, params string[] keys)
     {
         if (f.Properties is null) return null;
@@ -274,6 +292,23 @@ public static class Ingest
             return s.Projects.TryGetValue(projectPath, out var tfms) ? tfms : s.Projects[projectPath] = new(StringComparer.OrdinalIgnoreCase);
         }
         var deferredUnevidenced = new List<(string Repo, string Pkg, string FactId)>(); // resolved after the CPM pin correlation — see the gap-deferral note in the loop
+        // rows ua does not read, by repository and by what they are — one diagnostic per repository, never silent
+        var notRead = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+        void NotRead(string repoKey, TmFact f, string what)
+        {
+            var ecosystem = Prop(f, "ecosystem", "packageManager") is { } statedEcosystem ? statedEcosystem.Trim().ToLowerInvariant() : "no ecosystem and no NuGet manifest";
+            var cell = $"{ecosystem} ({what})";
+            if (!notRead.TryGetValue(repoKey, out var byWhat)) notRead[repoKey] = byWhat = new(StringComparer.Ordinal);
+            byWhat[cell] = byWhat.GetValueOrDefault(cell) + 1;
+        }
+        var inventoried = new HashSet<(string Repo, string Project)>(); // every NuGet project a scan declares
+        var takenAt = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal); // repository → revision → NuGet rows taken there
+        void TakenAt(string repoKey, string? commit)
+        {
+            if (string.IsNullOrEmpty(commit) || commit == "unknown") return;
+            if (!takenAt.TryGetValue(repoKey, out var byRevision)) takenAt[repoKey] = byRevision = new(StringComparer.Ordinal);
+            byRevision[commit] = byRevision.GetValueOrDefault(commit) + 1;
+        }
         // ---- declaration eligibility (TraceMap #1026; Eligibility in Models.cs) ----
         // The project-file scanner collapses <PackageReference Include="X"/> and <PackageReference
         // Update="X"/> into one row that carries no operation, so a row alone cannot establish that the
@@ -287,15 +322,17 @@ public static class Ingest
         // A scan that states no owner (every extractor before project-file/0.5.0) leaves the site as its own owner.
         static string OwnerOf(TmFact f) => TextEl(f.ProjectPath) is { Length: > 0 } owner && owner != (f.Evidence?.FilePath ?? "") ? owner : (f.Evidence?.FilePath ?? "unknown-path");
         var explicitIncludes = new HashSet<TmFact>();
-        var declaredRefs = new HashSet<(string Repo, string Project, string Pkg)>();          // a declared reference of the SAME project
+        var declaredRefs = new Dictionary<(string Repo, string Project, string Pkg), List<(string Commit, string Tfm)>>(); // a declared reference of the SAME project, at its revision and target
         var resolvedDirect = new Dictionary<(string Repo, string Pkg), List<(string Lockfile, string Tfm, string Commit, bool BesideProject)>>();
         // projects and frameworks FIRST: a declaration row precedes its own ProjectDeclared / TargetFrameworkDeclared facts
         foreach (var (f, manifest, dir) in allFacts)
         {
+            if (f.FactType != "ProjectDeclared" && f.FactType != "TargetFrameworkDeclared") continue;
+            if (!StructureIsNuGet(f)) continue;
             if (f.FactType == "ProjectDeclared")
             {
                 var pj = Prop(f, "path") ?? TextEl(f.ProjectPath) ?? f.Evidence?.FilePath;
-                if (!string.IsNullOrWhiteSpace(pj)) StructureProject(RepoKey(f, manifest), pj);
+                if (!string.IsNullOrWhiteSpace(pj)) { StructureProject(RepoKey(f, manifest), pj); inventoried.Add((RepoKey(f, manifest), pj)); }
             }
             else if (f.FactType == "TargetFrameworkDeclared")
             {
@@ -306,60 +343,77 @@ public static class Ingest
             }
         }
         static string DirOf(string path) => Path.GetDirectoryName(path.Replace('\\', '/').TrimEnd('/')) ?? "";
-        // The project a resolution file speaks for: the one inventoried nearest at or above its own directory — a
-        // lock file beside its project, build output under the project's tree. Null when the scan inventories no
-        // project there (nothing restricts the row then) or more than one.
-        string? LockProject(string repoKey, string lockfile)
+        // The project a resolution file belongs to: exactly one NuGet project a scan declares where a lock
+        // file sits — NuGet writes it beside its project — or, for build output, exactly one at the nearest
+        // directory above it. Null when there is none or more than one: a row whose project cannot be named
+        // qualifies nothing.
+        string? LockProject(string repoKey, string lockfile, bool buildOutput)
         {
-            if (!structure.TryGetValue(repoKey, out var s4)) return null;
+            var projects = inventoried.Where(p2 => p2.Repo == repoKey && IsNuGetProject(p2.Project)).Select(p2 => p2.Project).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (projects.Count == 0) return null;
             for (var dir = DirOf(lockfile); ; dir = Path.GetDirectoryName(dir) ?? "")
             {
-                var owners = s4.Projects.Keys.Where(p2 => string.Equals(DirOf(p2), dir, StringComparison.Ordinal)).ToList();
+                var owners = projects.Where(p2 => string.Equals(DirOf(p2), dir, StringComparison.Ordinal)).ToList();
                 if (owners.Count > 0) return owners.Count == 1 ? owners[0] : null;
-                if (dir.Length == 0) return null;
+                if (!buildOutput || dir.Length == 0) return null;
             }
         }
-        // A resolved DIRECT dependency corroborates a reference row of the SAME project, for a framework that
-        // project declares, at the same revision. A sibling project's resolution proves the repository consumes the
-        // package (its own lock row says so) and nothing about this row: an Update in a project that holds no lock
-        // row is never qualified by a lock row elsewhere in the repository (TraceMap #1026).
-        bool Corroborated(string repoKey, string owner, string pkg, string rowCommit)
+        // A resolved DIRECT dependency qualifies a reference row of the SAME project only when four things are
+        // known: the revision of each is stated and equal; the lock file's project is that one project; the
+        // lock row is for a target that project declares; and — when the reference row names a target — for
+        // that target. Anything else leaves the row unqualified, and says which of the conditions failed.
+        string[] CorroborationConditions = ["revision unknown or different", "owner not established", "target not applicable"];
+        bool Corroborated(string repoKey, string owner, string pkg, string rowCommit, string rowTfm, out string why)
         {
+            why = "";
             if (!resolvedDirect.TryGetValue((repoKey, pkg.ToLowerInvariant()), out var locks2)) return false;
-            foreach (var (lockfile, tfm, commit, _) in locks2)
+            var failed = new List<string>();
+            foreach (var (lockfile, tfm, commit, buildOutput) in locks2)
             {
-                if (commit is { Length: > 0 } && rowCommit is { Length: > 0 } && commit != rowCommit) continue;
-                if (LockProject(repoKey, lockfile) is { } lockProject && !string.Equals(lockProject, owner, StringComparison.Ordinal)) continue;
-                if (!string.IsNullOrWhiteSpace(tfm) && structure.TryGetValue(repoKey, out var s3) && s3.Projects.TryGetValue(owner, out var tfms) && tfms is { Count: > 0 } && !tfms.Contains(tfm)) continue;
+                if (commit.Length == 0 || rowCommit.Length == 0 || !string.Equals(commit, rowCommit, StringComparison.OrdinalIgnoreCase)) { failed.Add(CorroborationConditions[0]); continue; }
+                if (LockProject(repoKey, lockfile, buildOutput) is not { } lockProject || !string.Equals(lockProject, owner, StringComparison.Ordinal)) { failed.Add(CorroborationConditions[1]); continue; }
+                if (tfm.Length == 0 || !structure.TryGetValue(repoKey, out var s3) || !s3.Projects.TryGetValue(owner, out var tfms) || tfms.Count == 0 || !tfms.Contains(tfm)) { failed.Add(CorroborationConditions[2]); continue; }
+                if (rowTfm.Length > 0 && !string.Equals(rowTfm, tfm, StringComparison.OrdinalIgnoreCase)) { failed.Add(CorroborationConditions[2]); continue; }
                 return true;
             }
+            why = string.Join("; ", CorroborationConditions.Where(failed.Contains));
             return false;
         }
+        // A declared reference of the same project qualifies a row the scan could not name the operation of
+        // when both were taken at one stated revision, and the declaration is unconditional or for the row's
+        // own target.
+        bool DeclaredFor(string repoKey, string owner, string pkg, string rowCommit, string rowTfm)
+            => rowCommit.Length > 0 && declaredRefs.TryGetValue((repoKey, owner, pkg.ToLowerInvariant()), out var declared)
+               && declared.Any(d => string.Equals(d.Commit, rowCommit, StringComparison.OrdinalIgnoreCase) && (d.Tfm.Length == 0 || (rowTfm.Length > 0 && string.Equals(d.Tfm, rowTfm, StringComparison.OrdinalIgnoreCase))));
         foreach (var (f, manifest, dir) in allFacts)
         {
             if (f.FactType != "PackageReferenced") continue;
             var mk = Prop(f, "manifestKind");
             var pkg = Prop(f, "packageName", "package", "name");
             if (string.IsNullOrEmpty(pkg)) continue;
+            if (!ReadsAsNuGet(f)) continue; // counted where the row would have been read
             if (mk == "packages.lock.json" || mk == "deps.json")
             {
                 if (Prop(f, "dependencyRelation") != "direct") continue;
                 var lk = (RepoKey(f, manifest), pkg.ToLowerInvariant());
                 var lockPath = mk == "deps.json" ? Prop(f, "manifestPath") ?? f.Evidence?.FilePath ?? "" : Prop(f, "lockfilePath") ?? f.Evidence?.FilePath ?? "";
-                (resolvedDirect.TryGetValue(lk, out var list2) ? list2 : resolvedDirect[lk] = new()).Add((lockPath, Prop(f, "targetFramework") ?? "", f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", mk == "packages.lock.json"));
+                (resolvedDirect.TryGetValue(lk, out var list2) ? list2 : resolvedDirect[lk] = new()).Add((lockPath, Prop(f, "targetFramework") ?? "", f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", mk == "deps.json"));
                 continue;
             }
             if (mk != "packages.config" && ExplicitDeclaration(ExtractorOf(f), f.Properties) == "include")
             {
                 explicitIncludes.Add(f);
-                declaredRefs.Add((RepoKey(f, manifest), OwnerOf(f), pkg.ToLowerInvariant()));
+                var dk = (RepoKey(f, manifest), OwnerOf(f), pkg.ToLowerInvariant());
+                (declaredRefs.TryGetValue(dk, out var declarations) ? declarations : declaredRefs[dk] = new()).Add((f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", Prop(f, "targetFramework") ?? ""));
             }
         }
         var operationRows = new Dictionary<string, List<Fact>>();            // repo → the operations the scan keeps for audit only (TraceMap #1026)
         var unqualifiedRows = new Dictionary<string, List<Fact>>();          // repo → the rows that cannot establish consumption
         var unqualifiedExtractors = new Dictionary<string, List<(Fact Row, string Extractor)>>(); // repo → the extractor version behind each such row
+        var unqualifiedWhyOf = new Dictionary<(string Repo, Fact Row), string>(); // a row left unqualified beside a resolved direct row → which condition failed
         foreach (var (f, manifest, dir) in allFacts)
         {
+            if ((f.FactType is "TargetFrameworkDeclared" or "ProjectDeclared" or "SolutionDeclared") && !StructureIsNuGet(f)) { NotRead(RepoKey(f, manifest), f, "project"); continue; }
             if (f.FactType == "TargetFrameworkDeclared")
             {
                 // tracemap already splits TargetFrameworks on ';' (one fact per framework);
@@ -384,7 +438,7 @@ public static class Ingest
             if (f.FactType == "ProjectDeclared")
             {
                 var pj = Prop(f, "path") ?? TextEl(f.ProjectPath) ?? f.Evidence?.FilePath;
-                if (!string.IsNullOrWhiteSpace(pj)) StructureProject(RepoKey(f, manifest), pj); // present with no framework yet: a project that declared none that was evidenced
+                if (!string.IsNullOrWhiteSpace(pj)) { StructureProject(RepoKey(f, manifest), pj); inventoried.Add((RepoKey(f, manifest), pj)); } // present with no framework yet: a project that declared none that was evidenced
                 continue;
             }
             if (f.FactType == "SolutionDeclared")
@@ -407,16 +461,16 @@ public static class Ingest
             var pkg = Prop(f, "packageName", "package", "name");
             if (string.IsNullOrEmpty(pkg)) { ingestGaps.Add($"skipped fact {f.FactId}: no packageName"); repoIngestGaps.Add((key, $"skipped fact {f.FactId}: no packageName")); continue; }
 
-            var ecosystem = Prop(f, "ecosystem", "packageManager");
-            if (ecosystem is not null && ecosystem != "nuget")
-            { ingestGaps.Add($"skipped fact {f.FactId}: ecosystem '{ecosystem}' not supported in V0 (nuget only)"); repoIngestGaps.Add((key, $"ecosystem '{ecosystem}' not supported")); continue; }
+            if (!ReadsAsNuGet(f)) { NotRead(key, f, isOperation ? "operation row" : "reference row"); continue; }
+            TakenAt(key, f.CommitSha);
 
             // what makes this row evidence of MEMBERSHIP (see the eligibility note above the loop)
             string eligibility;
+            var unqualifiedWhy = ""; // when a resolved direct row exists for this package but did not qualify the row: which condition failed
             if (mk == "packages.config") eligibility = Eligibility.Declared; // that format has no modification operation — an entry is a reference
             else if (explicitIncludes.Contains(f)) eligibility = Eligibility.Declared;
             else if (isOperation) eligibility = Eligibility.Unqualified; // the scan stated it: a modification, a removal, a guarded or unresolvable site — never a declaration
-            else if (Corroborated(key, OwnerOf(f), pkg, f.CommitSha == "unknown" ? "" : f.CommitSha ?? "") || declaredRefs.Contains((key, OwnerOf(f), pkg.ToLowerInvariant()))) eligibility = Eligibility.Corroborated;
+            else if (Corroborated(key, OwnerOf(f), pkg, f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", Prop(f, "targetFramework") ?? "", out unqualifiedWhy) || DeclaredFor(key, OwnerOf(f), pkg, f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", Prop(f, "targetFramework") ?? "")) eligibility = Eligibility.Corroborated;
             else eligibility = Eligibility.Unqualified; // edit-site metadata only — kept, never a consumer
 
             var version = Prop(f, "version");
@@ -477,18 +531,14 @@ public static class Ingest
             if (!evidence.TryGetValue(key, out var list)) evidence[key] = list = new();
             // SPEC-009 §3a occurrence-preserving dedup: one row per site and owning project — the same
             // package twice in one project (conditional duplicates, same-line cases) keeps each site.
-            // Two scans may describe one site: a historical snapshot and a new snapshot of the same
-            // repository read together. The row that states more is the row kept, whichever directory
-            // was read first — a scan that names the operation outranks one that cannot, then the
-            // stronger eligibility. A superseded row leaves nothing behind, not a diagnostic.
-            static int States(Fact x) => (x.Operation is not null ? 100 : 0) + (x.Eligibility == Eligibility.Declared ? 2 : x.Eligibility == Eligibility.Corroborated ? 1 : 0);
-            var twin = list.FindIndex(x => x.PackageId == pkg && x.Path == path && x.Line == startLine
-                && (mk == "packages.config" || (x.Projects.FirstOrDefault() ?? x.Path) == (fact.Projects.FirstOrDefault() ?? path)) // a shared props line feeds several projects: one row each
-                && x.DeclaredConstraint == constraint && x.ConstraintSource == constraintSource);
-            if (twin < 0) list.Add(fact);
-            else if (States(fact) > States(list[twin])) list[twin] = fact;
+            // Only an exact duplicate collapses. Two scans may describe one site at one revision and one
+            // target — an older extractor's row beside a newer one's: both stay on disk, and a reader
+            // takes the row that states more (Eligibility.StrongestPerSite). A row taken at another
+            // revision, or for another target, is another site and never merges with this one.
+            if (!list.Any(x => Eligibility.SameStatement(x, fact))) list.Add(fact); // a weaker statement of a site already on disk is a source row too: it stays
             if (fact.Eligibility == Eligibility.Unqualified)
             {
+                if (unqualifiedWhy.Length > 0) unqualifiedWhyOf[(key, fact)] = unqualifiedWhy;
                 var audit = isOperation ? (operationRows.TryGetValue(key, out var opRows) ? opRows : operationRows[key] = opRows = new())
                                         : (unqualifiedRows.TryGetValue(key, out var uqRows) ? uqRows : unqualifiedRows[key] = uqRows = new());
                 audit.Add(fact);
@@ -505,7 +555,9 @@ public static class Ingest
         // over them: a repo that loses a consumer this way must not look like clean coverage.
         // Written from the rows that survived dedup (a Fact is its own identity): a row a newer scan
         // superseded is not on disk and is not diagnosed.
-        bool Surviving(string repo, Fact row) => evidence.TryGetValue(repo, out var kept) && kept.Contains(row);
+        // "surviving" is what a reader sees: the row that states the most at its site
+        var readAs = new Dictionary<string, HashSet<Fact>>();
+        bool Surviving(string repo, Fact row) => evidence.TryGetValue(repo, out var kept) && (readAs.TryGetValue(repo, out var rows2) ? rows2 : readAs[repo] = Eligibility.StrongestPerSite(kept).ToHashSet()).Contains(row);
         foreach (var (repo, rows) in unqualifiedRows.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             var packages = rows.Where(r => Surviving(repo, r)).Select(r => r.PackageId).ToList();
@@ -513,7 +565,12 @@ public static class Ingest
             var names = packages.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
             var extractors = unqualifiedExtractors.GetValueOrDefault(repo) is { } extractorRows ? string.Join(", ", extractorRows.Where(p => Surviving(repo, p.Row)).Select(p => p.Extractor).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) : "";
             if (extractors.Length == 0) extractors = "no extractor version on the row";
-            repoIngestGaps.Add((repo, $"{packages.Count} package reference(s) cannot establish consumption ({string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" … +{names.Count - 6} more" : "")}) — the scan's project-file extractor ({extractors}) does not distinguish PackageReference Include from Update; not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct dependency"));
+            // the withdrawal, counted: rows that sit beside a resolved direct row of their package and were still not qualified, by the condition that failed
+            var unmet = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (var r in rows.Where(r => Surviving(repo, r) && unqualifiedWhyOf.ContainsKey((repo, r))))
+                foreach (var condition in unqualifiedWhyOf[(repo, r)].Split("; ")) unmet[condition] = unmet.GetValueOrDefault(condition) + 1;
+            var unmetText = unmet.Count == 0 ? "" : $" — {unmet.Values.Sum()} of them beside a resolved direct row that does not qualify them: {string.Join(", ", unmet.Select(kv => $"{kv.Key} ({kv.Value})"))}";
+            repoIngestGaps.Add((repo, $"{packages.Count} package reference(s) cannot establish consumption ({string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" … +{names.Count - 6} more" : "")}) — the scan's project-file extractor ({extractors}) does not distinguish PackageReference Include from Update; not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct row of the same revision, project and target{unmetText}"));
         }
         // TraceMap #1026: the scan states the operation and does not qualify the site as a declaration. Nothing
         // disappears — the rows are on disk as audit and edit-site evidence, and the repository's coverage names them.
@@ -539,6 +596,8 @@ public static class Ingest
         {
             if (f.FactType != "CentralPackageVersionDeclared") continue;
             var key = RepoKey(f, manifest);
+            if (!ReadsAsNuGet(f)) { NotRead(key, f, "central pin"); continue; }
+            TakenAt(key, f.CommitSha);
             var pkg = Prop(f, "packageName", "package", "name");
             if (string.IsNullOrEmpty(pkg)) { ingestGaps.Add($"skipped central pin fact {f.FactId}: no packageName"); repoIngestGaps.Add((key, $"skipped central pin fact: no packageName")); continue; }
             var version = Prop(f, "version");
@@ -549,7 +608,8 @@ public static class Ingest
             // only a reference row that ESTABLISHES membership may consume a pin: an unqualified row
             // (the scanner could not say Include from Update) leaves the pin unused
             var referencingRows = evidence.TryGetValue(key, out var repoFacts)
-                ? repoFacts.Where(x => x.PackageId == pkg && x.ConstraintSource != "Directory.Packages.props" && Eligibility.IsConsumerEvidence(x, Eligibility.ScannerSource)).ToList()
+                ? Eligibility.StrongestPerSite(repoFacts).Where(x => x.PackageId == pkg && x.ConstraintSource != "Directory.Packages.props" && Eligibility.IsConsumerEvidence(x, Eligibility.ScannerSource)
+                      && f.CommitSha is { Length: > 0 } pinRevision && pinRevision != "unknown" && string.Equals(x.CommitSha, pinRevision, StringComparison.OrdinalIgnoreCase)).ToList() // a pin feeds a reference taken at the same revision, and no other
                 : [];
             var referenced = referencingRows.Count > 0;
             if (!referenced) { unusedPins++; ingestGaps.Add($"central pin {pkg} {version} in {key}: no non-lockfile reference consumes it — not emitted (an unused pin is not consumer evidence)"); repoIngestNotes.Add((key, $"unused central pin skipped: {pkg} {version} (no reference consumes it)")); continue; }
@@ -593,6 +653,8 @@ public static class Ingest
             var factKind = Prop(f, "manifestKind");
             if (factKind != "packages.lock.json" && factKind != "deps.json") continue;
             var key = RepoKey(f, manifest);
+            if (!ReadsAsNuGet(f)) { NotRead(key, f, "lockfile row"); continue; }
+            TakenAt(key, f.CommitSha);
             var pkg = Prop(f, "packageName", "package", "name");
             if (string.IsNullOrEmpty(pkg)) { ingestGaps.Add($"skipped lockfile fact {f.FactId}: no packageName"); repoIngestGaps.Add((key, $"skipped lockfile fact: no packageName")); continue; }
             var relation = Prop(f, "dependencyRelation") ?? "unknown";
@@ -648,6 +710,21 @@ public static class Ingest
                 return 4;
             }
         }
+        // said once per repository: the rows ua does not read, and a repository taken at more than one revision
+        foreach (var (repo, byWhat) in notRead.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            repoIngestGaps.Add((repo, $"{byWhat.Values.Sum()} row(s) not read — another ecosystem, or no ecosystem and no NuGet manifest ({string.Join(", ", byWhat.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Value} {kv.Key}"))}) — ua reads NuGet rows only; nothing here is qualified, owned or pinned by them"));
+        var notReadTotal = notRead.Sum(kv => kv.Value.Values.Sum());
+        if (notReadTotal > 0)
+            Console.Error.WriteLine($"note: {notReadTotal} row(s) of another ecosystem, or naming no NuGet manifest, not read in {notRead.Count} repo(s) — ua reads NuGet rows only (see each repo's coverage)");
+        foreach (var (repo, byRevision) in takenAt.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (byRevision.Count < 2) continue;
+            var shown = byRevision.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key[..Math.Min(12, kv.Key.Length)]} ({kv.Value} row(s))");
+            repoIngestGaps.Add((repo, $"evidence taken at {byRevision.Count} revisions — {string.Join(", ", shown)}: ua plans one revision of a repository; none of these rows is planned, classified or edited until one snapshot is ingested"));
+        }
+        var spanning = takenAt.Count(kv => kv.Value.Count > 1);
+        if (spanning > 0) Console.Error.WriteLine($"note: {spanning} repo(s) whose evidence was taken at more than one revision — nothing is planned from them until one snapshot is ingested (see each repo's coverage)");
+
         // Sort to canonical order FIRST (SPEC-007 §8.1) so every downstream FirstOrDefault —
         // including via-parent selection below — is a function of canonical order, never input fact order.
         foreach (var kv in lockfiles) kv.Value.Sort(RowOrder);
