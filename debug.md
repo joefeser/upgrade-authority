@@ -143,6 +143,59 @@ Verdicts so far:
 - ci-hint-id-unevidenced (5x): per-repo refusal families unknown until this script runs.
   Valid refusals = permanent honest gaps; a shared unexpected shape = a derivation hole.
 
+## UNQUALIFIED DECLARATIONS — the repositories a plan no longer classifies (2026-12-19)
+
+The scanner's project-file extractor (`project-file/0.4.2` and older) reads
+`<PackageReference Include=...>` and `<PackageReference Update=...>` into one row and does not say
+which it was. ua no longer reads such a row as a consumer on its own: it is edit-site metadata
+until a resolved direct dependency of the same package corroborates it, or a corrected extractor
+states the operation (docs/contracts/ua-dependency-graph-v0.md §21). A repository with no
+lockfile, no deps.json and only project-file rows therefore reads `unknown` where an older build
+read `affected`. Nothing is lost — the row is in the evidence file, and every report names it.
+
+READ BACK TO THE AGENT: the count line, then repo | package | site for every unqualified row,
+then the plan and graph lines. Employer package and repository names stay on your screen — read
+me the counts and the site kinds (csproj PackageReference vs packages.config), not the names.
+An older plan has no marker for this: regenerate the plan and the graph from the same evidence
+with this build first, then run the read-backs.
+
+```powershell
+# 0) the evidence — every row that cannot establish consumption
+$fx = "C:\ua-estate\fixture"
+$ev = Get-Content (Join-Path $fx "input\package-evidence.v0.json") -Raw | ConvertFrom-Json
+$uq = @($ev.facts | Where-Object { $_.eligibility -eq 'unqualified' })
+"unqualified rows: $($uq.Count)"
+$uq | ForEach-Object { "$($_.repo) | $($_.packageId) | $($_.path):$($_.line)" }
+
+# 1) the coverage record per repository (its gap text carries the extractor version)
+$ev.scanCoverage | Where-Object { @($_.gaps | Where-Object { $_ -like '*cannot establish consumption*' }).Count -gt 0 } |
+  ForEach-Object { "$($_.repo) | $($_.status)" }
+
+# 2) the plan — every repository classified without its rows
+Select-String -Path .\plan.json -Pattern 'declaration not qualified' | ForEach-Object { $_.Line.Trim() }
+
+# 3) the graph — the structured unknown (repository | packages)
+$g = Get-Content .\dependency-graph.json -Raw | ConvertFrom-Json
+$g.unknowns | Where-Object { $_.kind -eq 'declaration-unqualified' } |
+  ForEach-Object { "$($_.subject) | $($_.packages -join ', ')" }
+```
+
+Verdicts:
+- 0 unqualified rows: every project row sits beside a resolved direct dependency — nothing to do.
+- rows in a repository that HAS a lockfile or deps.json: unexpected — the lock channel did not
+  corroborate; read back whether a lockfile-rows file exists for that repository.
+- rows in a repository with neither: the honest `unknown`. Fix = commit a `packages.lock.json`
+  (the next scan corroborates), or wait for the corrected tracemap extractor (tracemap #1026)
+  and rescan. Re-ingesting the old scan does NOT qualify the row — the old fact has no operation.
+- in the sweep (`--all-max`): such a repository is listed at the end as skipped, `no live pin`;
+  in the estate view (`upgrade-plan`) it is absent from the table and named in the stderr note.
+  Neither is an error.
+
+After pulling this build: re-run the ingest (step 1b above — seconds, never a rescan) so the
+evidence file carries `eligibility`; an evidence file written by an older build reads as if every
+project row and every central pin were unqualified. Optional: re-run the join (step 0 above) once
+so the compat cache's back-references reflect live rows.
+
 ## The estate scan loop
 
 docs/RUNBOOK.md (Part 1: scan → census → registry; Part 2: delta → plan → report →

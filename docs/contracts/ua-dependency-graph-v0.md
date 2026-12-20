@@ -6,8 +6,11 @@ Ajv Draft 2020-12 validation); implemented against the amended text; corrected a
 consumer review #35 (§20 — three corrections before a consumer relies on coverage, two safeguards,
 and a planner follow-up that is tracked there and not fixed here). §19 records what implementation
 added or sharpened beyond the amendment, and names the points the reviewers should confirm (§19.2) —
-none of them relaxes a correction. Nothing in this contract changes the planner, `plan.v1`, `registry.v1`,
-`drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority.
+none of them relaxes a correction. §21 is a later correction of a different kind: a reference site
+is consumer evidence only when something establishes membership (the TraceMap #1026 handoff), and
+that rule reaches the planner, `drift.v1`, `audit.v1` and `apply` as well as this document — §21
+names each place. The graph work in §1–§20 changes none of the planner, `plan.v1`, `registry.v1`,
+`drift.v1`, the HACP task packet, the campaign manifest, tracemap, or execution authority;
 "Proposal accepted" is not "execution authorized" (`ua-wits-integration.md`).
 **Emits:** upgrade-authority (`ua graph`). **Consumes:** Modernization Kit.
 **Schema:** [`docs/schemas/dependency-graph.schema.v0.json`](../schemas/dependency-graph.schema.v0.json).
@@ -105,7 +108,7 @@ One edge per piece of evidence. Edges are never merged.
 
 | `relation` | from → to | Means | `evidence.kind` | Carries |
 |---|---|---|---|---|
-| `declared` | repo (and project, when named) → package | a reference site: what the source says. No resolution | `package-reference`, `central-pin`, `version-override`, `packages.config` | `declaredConstraint`, `constraintSource`, path, line, commit |
+| `declared` | repo (and project, when named) → package | a reference site **that establishes membership** (§21): what the source says. No resolution | `package-reference`, `central-pin`, `version-override`, `packages.config` | `declaredConstraint`, `constraintSource`, path, line, commit |
 | `proven-direct` | repo → package | a **provable** closure row for a **direct** dependency | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `dependencyNames`, `tfm` |
 | `proven-transitive` | repo → package | a **provable** closure row reached through another package | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `via`, `dependencyNames`, `tfm` |
 | `proven-unclassified` | repo → package | a **provable** closure row whose directness the closure did not state | `lockfile`, `deps.json` | `version`, `dependencyRelation`, `dependencyNames`, `tfm` |
@@ -117,6 +120,12 @@ One edge per piece of evidence. Edges are never merged.
   edges. A repo whose closure holds X without saying how is `proven-unclassified`: exposed, not
   thereby direct. A transitive-only consumer carries one `proven-transitive` edge and no `declared`
   edge — exposed with no edit site.
+- **A reference site the scan could not qualify is not a `declared` edge.** A project-file row
+  whose operation the scanner does not state may be the modification of a reference the repository
+  never makes. Such a row emits no edge here; the repository carries a `declaration-unqualified`
+  unknown naming the packages (§10, §21), so the missing edge is never read as an absent reference.
+  A resolved direct dependency for the same repository and package does qualify the row, and then
+  the edge is emitted with its site.
 - **Provable mirrors the planner's gate.** A checked-in lockfile row is proof; a deps.json row is
   proof only under a `fresh` / `fresh-by-build` build verdict with a manifest hash. Everything else
   is `unproven`: reported, never used for a claim.
@@ -344,6 +353,7 @@ grouping.
 | `producer-unknown` | package | consumed, produced nowhere, declared nowhere |
 | `pack-dependency-unevidenced` | producer | no claim carried pack-dependency evidence |
 | `pack-dependency-partial` | producer | some pack-dependency evidence was bounded out or left unattributed |
+| `declaration-unqualified` | repo | package reference rows the scan could not qualify sit here (§21): they emit no `declared` edge and no edit; `packages` names them |
 
 **`dimension`** — `producer-ambiguous` alone carries it, and no other kind does. It is all a
 consumer needs in order to hold the case: `version` (more than one version is claimed for the
@@ -351,6 +361,11 @@ producer, so `producedVersion` is omitted) or `publication-status` (the rows dis
 published / unpublished, so `status` reads `unknown`). The two call for different holds, and a
 consumer tells them apart by this member — `detail` stays prose for a human and nothing in a
 consumer reads it.
+
+**`packages`** — `declaration-unqualified` alone carries it, and no other kind does: the package
+ids behind the repository's unqualified rows, one spelling each, ordinal. It is there for the
+same reason `dimension` is — a consumer holds the case (which packages this repository may or may
+not reference) without parsing `detail`.
 
 An observed edge is never downgraded by an unknown: a repo with scan gaps and a declared edge is
 consumed *and* carries additional unknown work. That is the planner's rule and it holds here.
@@ -630,7 +645,8 @@ It also carries a deliberately malformed claim value and asserts the typed skip.
 ## 17. Out of scope, stated
 
 - Any planner behavior: units stay `assumed-same-repo`; `plan.v1`, `registry.v1`, `drift.v1`,
-  `apply`, `push` and their goldens are untouched.
+  `apply`, `push` and their goldens are untouched **by the graph work**. §21 is a separate
+  correction and does reach them; it says where.
 - An impact verb — deferred by the review: `ua impact` is to be implemented inside ua later so the
   reading rules keep one authoritative implementation.
 - Allowed maxima, pegs, per-framework ceilings (the upgrade-plan layer) and advisories (audit).
@@ -839,4 +855,181 @@ In neither case should an ordering establish readiness, or erase a gap, on confl
   beside it, so this is reached only by a hand-shaped input.
 - **`dimension` names two conflicts** — version and publication status. A third kind of
   disagreement needs a third value, never prose.
+
+## 21. Declaration eligibility — a reference site is consumer evidence only when something establishes membership
+
+Added 2026-12-19 after the TraceMap #1026 handoff (a static finding, reproduced here before any
+code changed). Unlike §20 this is not a graph-only correction: the same unqualified row reached
+the plan, the graph, drift, audit and `ua apply`, so the rule is stated once here and each reader
+is named. It is implemented on `trial/declaration-eligibility` over the pinned graph work; the
+scanner half belongs to TraceMap #1026 and is not available yet.
+
+### 21.1 The defect, reproduced
+
+The scanner's project-file extractor (`project-file/0.4.2` and every earlier version) reads
+`<PackageReference Include="X" />` and `<PackageReference Update="X" />` into one fact
+(`NuGet PackageReferenced`), and no key of that fact names the operation. ua read every valid
+project row as a declared reference.
+
+Reproduced with synthetic fixtures and the pinned scanner over eleven small repositories, then run
+through the unmodified engine (`3839b26`):
+
+| Step | What the unmodified engine did with an orphan `Update` — a project that never references the package |
+|---|---|
+| ingest | a consumer fact identical to the `Include` fact of a sibling project apart from identity fields; coverage `complete`, no gap |
+| central pin | an unused pin was correlated to it — the constraint came from the pin and no "constraint not evidenced" gap was raised; with `VersionOverride` the override's version was carried |
+| plan | the repository read `affected` on the direct rule at the declared rung, entry for entry what a real `Include` produces; a repository producing the package pulled its consumers in through the release unit |
+| graph | a `declared` edge from the project to the package |
+| apply | an edit at the `Update` site (`1.0.0` → `2.0.0`), and at the central pin the row had activated |
+
+Three further observations from the same estate: a conditional `Include` was emitted
+unconditionally; `Remove` produced no row; an `Include` in `Directory.Build.props` produced no row
+either, so a project that references a package only through that file yields nothing but its
+`Update` site.
+
+### 21.2 The rule
+
+Every row of `package-evidence.v0.json` `facts[]` carries an `eligibility`
+([`input-schemas.md`](../schemas/input-schemas.md) §3):
+
+| `eligibility` | What establishes membership | What the row may do |
+|---|---|---|
+| `declared` | the scan states an explicit reference declaration — an `Include`, a `packages.config` entry — or the row is operator-authored evidence | everything a reference always could |
+| `corroborated` | the scan does not state the operation, but a resolved **direct** dependency for the same repository and package, or a declared reference for it, does | the same as `declared` |
+| `derived` | a central pin: nothing on its own | ride only with a `declared` or `corroborated` row that cites it |
+| `unqualified` | none of these | **nothing that establishes membership.** It is edit-site metadata: kept on disk, reported, never a consumer |
+
+An `unqualified` row therefore cannot classify a repository on either consumer rule, correlate or
+activate a central pin, add a planner reason, emit a `declared` edge, or authorize an edit. A
+transitive resolution is not corroboration: a package that arrives through another package is
+exposure (a `proven-transitive` edge, the planner's transitive rule), not a reference.
+
+**Readers fail closed.** A row with no `eligibility` in a file whose `source` is `tracemap-ingest`
+reads `unqualified` — except a `packages.config` row, which reads `declared`, because that format
+has no modification operation. A row with no `eligibility` from any other source reads
+`declared`. Any value outside the four reads `unqualified`. A derived evidence file written before
+this rule existed is therefore not trusted when it is re-read; it has to be ingested again.
+
+**ua does not decide what the scanner meant.** For each project-file row ingest asks one question
+of the scan — is this row an explicit reference declaration? — through one function keyed by the
+row's extractor version and properties. No extractor version answers yes today. When TraceMap
+#1026 ships a corrected extractor, that function is the single place ua learns it, and the
+scanner's fact shape is the scanner's to define. Until then every project-file row from
+`tracemap-ingest` is `corroborated` or `unqualified`, never `declared` on its own.
+
+### 21.3 Where a reader sees it
+
+Nothing is dropped silently. An unqualified row, or the package it names, is reported by every
+reader that used to consume it:
+
+| Reader | What it says |
+|---|---|
+| `ua ingest` | one coverage gap per repository, status `gaps` — *N package reference(s) cannot establish consumption (…)* — and one note on stderr |
+| `plan.v1`, `report.md` | the repository is classified without those rows; when nothing else classifies it, it reads `unknown` with the entry *`<repo> declaration not qualified`* under `uncertainty.gaps` |
+| `dependency-graph.v0` | no `declared` edge; a `declaration-unqualified` unknown for the repository, `packages` naming them (§10) |
+| `drift.v1` | an exact pin behind such a row is still an installation — `evidence: "declaration-unqualified"`, `status: "unclassified"`, in the site's spelling — never compared with the feed |
+| `audit.v1` | the same row, for the same reason — never compared with an advisory window |
+| `registry.v1` | a package named only by unqualified rows is not a consumed package there |
+| `ua apply`, `ua update --repo` | no edit is derived from the row; a targeted update refuses when every row of that repository is unqualified, and says why |
+| `ua update --all-max`, `ua upgrade-plan` | the sweep has nothing to move in such a repository and lists it as skipped, `no live pin`; the estate view leaves it out and says so on stderr |
+| compat cache | unqualified rows are not usage: a fresh `--join-fixture` recomputes `usedByRepos` and `usedVersions` from live rows alone, and names the repositories it did not count |
+
+Independent evidence is untouched. A lockfile or deps.json row, a producer row and an
+operator-authored reference read exactly as before. A repository whose `Update` site sits beside
+a resolved direct dependency of the same package keeps its reference — the site is corroborated —
+and is classified, planned and edited as before.
+
+### 21.4 Historical data
+
+- **Scans are preserved and are not rewritten.** An old scan stays valid as edit-site metadata and
+  for every lock, deps.json, producer and structure fact in it.
+- **What needs a rescan:** a repository with an unqualified row and no resolved direct dependency
+  to corroborate it. Ingesting the old scan again with this build does not qualify the row — the
+  fact carries no operation to read — it only reports it. The rescan needs a corrected TraceMap
+  extractor (TraceMap #1026). A repository whose rows are all corroborated needs no rescan.
+- **Derived evidence files** (`package-evidence.v0.json`) written before this rule are stale in
+  one way: they carry no `eligibility`, so this build reads their project rows `unqualified`.
+  Ingest the scans again; do not hand-edit the field.
+- **How to find affected plans.** A plan written before this rule carries no marker, because the
+  build that wrote it could not tell the rows apart. Regenerate the plan and the graph from the
+  same evidence with this build and compare. Every repository that now carries the
+  *declaration not qualified* entry, or a `declaration-unqualified` unknown, is one whose old
+  classification may have rested on an `Update` row. If it still reads `affected`, independent
+  evidence carries it and the old classification stands. If it now reads `unknown`, the old
+  `affected` rested on nothing but unqualified rows — though a repository that reads `unknown`
+  now was not necessarily misclassified before, since a real `Include` and an orphan `Update`
+  look the same to the old extractor. The rescan, not the comparison, settles which it was.
+- **Historical plans and goldens are left as they are.** Regenerated outputs take new identities
+  (`semanticDigest`, `planSha256`, and the digests that follow them); old ones are not edited to
+  match.
+- **The compat cache needs no rebuild.** Its per-package records are independent of declarations.
+  Only the back-references are a projection of the fixture: run `--join-fixture` once more and
+  they reflect live rows. A package with no live row any more is not touched by the join and
+  keeps its old back-references; they are informational, and at most they cost one extra probe.
+
+### 21.5 How it was proven
+
+- **Reproduction before any change**, scanner half and engine half, on synthetic fixtures with
+  neutral names (§21.1). No TraceMap or Modernization Kit file was modified.
+- **Red first.** Six cases — `declaration-eligibility-ingest`, `-plan`, `-apply`, `-graph`,
+  `-reader` and `-reports` — were written before the fix and run against the unmodified engine
+  (`3839b26`, over the fixtures as they were committed). All six failed — 17, 10, 4, 14, 8 and
+  16 checks wrong across ingest, plan, apply, graph, reader and reports — and so did the two
+  pre-existing cases whose assertions now pin the new behaviour (`gap-scope`, `drift-golden`).
+  Every other pre-existing case passed (233).
+- **Some checks pass on the unmodified engine on purpose.** In the reports case: a live consumer
+  keeps its rows, a package seen only through an unqualified row keeps its site's spelling, and a
+  scanned repository stays on the engine's map. Those guard the fix itself rather than the defect
+  — the map checks were written after the fix was found to shrink the map, the spelling checks
+  after it was found to lowercase such a package.
+- **What the cases cover.** An orphan `Update` on its own, with a `VersionOverride`, and under
+  central package management (an unused pin must not be activated); an `Include` beside an
+  `Update`; a `packages.config` entry; a transitive-only lock row (exposure, not a reference); a
+  resolved direct dependency corroborating an `Update` site; two projects in one repository; a
+  corrected extractor qualifying `Include` and refusing `Update`; a repository that produces the
+  target (the producer-driven rule); the fail-closed read of a file with no `eligibility`; the
+  plan entry and the graph unknown; `ua apply` refusing the unqualified site and still editing a
+  declared or corroborated one; and, so that nothing disappears, drift and audit holding such a
+  row as `unclassified` in both directions (not `behind` or `affected` at `1.0.0`, not `ahead` or
+  clean at `9.9.9`) and in the site's spelling when nothing else names the package, `ua update`
+  refusing the repository, the sweep and the estate view naming what they leave out, the
+  compat-cache join not counting the row as usage and naming the repository, and the repository
+  staying on the engine's map (plan rows, task-packet source refs, campaign-manifest estate).
+- **Committed evidence moved, and only where the rule says.** The seven scanner-built fixtures
+  gained `eligibility` on every row. They are frozen inputs that a fresh ingest no longer
+  reproduces in unrelated ways, so the field was applied by a migration instead; for the five
+  with a recorded recipe its result was compared with a real ingest, row by row. Two rows in the
+  whole fixture set are unbacked, and one golden moved for each:
+
+| Fixture | Before | Now |
+|---|---|---|
+| `F-registry` — `corelib → Newtonsoft.Json` (`project-file/0.3.0`, no lock row) | plan `affected` on the direct rule at the declared rung, wave 1; a `declared` edge from `src/Core.csproj` | plan `unknown` with the *declaration not qualified* entry; 4 affected in 2 waves → 3 affected and 1 unknown in 1 wave; no edge, and a `declaration-unqualified` unknown with `packages: ["Newtonsoft.Json"]`. `svc` stays `affected` on its own lockfile rows |
+| `F-drift` — `cleanrepo → Serilog` (`project-file/0.2.0`) | a `declared-pin` installation read `current` | the same installation with `evidence: "declaration-unqualified"`, `unclassified` |
+
+- **The validator re-derives the rules** independently of `ua`: `packages` on
+  `declaration-unqualified` alone, and equal to the fixture's own unqualified rows; no `declared`
+  edge to a package held behind unqualified rows alone; the new evidence value in drift and audit
+  reading `unclassified`, with audit's reason in its exact vocabulary. Each rule was shown to fail
+  on a mutated golden in a disposable copy, and the control with the real sentence passes.
+- **Selftest** — `dotnet run --project src/UpgradeAuthority -- selftest`: 242 cases, 0 failures
+  (236 before this round; the six of this round among them). `node tools/validate-fixtures.mjs`
+  passes over all 43 fixtures and the worked example.
+- **No new compiler warnings** — 36 unique before this round, 36 after.
+
+### 21.6 Open decisions
+
+- **Fail-closed is an operational change.** Until a corrected extractor exists, a repository whose
+  only evidence of a reference is a project-file row reads `unknown` where it used to read
+  `affected`. There is no flag to trust unqualified rows.
+- **An unqualified producer does not gate a wave.** In `F-registry` the repository that produces
+  `Contoso.Core` is now `unknown`, is no longer scheduled ahead of its consumers, and the
+  remaining wave still reads `ready`. Whether a repository that produces a package on an affected
+  path should make the wave `conditional` is a planner decision and is not made here.
+- **Plans do not distinguish `corroborated` from `declared`.** Both establish membership and read
+  the same in `plan.v1` and on a `declared` edge; the difference is visible in the evidence file
+  alone.
+- **TraceMap #1026 decides the corrected fact shape.** ua needs, per row, an unambiguous
+  statement that the scanner stated the operation and the row is a reference declaration, tied to
+  the extractor version that is able to say so; and it needs modification sites kept apart from
+  consumer facts, so that a build older than this rule cannot read an `Update` as a consumer.
 
