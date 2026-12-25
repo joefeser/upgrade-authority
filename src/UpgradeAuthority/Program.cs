@@ -6538,13 +6538,15 @@ public static class Program
             var fixture = BindFixture("b-snap", "b-snap");
             var dir = Checkout("b-snap", ("src/App.csproj", declaredLines));
             File.Delete(Path.Combine(dir, CheckoutBinding.SnapshotFileName));
+            var projectFile = Path.Combine(dir, "src", "App.csproj");
+            var beforeApply = File.ReadAllBytes(projectFile);
             var outDir = Path.Combine(root, "apply-bind", "unbound");
             var (rc, err) = Captured(() => Apply.Run(fixture, dir, outDir));
             if (rc != Apply.RefusalExit) bad.Add($"an unbound checkout must refuse (6), got {rc}");
             foreach (var text in new[] { "checkout not verified — the checkout is neither a git repository at a commit nor a tree with a verified snapshot descriptor; no edit is derived", "b-snap: advisory — no verified checkout for b-snap, no edit is derived (the checkout is neither", "candidate sites: src/App.csproj:6 1.0.0" })
                 if (!err.Contains(text, StringComparison.Ordinal)) bad.Add($"the refusal must say [{text}] (got [{err.Trim()}])");
             if (Directory.Exists(outDir)) bad.Add("a refusal wrote an output directory");
-            if (File.ReadAllText(Path.Combine(dir, "src", "App.csproj")) != string.Join("\n", declaredLines) + "\n") bad.Add("the checkout was touched");
+            if (!File.ReadAllBytes(projectFile).SequenceEqual(beforeApply)) bad.Add("the checkout was touched");
             if (bad.Count > 0) throw new Exception($"{bad.Count} checkout-binding check(s) wrong: " + string.Join("; ", bad));
         });
 
@@ -7964,17 +7966,17 @@ public static class Program
                 string? Named(string name) => name == "https://example.invalid/org/repo.git" ? "org/repo" : null;
                 (BoundCheckout? Checkout, string? Why) BindTree(CountingFiles files) => CheckoutBinding.Bind(tree, _ => null, Named, RevisionOf, new ScriptedGit(), files);
                 var descriptor = Path.Combine(tree, CheckoutBinding.SnapshotFileName);
+                var physical = BoundCheckout.Canonicalize(tree, new RealCheckoutFiles())!;
                 void Want(string what, CountingFiles files, string? why, BoundCheckout? bound)
                 {
                     if (bound is not null || string.IsNullOrWhiteSpace(why) || !Why(why).Contains(what, StringComparison.Ordinal)) bad.Add($"[{what}] was refused for another reason or came back bound ({Why(why)})");
                     // the descriptor itself is the one file binding reads: it is what names the repository and the revision
-                    if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal) && !c.EndsWith("/" + CheckoutBinding.SnapshotFileName, StringComparison.Ordinal))) bad.Add($"[{what}] content was read before the tree was bound: {string.Join(" | ", files.Calls)}");
+                    if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal) && !Fs.Identity.Equals(c["read:".Length..], Path.Combine(physical, CheckoutBinding.SnapshotFileName)))) bad.Add($"[{what}] content was read before the tree was bound: {string.Join(" | ", files.Calls)}");
                 }
                 // the descriptor is written over the tree as it stands
                 CheckoutBinding.WriteSnapshotDescriptor(tree, "https://example.invalid/org/repo.git", sha);
                 var files0 = new CountingFiles();
                 var git0 = new ScriptedGit();
-                var physical = BoundCheckout.Canonicalize(tree, files0)!;
                 var aliasFiles = new CountingFiles();
                 var home = Path.GetDirectoryName(physical)!;
                 var alias = Path.Combine(home, "fake-tree");

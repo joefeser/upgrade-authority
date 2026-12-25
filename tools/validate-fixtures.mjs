@@ -7,6 +7,7 @@
 // JSON-Schema validation and input→golden execution land with SPEC-005.
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { toCanonicalText } from "./canonicalize-goldens.mjs";
 import { templateMatches, findingTemplateMatches } from "./templates.mjs";
@@ -22,7 +23,7 @@ const basis = new Set(["assumed-same-repo", "evidenced"]);
 const pubs = new Set(["published", "unpublished", "unknown"]);
 const rungs = new Set(["receipt", "manifest", "evaluated", "declared", "fixture-declared"]);
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const fixturesDir = join(root, "fixtures");
 let fails = 0;
 const sortObjKeys = o => Object.fromEntries(Object.keys(o).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, o[k]]));
