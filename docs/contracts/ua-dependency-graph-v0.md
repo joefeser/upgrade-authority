@@ -1357,7 +1357,14 @@ is derived, and apply exits 6 naming the reason and every candidate site.
 
 A directory that is part of a repository rather than the repository itself does not bind.
 
-**Without Git.** An exported tree binds through a descriptor, `.ua-snapshot.json` at its root:
+**Without Git.** An exported tree binds through a descriptor, `.ua-snapshot.json` at its root.
+A Git marker (including a worktree file or dangling link) at the root requires Git
+verification instead. A descriptor below a Git root does not bind. Git path checks
+use exact spelling: a case-only mismatch can refuse even on case-insensitive storage.
+A link below the checkout containing a parent step is refused before normalization:
+a lexical shortcut could conceal a linked directory.
+A standalone descriptor provides internal consistency for advisory patch generation, not
+independent proof of provenance. It cannot authorize a write to the snapshot. Example:
 
 ```json
 {"schemaVersion":"ua-snapshot.v0","repo":"<as the evidence names the repository>","commitSha":"<the revision its evidence names>",
@@ -1556,6 +1563,10 @@ A producer stands on its sidecar, not on its rows, and is still scheduled.
   proposal of §24.6.
 - **Lock rows state no revision.** Two snapshots of one lock file give one row when identical and a
   typed refusal when they differ; which revision the row describes is not recorded.
+  At ingest, withhold the repository's lock rows from v2 when multiple revisions are
+  observed, including a second revision seen only on a lock, or when known and unknown
+  revisions occur together. Re-ingest historical inputs
+  to get this protection. The original scans remain the source for comparison.
 - **`ua update` reads the evidence file itself.** It takes one row per site now, but for a repository
   taken at several revisions it still sees a row per revision. It is bound and given one rule with
   apply, push and the task packet in the next round.
@@ -1781,8 +1792,11 @@ MSBuild evaluates them:
 3. **The project file**, in document order, following each `Import` where it stands when its path
    is a literal relative to the importing file (a leading `$(MSBuildThisFileDirectory)` names that
    same directory).
-4. **Every `Directory.Build.targets`** from the repository root down to the nearest — imported after
-   the project, root first.
+4. **The nearest Directory.Build.targets**, after the project. An ancestor participates only
+   through an explicit import. The earlier root-first rule selected inert sites: with a nearer
+   empty targets file, changing the root Update left the restored version unchanged.
+   Custom import switches and paths, SDK elements, and ambiguous version children are
+   refused rather than interpreted. One line naming the package twice is not a unique edit site.
 
 In each, the elements that name the package: `PackageReference` everywhere; `PackageVersion` and
 `GlobalPackageReference` in the governing pin file alone; and the

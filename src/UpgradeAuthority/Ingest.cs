@@ -303,10 +303,11 @@ public static class Ingest
             byWhat[cell] = byWhat.GetValueOrDefault(cell) + 1;
         }
         var inventoried = new HashSet<(string Repo, string Project)>(); // every NuGet project a scan declares
+        var unversioned = new HashSet<string>(StringComparer.Ordinal);
         var takenAt = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal); // repository → revision → NuGet rows taken there
         void TakenAt(string repoKey, string? commit)
         {
-            if (string.IsNullOrEmpty(commit) || commit == "unknown") return;
+            if (string.IsNullOrWhiteSpace(commit) || commit == "unknown") { unversioned.Add(repoKey); return; }
             if (!takenAt.TryGetValue(repoKey, out var byRevision)) takenAt[repoKey] = byRevision = new(StringComparer.Ordinal);
             byRevision[commit] = byRevision.GetValueOrDefault(commit) + 1;
         }
@@ -719,7 +720,15 @@ public static class Ingest
             Console.Error.WriteLine($"note: {notReadTotal} row(s) of another ecosystem, or naming no NuGet manifest, not read in {notRead.Count} repo(s) — ua reads NuGet rows only (see each repo's coverage)");
         foreach (var (repo, byRevision) in takenAt.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
+            if (byRevision.Count == 1 && unversioned.Contains(repo) && lockfiles.TryGetValue(repo, out var uncertain))
+            {
+                uncertain.Clear();
+                repoIngestGaps.Add((repo, "lock rows withheld: versioned and unversioned evidence cannot establish a common revision"));
+            }
             if (byRevision.Count < 2) continue;
+            // v2 lock rows have no revision. Even a lock-only second scan must not
+            // qualify or schedule a repository against the other scan's declarations.
+            if (lockfiles.TryGetValue(repo, out var ambiguousLocks)) ambiguousLocks.Clear();
             var shown = byRevision.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key[..Math.Min(12, kv.Key.Length)]} ({kv.Value} row(s))");
             repoIngestGaps.Add((repo, $"evidence taken at {byRevision.Count} revisions — {string.Join(", ", shown)}: ua plans one revision of a repository; none of these rows is planned, classified or edited until one snapshot is ingested"));
         }
@@ -780,14 +789,13 @@ public static class Ingest
                         or "linq-pipeline-asenumerable-source-required" or "linq-pipeline-framework-overload-or-identity") => true,
                     _ => false
                 };
-                if (sourceOnly && Prop(f, "message") is null)
+                if (sourceOnly)
                 {
                     if (ruleId == "csharp.semantic.propertymapping-gap.v1")
                         echoes.Add((dir, $"Direct property-mapping coverage reduced: {gapKind}."));
                     if (ruleId == "csharp.razor.semantic-model-binding-gap.v1")
                         echoes.Add((dir, $"Semantic Razor model-binding coverage reduced: {gapKind}."));
-                    if (ruleId == "dotnet.semantic.linq-pipeline.v1")
-                        echoes.Add((dir, "Roslyn semantic analysis reported a gap."));
+                    // The generic Roslyn summary identifies no specific source rule.
                 }
                 bool? isNote;
                 if (gapKind is not null && gapKind.StartsWith("deps-json-", StringComparison.Ordinal))
@@ -845,6 +853,8 @@ public static class Ingest
             if (!evidence.ContainsKey(key) && !lockfiles.ContainsKey(key) && !allFacts.Any(x3 => x3.fact.FactType == "PackageProduced" && RepoKey(x3.fact, x3.manifest) == key))
                 AddGap("no facts emitted by tracemap");
 
+            // The output has no directory dimension. Never report the same text as both severities.
+            notes.RemoveAll(gaps.Contains);
             coverage.Add(new ScanCoverage
             {
                 Repo = key,

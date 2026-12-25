@@ -30,7 +30,7 @@ internal interface ICheckoutFiles
     byte[]? ReadAllBytes(string absolutePath);                                       // null when the file is not there
     IEnumerable<string> ProjectFiles(string absoluteDirectory);                      // every project file below a directory; bin, obj and links skipped
     void WriteAllText(string absolutePath, string text);
-    string? LinkTarget(string absolutePath);                                           // where a link points, null when the path is not a link
+    string? LinkTarget(string absolutePath);                                           // raw target, including dangling links; null for non-links
     // What `ProjectFiles` could not know, so that a caller who needs EVERY project can see it: a directory that
     // could not be enumerated, a link that was not followed. Empty when the listing is whole.
     IEnumerable<string> ProjectListingGaps(string absoluteDirectory) => [];
@@ -46,9 +46,7 @@ internal sealed class RealCheckoutFiles : ICheckoutFiles
     {
         try
         {
-            if (File.Exists(absolutePath)) return new FileInfo(absolutePath).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            if (Directory.Exists(absolutePath)) return new DirectoryInfo(absolutePath).ResolveLinkTarget(returnFinalTarget: true)?.FullName;
-            return null;
+            return new FileInfo(absolutePath).LinkTarget;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -247,12 +245,21 @@ internal sealed class BoundCheckout
         if (boundary is not null)
         {
             if (!Holds(boundary, absolute)) return null;
+            // A link target can itself have a linked parent. Walk it from the boundary again.
+            var pending = new Queue<string>(absolute[boundary.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries));
             var at = boundary;
-            foreach (var seg in absolute[boundary.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            var hops = 0;
+            while (pending.TryDequeue(out var segment))
             {
-                var next = Path.Combine(at, seg);
-                at = files.LinkTarget(next) ?? next;
-                if (!Holds(boundary, at)) return null;
+                var next = Path.Combine(at, segment);
+                var target = files.LinkTarget(next);
+                if (target is null) { at = next; continue; }
+                // Lexically collapsing a parent step can hide a preceding linked directory.
+                if (++hops > 40 || target.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("..")) return null;
+                target = Path.GetFullPath(target, at);
+                if (!Holds(boundary, target)) return null;
+                pending = new Queue<string>(target[boundary.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries).Concat(pending));
+                at = boundary;
             }
             return at;
         }
@@ -261,7 +268,7 @@ internal sealed class BoundCheckout
         foreach (var seg in absolute[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
             var next = Path.Combine(cur, seg);
-            cur = files.LinkTarget(next) ?? next;
+            cur = files.LinkTarget(next) is { } link ? Path.GetFullPath(link, cur) : next;
         }
         return cur;
     }
@@ -368,7 +375,18 @@ internal static class CheckoutBinding
         if (!files.DirectoryExists(Path.GetFullPath(dir))) return (null, $"checkout not found: {Path.GetFullPath(dir)}");
         var root = BoundCheckout.Canonicalize(Path.GetFullPath(dir), files) ?? Path.GetFullPath(dir);
         var descriptor = Path.Combine(root, SnapshotFileName);
-        if (files.FileExists(descriptor)) return BindSnapshot(root, descriptor, repoNamed, revisionOf, files);
+        var gitMarker = Path.Combine(root, ".git");
+        if (!files.DirectoryExists(gitMarker) && !files.FileExists(gitMarker) && files.LinkTarget(gitMarker) is null && files.FileExists(descriptor))
+        {
+            for (var parent = Directory.GetParent(root); parent is not null; parent = parent.Parent)
+            {
+                var marker = Path.Combine(parent.FullName, ".git");
+                if (files.FileExists(marker) || files.DirectoryExists(marker) || files.LinkTarget(marker) is not null)
+                    return (null, "the snapshot is part of a git repository, not a standalone tree");
+            }
+            if (files.LinkTarget(descriptor) is not null) return (null, "a snapshot descriptor cannot be a link");
+            return BindSnapshot(root, descriptor, repoNamed, revisionOf, files);
+        }
         return BindGit(root, dir, repoOfOrigin, revisionOf, git ?? new GitProbe(), files);
     }
 
@@ -401,7 +419,7 @@ internal static class CheckoutBinding
             {
                 var relative = f.Name.Replace('\\', '/');
                 if (relative.Length == 0 || relative.StartsWith('/') || relative.Split('/').Any(s => s is ".." or "." or "") || relative.Contains(':') || f.Value.ValueKind != JsonValueKind.String) return (null, "the snapshot descriptor lists a path that is not repository-relative");
-                listed[relative] = f.Value.GetString() ?? "";
+                if (!listed.TryAdd(relative, f.Value.GetString() ?? "")) return (null, "the snapshot descriptor repeats a path");
             }
         }
         return (new BoundCheckout(root, repoKey, revision!, $"snapshot {SnapshotFileName} (revision {Short(revision)})", true, files, listed), null);
@@ -425,8 +443,8 @@ internal static class CheckoutBinding
         // every file handed out is shown to be part of HEAD and equal to it — including a file under an ignored path
         string? PartOfHead(string rel)
         {
-            // one file, by its own name: literal (no glob in a name), case-folded where the filesystem folds it
-            var spec = ":(top,literal,icase)" + rel;
+            // Git tree paths are exact even on a case-insensitive volume.
+            var spec = ":(top,literal)" + rel;
             var (rcTracked, _) = git.Run(dir, "ls-files", "--error-unmatch", "--", spec);
             if (rcTracked != 0) return "is not part of the revision the evidence was taken at";
             var (rcDiff, _) = git.Run(dir, "diff", "--quiet", "HEAD", "--", spec);

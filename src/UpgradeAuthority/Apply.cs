@@ -345,14 +345,20 @@ public static class Apply
             // checkout settled a project for was made an owner on the checkout's word alone: the estate run edited a
             // reference the scan states is an asset filter, not a modification
             var at = index.At(s.Path, s.Line, target);
-            var statedOp = at.Count == 1 ? at[0].Op : "";
-            foreach (var c in claims.Where(c => c.Line == s.Line && c.Operation is not null && statedOp.Length > 0 && statedOp != c.Operation).ToList())
+            if (at.Count != 1)
+            {
+                refused.Add($"{s.At} — cannot identify one package element at this line");
+                foreach (var c in claims) settled.Add(c);
+                continue;
+            }
+            var statedOp = at[0].Op;
+            foreach (var c in claims.Where(c => c.Operation is not null && statedOp != c.Operation).ToList())
             { Disagrees(c, statedOp); claims.Remove(c); }
             foreach (var c in claims.Where(ScanStated).ToList()) claims.Remove(c);
             if (claims.Count == 0) continue;
             // one element naming several packages carries one version for all of them: editing it for this package
             // would move the others without a wave, a ceiling or a plan of their own
-            var ids = index.IdsAt(s.Path, s.Line, target);
+            var ids = at[0].Ids;
             if (ids.Count > 1)
             {
                 refused.Add($"{s.At} {s.Version} — the element names {ids.Count} packages in one element ({string.Join("; ", ids)}): its one version moves them all, and ua does not edit it");

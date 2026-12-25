@@ -39,6 +39,7 @@ internal static class Effective
         public string? VersionOverride; public int OverrideLine;
         public string? Condition;     // on the element or on an ancestor
         public bool InTarget;
+        public bool Ambiguous;
     }
     internal sealed class ImportLine : Node { public string? Project; public bool HasSdk; public string? Condition; public bool InTarget; }
     internal sealed class Switch : Node { public string Value = ""; public string? Condition; public bool InTarget; }   // ManagePackageVersionsCentrally
@@ -101,7 +102,7 @@ internal static class Effective
 
         internal Verdict Of(string project, string package)
         {
-            var key = (project.ToLowerInvariant(), package.ToLowerInvariant());
+            var key = (project, package.ToLowerInvariant());
             if (verdicts.TryGetValue(key, out var hit)) return hit;
             return verdicts[key] = Evaluate(this, project, package);
         }
@@ -165,13 +166,16 @@ internal static class Effective
                     foreach (var name in new[] { "Version", "VersionOverride" })
                     {
                         var attribute = Attr(el, name);
+                        var children = el.Elements().Where(x => x.Name.LocalName == name).ToList();
+                        if (children.Count > 1 || children.Any(x => attribute is not null || x.HasAttributes || x.HasElements))
+                            element.Ambiguous = true;
                         if (attribute is not null)
                         {
                             if (name == "Version") { element.Version = attribute; element.VersionLine = line; }
                             else { element.VersionOverride = attribute; element.OverrideLine = line; }
                             continue;
                         }
-                        var child = el.Elements().FirstOrDefault(x => x.Name.LocalName == name);
+                        var child = children.FirstOrDefault();
                         if (child is not null)
                         {
                             var value = child.Value.Trim();
@@ -189,6 +193,11 @@ internal static class Effective
                 case "Choose": // its branches are chosen by conditions ua does not read: what is in effect below one is not established
                     if (!inT) file.Chooses = true; // a Choose inside a Target runs only with its target
                     break;
+                case "Sdk":
+                case "CentralPackageVersionOverrideEnabled":
+                case "DirectoryBuildPropsPath":
+                case "DirectoryBuildTargetsPath":
+                case "DirectoryPackagesPropsPath":
                 case "ImportDirectoryBuildProps":
                 case "ImportDirectoryBuildTargets":
                 case "ImportDirectoryPackagesProps":
@@ -251,6 +260,11 @@ internal static class Effective
         }
         bool Read(Parsed at)
         {
+            if (at.ImplicitImportsNamed || (at != file && at.Sdk is not null))
+            {
+                state.Why = $"{at.Path}: custom implicit imports or SDK selection cannot be established";
+                return false;
+            }
             foreach (var node in at.Nodes)
             {
                 if (node is ImportLine import) { if (!Follow(import)) return false; continue; }
@@ -263,7 +277,11 @@ internal static class Effective
                     continue;
                 }
                 var e = (Element)node;
+                if (!e.InTarget && e.Ids.Any(id => NotLiteral(id) || id.Contains('*') || id.Contains('?')))
+                { state.Why = $"{e.File}:{e.Line}: a computed package identity cannot be established"; return false; }
                 if (!e.Ids.Any(id => string.Equals(id, package, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!e.InTarget && e.Ambiguous)
+                { state.Why = $"{e.File}:{e.Line}: conditional or ambiguous version metadata"; return false; }
                 if (e.Item != "PackageReference" && !string.Equals(e.File, pins ?? "", Fs.TextCompare)) continue; // a pin counts only in the governing file
                 if (e.InTarget)
                 {
@@ -323,16 +341,11 @@ internal static class Effective
         if (propsFile is not null && (!Plain(propsFile, "Directory.Build.props above the project") || !Read(propsFile))) return Refuse(state.Why!);
         if (pinsFile is not null && (!Plain(pinsFile, "Directory.Packages.props above the project") || !Read(pinsFile))) return Refuse(state.Why!);
         if (!Plain(file, "the project file") || !Read(file)) return Refuse(state.Why!);
-        // 4. every Directory.Build.targets from the repository root down to the nearest, imported after the project
-        foreach (var dir in RootDownTo(DirOf(project)))
+        // MSBuild discovers one targets file. Parent targets require an explicit import.
+        var candidate = Nearest(index, state, DirOf(project), "Directory.Build.targets");
+        if (state.Why is not null) return Refuse($"Directory.Build.targets above the project — {state.Why}");
+        if (candidate is not null)
         {
-            var candidate = dir.Length == 0 ? "Directory.Build.targets" : dir + "/Directory.Build.targets";
-            var text = checkout.Read(candidate);
-            if (!text.Read)
-            {
-                if (text.Why != SiteText.Missing) { state.Unreadable = true; return Refuse($"Directory.Build.targets above the project ({candidate}) — not read — {text.Why}"); }
-                continue;
-            }
             var targets = index.Read(candidate, state);
             if (targets is null) return Refuse($"Directory.Build.targets above the project ({candidate}) — {state.Why}");
             if (!Plain(targets, "Directory.Build.targets above the project") || !Read(targets)) return Refuse(state.Why!);
@@ -386,6 +399,7 @@ internal static class Effective
         why = null;
         var text = import.Project?.Trim();
         if (string.IsNullOrEmpty(text)) { why = "it names no file"; return null; }
+        if (text.StartsWith('/') || text.StartsWith('\\') || text.Contains(':')) { why = "it is not repository-relative"; return null; }
         if (text.Contains('*') || text.Contains('?')) { why = "it is a wildcard"; return null; }
         const string here = "$(MSBuildThisFileDirectory)";
         var spelled = new StringBuilder();
@@ -424,13 +438,7 @@ internal static class Effective
         }
     }
 
-    // "" first, then each directory down to `dir` — the order MSBuild imports Directory.Build.targets files
-    static IEnumerable<string> RootDownTo(string dir)
-    {
-        var chain = new List<string> { "" };
-        foreach (var part in dir.Split('/', StringSplitOptions.RemoveEmptyEntries)) chain.Add(chain[^1].Length == 0 ? part : chain[^1] + "/" + part);
-        return chain;
-    }
+
 
     static string DirOf(string path)
     {

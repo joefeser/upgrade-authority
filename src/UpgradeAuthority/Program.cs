@@ -5789,10 +5789,17 @@ public static class Program
         var profile = (manifest, (object)new { gapKind = "scan-profile-reduced-coverage", scanProfile = "package-evidence", message = signal });
         var sidecars = Path.GetFullPath(Path.Combine(fixturesRoot, "..", "testdata-ingest", "tracemap-rich", "sidecars-estate2"));
 
+        const string generic = "Roslyn semantic analysis reported a gap.";
+        var linq = ("dotnet.semantic.linq-pipeline.v1", (object)new { gapKind = "linq-pipeline-asenumerable-source-required" });
+        Check("linq", [[linq]], "linq-pipeline-asenumerable-source-required", false);
+        Check("generic", [[linq, (manifest, new { message = generic })]], generic, true, knownIn: 0);
+        Check("generic-alone", [[linq]], generic, true, knownIn: 0);
+        Check("source-message", [[(source.Item1, new { gapKind = kind.gapKind, message = signal }), summary]], echo, false);
         Check("source", [[source, summary]], echo, false);
         Check("reversed", [[summary, source]], echo, false);
         Check("alone", [[summary]], echo, true);
         Check("other-dir", [[source], [summary]], echo, true);
+        Check("other-summary", [[source, summary], [summary]], echo, true);
         Check("wrong-rule", [[("sample.rule.v1", kind), summary]], echo, true);
         Check("ci", [[("sample.ci.v1", new { gapKind = "ci-workflow-unreadable", diagnosticKind = "workspace", message = signal })]], signal, true);
         Check("lock", [[("sample.lock.v1", new { gapKind = "packages-lock-missing", diagnosticKind = "workspace", message = signal })]], signal, true);
@@ -5840,6 +5847,8 @@ public static class Program
                 using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "input", "package-evidence.v0.json")));
                 var row = doc.RootElement.GetProperty("scanCoverage").EnumerateArray().Single();
                 var status = row.GetProperty("status").GetString();
+                if (row.TryGetProperty(gap ? "notes" : "gaps", out var opposite) && opposite.EnumerateArray().Any(x => x.GetString() == target))
+                    throw new Exception($"contradictory coverage for {target}");
                 if (status != (gap ? "gaps" : "complete") ||
                     !row.GetProperty(gap ? "gaps" : "notes").EnumerateArray().Any(x => x.GetString() == target))
                     throw new Exception($"expected {(gap ? "gap" : "note")} for {target}, got {row.GetRawText()}");
@@ -6510,7 +6519,7 @@ public static class Program
         BindScan("b-other", "src/Other.csproj");
         var ownBind = Path.Combine(sidecars, "ownership-bind.json");
         File.WriteAllText(ownBind, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = new[] { "b-snap", "b-out", "b-own", "b-other", "b-git", "b-gitx", "u-orphan", "u-include", "u-many", "u-lockonly", "p-include", "p-orphan", "p-drift",
-                "w-imports", "w-import", "w-thisdir", "w-override", "w-override-cpm", "w-override-order", "w-assetfilter", "w-guardsonly", "w-opmismatch", "w-valueline", "w-valueline-kept", "w-nested", "w-cond", "w-removed", "w-target", "w-dbt", "w-dbp", "w-shared", "w-pindup", "w-cpmversion", "w-pincase", "w-sdk", "w-fancy", "w-choose", "w-link", "w-list", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
+                "sample-near", "sample-off", "sample-chain", "sample-child", "sample-dual", "w-imports", "w-import", "w-thisdir", "w-override", "w-override-cpm", "w-override-order", "w-assetfilter", "w-guardsonly", "w-opmismatch", "w-valueline", "w-valueline-kept", "w-nested", "w-cond", "w-removed", "w-target", "w-dbt", "w-dbp", "w-shared", "w-pindup", "w-cpmversion", "w-pincase", "w-sdk", "w-fancy", "w-choose", "w-link", "w-list", "lib-producer" }.Select(r => new { repo = r, team = "team-apps" }) }));
         string BindFixture(string name, params string[] repos)
         {
             var dir = Path.Combine(root, "fixtures-bind", name); Directory.CreateDirectory(dir);
@@ -6775,6 +6784,10 @@ public static class Program
             var fx = Path.Combine(root, "fixtures-x", "corroboration"); Directory.CreateDirectory(fx);
             if (IngestInto(fx, all) != 0) throw new Exception("ingest exited non-zero");
             var e = EvidenceOf(fx);
+            var locks = JsonSerializer.Deserialize<LockfileRowsV2>(File.ReadAllText(Path.Combine(fx, "input", "lockfile-rows.v2.json")), Json)!;
+            bool HasLocks(string repo) => locks.Repos.Any(r => r.Repo == repo && r.Rows.Count > 0);
+            if (HasLocks("x-lock-norev") || HasLocks("x-ref-norev") || HasLocks("x-lock-rev2") || HasLocks("x-ref-rev2") || !HasLocks("x-ok"))
+                bad.Add("lock evidence must survive only for the single-revision control");
             const string uq = "Project=unqualified/-/1/";
             foreach (var repo in new[] { "x-lock-norev", "x-lock-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-ok-nostructure" })
                 Want(repo, ShapeOf(e, repo), uq);
@@ -7068,6 +7081,25 @@ public static class Program
                     "    " + Include("1.0.0"), $"    <PackageReference Update=\"{widget}\">", "      <Version>1.1.0</Version>", "    </PackageReference>", "    " + Update("", $" VersionOverride=\"1.2.0\""), "  </ItemGroup>", "</Project>", ""])),
                     $"{site}:10 1.2.0->2.0.0", $"{site}:8 1.1.0", $"{site}:6 1.0.0", $"resolves Example.Widget through {site}:10, not here");
                 // Directory.Build.targets is imported after the project: its Update applies. Directory.Build.props is imported before it: its Update finds nothing.
+                foreach (var (repo, path, body) in new[] {
+                    ("sample-near", "src/Directory.Build.targets", "<Project />"),
+                    ("sample-chain", "src/Directory.Build.targets", "<Project><Import Project=\"../Directory.Build.targets\" /></Project>"),
+                    ("sample-off", "src/Directory.Build.props", "<Project><PropertyGroup><ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets></PropertyGroup></Project>") })
+                {
+                    Scan(repo, RefAt(repo, site, 6, "1.0.0"), RefAt(repo, "Directory.Build.targets", 3, "1.2.0"));
+                    Consumer(repo, site);
+                    var observed = Run(repo, (site, SdkProj(Group(Include("1.0.0")))), ("Directory.Build.targets", Props(Group(Update("1.2.0")))), (path, new[] { body }));
+                    if (repo == "sample-off") Want(repo, observed, "", "custom implicit imports");
+                    else Want(repo, observed, repo == "sample-chain" ? "Directory.Build.targets:3 1.2.0->2.0.0" : $"{site}:6 1.0.0->2.0.0");
+                }
+                foreach (var repo in new[] { "sample-child", "sample-dual" })
+                {
+                    Scan(repo, RefAt(repo, site, 6, "1.0.0"));
+                    Consumer(repo, site);
+                    var row = repo == "sample-child" ? $"<PackageReference Include=\"{widget}\"><Version Condition=\"false\">1.0.0</Version></PackageReference>"
+                        : Include("1.0.0") + Update("1.0.0");
+                    Want(repo, Run(repo, (site, SdkProj(Group(row)))), "", repo == "sample-child" ? "ambiguous version metadata" : "one package element");
+                }
                 Scan("w-dbt", RefAt("w-dbt", site, 6, "1.0.0"), RefAt("w-dbt", "Directory.Build.targets", 3, "1.1.0"));
                 Consumer("w-dbt", site);
                 Want("an Update in Directory.Build.targets", Run("w-dbt", (site, SdkProj(Group(Include("1.0.0")))), ("Directory.Build.targets", Props(Group(Update("1.1.0"))))),
@@ -7576,6 +7608,8 @@ public static class Program
                     File.CreateSymbolicLink(Path.Combine(checkout, "src", "link-file.csproj"), Path.Combine(outside, "App.csproj"));
                     File.CreateSymbolicLink(Path.Combine(checkout, "src", "alias.csproj"), "App.csproj");
                     Directory.CreateSymbolicLink(Path.Combine(checkout, "src", "chain"), Path.Combine(checkout, "link-out"));
+                    File.CreateSymbolicLink(Path.Combine(checkout, "src", "via-parent.csproj"), Path.Combine(checkout, "link-out", "App.csproj"));
+                    File.CreateSymbolicLink(Path.Combine(checkout, "src", "parent-step.csproj"), "../link-out/../outside/App.csproj");
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
                 {
@@ -7599,6 +7633,8 @@ public static class Program
                 Escapes("link-out");
                 Escapes("src/link-file.csproj");
                 Escapes("src/chain/App.csproj");
+                Escapes("src/via-parent.csproj");
+                Escapes("src/parent-step.csproj");
                 Escapes("link-out/deeper/still/App.csproj");
                 var alias = reader.Read("src/alias.csproj");
                 if (!alias.Read || alias.Text != project) bad.Add("a link to a file inside the checkout did not read that file");
@@ -7611,8 +7647,8 @@ public static class Program
             var canonical = BoundCheckout.Canonicalize(checkout, new RealCheckoutFiles())!;
             var head = ScriptedGit.K("rev-parse", "HEAD"); var top = ScriptedGit.K("rev-parse", "--show-toplevel"); var origin = ScriptedGit.K("remote", "get-url", "origin");
             var status = ScriptedGit.K("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching");
-            var tracked = ScriptedGit.K("ls-files", "--error-unmatch", "--", ":(top,literal,icase)src/App.csproj");
-            var diff = ScriptedGit.K("diff", "--quiet", "HEAD", "--", ":(top,literal,icase)src/App.csproj");
+            var tracked = ScriptedGit.K("ls-files", "--error-unmatch", "--", ":(top,literal)src/App.csproj");
+            var diff = ScriptedGit.K("diff", "--quiet", "HEAD", "--", ":(top,literal)src/App.csproj");
             (string? Revision, string Why) RevisionOf(string repo) => repo == "org/repo" ? (sha, "") : (null, $"the evidence of {repo} names no revision: nothing in a checkout can be verified against it");
             string? OriginOf(string o) => o.Contains("org/repo.git", StringComparison.Ordinal) ? "org/repo" : null;
             ScriptedGit Happy()
@@ -7696,7 +7732,7 @@ public static class Program
                 var text = c.Read("src/App.csproj");
                 if (!text.Read || text.Text != project) bad.Add("a tracked, unchanged file did not read with its own text");
                 if (!git.Asked.Contains(tracked) || !git.Asked.Contains(diff)) bad.Add($"git was not asked whether the file is part of HEAD and equal to it ({string.Join(" | ", git.Asked)})");
-                if (!git.Asked.Any(a => a.Contains(":(top,literal,icase)src/App.csproj", StringComparison.Ordinal))) bad.Add("the path did not reach git as a literal, case-folded pathspec");
+                if (!git.Asked.Any(a => a.Contains(":(top,literal)src/App.csproj", StringComparison.Ordinal))) bad.Add("the path did not reach git as a literal, exact pathspec");
                 files.Clear();
                 if (c.Read("src/App.csproj").Read && files.ContentCalls != 0) bad.Add("a second read must cost nothing");
                 foreach (var (what, arrange, reason) in new (string, Action<ScriptedGit>, string)[]
@@ -7734,6 +7770,29 @@ public static class Program
                 CheckoutBinding.WriteSnapshotDescriptor(tree, "https://example.invalid/org/repo.git", sha);
                 var files0 = new CountingFiles();
                 var git0 = new ScriptedGit();
+                // Linked worktrees use a file, regular clones a directory. Neither can opt out of Git binding.
+                var marker = Path.Combine(tree, ".git");
+                File.WriteAllText(marker, "gitdir: synthetic");
+                try
+                {
+                    if (BindTree(new CountingFiles()).Checkout is not null) bad.Add("descriptor overrode a Git worktree");
+                }
+                finally { File.Delete(marker); }
+                try
+                {
+                    File.CreateSymbolicLink(marker, "missing-git-dir");
+                    try { if (BindTree(new CountingFiles()).Checkout is not null) bad.Add("descriptor overrode dangling Git marker"); }
+                    finally { File.Delete(marker); }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                { Console.WriteLine($"note: dangling Git marker check skipped ({ex.GetType().Name})"); }
+                var parentMarker = Path.Combine(root, ".git");
+                Directory.CreateDirectory(parentMarker);
+                try
+                {
+                    if (BindTree(new CountingFiles()).Checkout is not null) bad.Add("nested descriptor bypassed Git binding");
+                }
+                finally { Directory.Delete(parentMarker); }
                 var bound = CheckoutBinding.Bind(tree, _ => null, Named, RevisionOf, git0, files0);
                 var c = bound.Checkout ?? throw new Exception("a tree with a matching descriptor did not bind: " + Why(bound.Why));
                 if (!c.Verified || c.Repo != "org/repo" || c.Revision != sha || !c.How.StartsWith("snapshot .ua-snapshot.json", StringComparison.Ordinal)) bad.Add($"bound wrongly: {c.How}");

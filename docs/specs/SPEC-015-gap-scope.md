@@ -20,8 +20,8 @@ A single classifier (`ClassifyScanProblem`) maps every coverage problem to `Gap`
 | AnalysisGap fact, `gapKind` contains `packages-lock` (parse/read/unsupported/group/entry) | lockfile evidence loss | **Gap** |
 | AnalysisGap fact, `gapKind` = `CompilationDiagnostic` / `WorkspaceDiagnostic` / `SdkResolutionFailed` | compile/build health | **Note** |
 | AnalysisGap fact, `gapKind` starts with `ci-workflow-` | CI producer evidence loss | **Gap** |
-| AnalysisGap fact, `diagnosticKind` = `workspace` or `compilation` unless a package-specific rule takes precedence | workspace/compile health by its own structural kind field | **Note** |
-| Recognized source-only rule and gap kind, or its exact manifest summary backed by that typed fact in this scan | source analysis outside package coverage | **Note** |
+| AnalysisGap fact, `diagnosticKind` = `workspace` or `compilation` unless a more specific lock, CI, profile or build-output rule takes precedence | workspace/compile health by its own structural kind field | **Note** |
+| Recognized source-only rule and gap kind, or a kind-specific manifest summary backed by that typed fact in this scan (not a generic Roslyn message) | source analysis outside package coverage | **Note** |
 | Reduced package profile marker | **Note** only when the fact and manifest both name `package-evidence` and the manifest states `Level2PackageEvidenceReduced` | otherwise **Gap** |
 | AnalysisGap fact, **no `gapKind`/`diagnosticKind`**, `ruleId` = `repo.manifest.v1`, `message` starts `Compiler diagnostic category:` / `Workspace diagnostic category:` | manifest-extractor echo of compile/build health (real scans carry these message-only facts) | **Note** |
 | AnalysisGap fact, **no `gapKind`/`diagnosticKind`**, `ruleId` = `csharp.syntax.*`, any message | syntax-level diagnostic of the C# source (a broken .cs file — the spec's title case) | **Note** |
