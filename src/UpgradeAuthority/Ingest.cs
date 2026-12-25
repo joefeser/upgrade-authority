@@ -45,6 +45,7 @@ public static class Ingest
         [JsonPropertyName("commitSha")] public string? CommitSha { get; set; }
         [JsonPropertyName("buildStatus")] public string? BuildStatus { get; set; }
         [JsonPropertyName("analysisLevel")] public string? AnalysisLevel { get; set; }
+        [JsonPropertyName("scanProfile")] public string? ScanProfile { get; set; }
         [JsonPropertyName("knownGaps")] public List<string>? KnownGaps { get; set; }
     }
 
@@ -758,6 +759,10 @@ public static class Ingest
 
             // Fact-level first (so manifest knownGaps can join against classified facts)
             var factClassifications = new List<(string Message, bool IsNote)>();
+            // Scanner summaries can precede their backing facts. Match only restatements
+            // derived from a typed source gap in the same scan, never a message alone.
+            var echoes = new HashSet<(string Dir, string Message)>();
+            var decisions = new List<(string Dir, string Message, bool? Note)>();
             foreach (var (f, manifest2, dir) in allFacts)
             {
                 if (f.FactType != "AnalysisGap" || RepoKey(f, manifest2) != key) continue;
@@ -765,11 +770,36 @@ public static class Ingest
                 var gapKind = Prop(f, "gapKind");
                 var diagnosticKind = Prop(f, "diagnosticKind");
                 var ruleId = f.RuleIdProp ?? "";
-                bool isNote;
+                var sourceOnly = (ruleId, gapKind) switch
+                {
+                    ("csharp.semantic.propertymapping-gap.v1", "PropertyMappingShapeUnsupported" or "PropertyMappingTruncated") => true,
+                    ("csharp.razor.semantic-model-binding-gap.v1", "RazorBindingTypeUnavailable") => true,
+                    ("database.sql.text.v1", "dynamic-sql-boundary") => true,
+                    ("message.surface.gap.v1", "message-surface") => true,
+                    ("dotnet.semantic.linq-pipeline.v1", "linq-pipeline-datatable-asenumerable-identity"
+                        or "linq-pipeline-asenumerable-source-required" or "linq-pipeline-framework-overload-or-identity") => true,
+                    ("repo.manifest.v1", "scan-profile-reduced-coverage") =>
+                        Prop(f, "scanProfile") == "package-evidence" && manifest2?.ScanProfile == "package-evidence"
+                        && manifest2.AnalysisLevel == "Level2PackageEvidenceReduced",
+                    _ => false
+                };
+                if (sourceOnly && Prop(f, "message") is null)
+                {
+                    if (ruleId == "csharp.semantic.propertymapping-gap.v1")
+                        echoes.Add((dir, $"Direct property-mapping coverage reduced: {gapKind}."));
+                    if (ruleId == "csharp.razor.semantic-model-binding-gap.v1")
+                        echoes.Add((dir, $"Semantic Razor model-binding coverage reduced: {gapKind}."));
+                    if (ruleId == "dotnet.semantic.linq-pipeline.v1")
+                        echoes.Add((dir, "Roslyn semantic analysis reported a gap."));
+                }
+                bool? isNote;
                 if (gapKind is not null && gapKind.StartsWith("deps-json-", StringComparison.Ordinal))
                     isNote = gapKind == "deps-json-not-found"; // SPEC-019 §4: no build output = the expected never-built state (Note); every other deps-json-* = evidence lost (Gap)
-                else if (gapKind is not null && gapKind.Contains("packages-lock", StringComparison.Ordinal))
-                    isNote = false; // lockfile evidence loss
+                else if (gapKind is not null && (gapKind.Contains("packages-lock", StringComparison.Ordinal)
+                         || gapKind.StartsWith("ci-workflow-", StringComparison.Ordinal)))
+                    isNote = false; // lockfile or CI producer evidence loss
+                else if (sourceOnly)
+                    isNote = true;
                 else if (gapKind is "CompilationDiagnostic" or "WorkspaceDiagnostic" or "SdkResolutionFailed")
                     isNote = true; // compile/build health
                 else if (diagnosticKind is "workspace" or "compilation")
@@ -779,12 +809,19 @@ public static class Ingest
                     isNote = true; // manifest-extractor echo of compile/build health
                 else if (gapKind is null && diagnosticKind is null && ruleId.StartsWith("csharp.syntax.", StringComparison.Ordinal))
                     isNote = true; // syntax-level diagnostic — the broken-.cs-file case
+                else if (gapKind is null && diagnosticKind is null && ruleId == "repo.manifest.v1")
+                    isNote = null; // resolve the summary after collecting all structural facts
                 else
                     isNote = false; // conservative default: unknown problems block
-                factClassifications.Add((msg, isNote));
-                if (isNote) AddNote(msg); else AddGap(msg);
+                decisions.Add((dir, msg, isNote));
             }
 
+            foreach (var (dir, message, classified) in decisions)
+            {
+                var note = classified ?? echoes.Contains((dir, message));
+                factClassifications.Add((message, note));
+                if (note) AddNote(message); else AddGap(message);
+            }
             // Manifest-level honesty — EVERY manifest for this repo key (explicitly combined
             // snapshots each carry their own; a later snapshot's problems must not vanish)
             foreach (var m in manifests.Select(x => x.manifest).Where(m2 => m2 is not null && RepoKey(new TmFact { Repo = m2.RepoName ?? "" }, m2) == key))
