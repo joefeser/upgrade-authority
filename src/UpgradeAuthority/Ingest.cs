@@ -758,7 +758,7 @@ public static class Ingest
             void AddNote(string n) { if (!notes.Contains(n)) notes.Add(n); }
 
             // Fact-level first (so manifest knownGaps can join against classified facts)
-            var factClassifications = new List<(string Message, bool IsNote)>();
+            var factClassifications = new Dictionary<(string Dir, string Message), bool>();
             // Scanner summaries can precede their backing facts. Match only restatements
             // derived from a typed source gap in the same scan, never a message alone.
             var echoes = new HashSet<(string Dir, string Message)>();
@@ -778,9 +778,6 @@ public static class Ingest
                     ("message.surface.gap.v1", "message-surface") => true,
                     ("dotnet.semantic.linq-pipeline.v1", "linq-pipeline-datatable-asenumerable-identity"
                         or "linq-pipeline-asenumerable-source-required" or "linq-pipeline-framework-overload-or-identity") => true,
-                    ("repo.manifest.v1", "scan-profile-reduced-coverage") =>
-                        Prop(f, "scanProfile") == "package-evidence" && manifest2?.ScanProfile == "package-evidence"
-                        && manifest2.AnalysisLevel == "Level2PackageEvidenceReduced",
                     _ => false
                 };
                 if (sourceOnly && Prop(f, "message") is null)
@@ -798,6 +795,9 @@ public static class Ingest
                 else if (gapKind is not null && (gapKind.Contains("packages-lock", StringComparison.Ordinal)
                          || gapKind.StartsWith("ci-workflow-", StringComparison.Ordinal)))
                     isNote = false; // lockfile or CI producer evidence loss
+                else if (gapKind == "scan-profile-reduced-coverage")
+                    isNote = ruleId == "repo.manifest.v1" && Prop(f, "scanProfile") == "package-evidence"
+                        && manifest2?.ScanProfile == "package-evidence" && manifest2.AnalysisLevel == "Level2PackageEvidenceReduced";
                 else if (sourceOnly)
                     isNote = true;
                 else if (gapKind is "CompilationDiagnostic" or "WorkspaceDiagnostic" or "SdkResolutionFailed")
@@ -819,12 +819,15 @@ public static class Ingest
             foreach (var (dir, message, classified) in decisions)
             {
                 var note = classified ?? echoes.Contains((dir, message));
-                factClassifications.Add((message, note));
+                // A manifest can restate only its own scan's facts. A conflicting gap wins in either order.
+                var identity = (dir, message);
+                factClassifications[identity] = note && factClassifications.GetValueOrDefault(identity, true);
                 if (note) AddNote(message); else AddGap(message);
             }
             // Manifest-level honesty — EVERY manifest for this repo key (explicitly combined
             // snapshots each carry their own; a later snapshot's problems must not vanish)
-            foreach (var m in manifests.Select(x => x.manifest).Where(m2 => m2 is not null && RepoKey(new TmFact { Repo = m2.RepoName ?? "" }, m2) == key))
+            foreach (var (dir, m) in manifests)
+                if (m is not null && RepoKey(new TmFact { Repo = m.RepoName ?? "" }, m) == key)
                 {
                     if (m.BuildStatus is { } bs && bs != "Succeeded")
                         AddNote($"scan buildStatus: {bs}"); // compile/build health (SPEC-015)
@@ -834,8 +837,7 @@ public static class Ingest
                         foreach (var g in kg)
                         {
                             // structural join: the manifest RESTATES a fact we already classified
-                            var join = factClassifications.FirstOrDefault(fc => fc.Message == g);
-                            if (join != default && join.IsNote) AddNote(g);
+                            if (factClassifications.GetValueOrDefault((dir, g))) AddNote(g);
                             else AddGap(g); // opaque to us — conservative
                         }
                 }

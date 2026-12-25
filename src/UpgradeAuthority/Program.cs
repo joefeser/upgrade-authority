@@ -5770,13 +5770,87 @@ public static class Program
         catch (Exception ex) { fail++; Console.WriteLine($"FAIL legacy-tfm-view: {ex.Message}"); }
 
         // dependency-graph v0 — its own method so a red-check can point a harness at the graph cases alone
+        CoverageScopeSelfTest(fixturesRoot, m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); });
         GraphSelfTest(fixturesRoot, m => { Console.WriteLine("ok   " + m); pass++; }, m => { fail++; Console.WriteLine("FAIL " + m); });
 
         Console.WriteLine(fail == 0 ? $"SELFTEST PASS ({pass} cases)" : $"SELFTEST FAIL ({fail} failing)");
         return fail == 0 ? 0 : 1;
     }
 
-    // ---- declaration eligibility (TraceMap #1026): PackageReference Include versus Update ----
+    // SPEC-015: the same warning can be corroborated in one scan and opaque in another.
+    static void CoverageScopeSelfTest(string fixturesRoot, Action<string> ok, Action<string> fail)
+    {
+        const string echo = "Direct property-mapping coverage reduced: PropertyMappingTruncated.";
+        const string signal = "Sample signal";
+        const string manifest = "repo.manifest.v1";
+        var kind = new { gapKind = "PropertyMappingTruncated" };
+        var source = ("csharp.semantic.propertymapping-gap.v1", (object)kind);
+        var summary = (manifest, (object)new { message = echo });
+        var profile = (manifest, (object)new { gapKind = "scan-profile-reduced-coverage", scanProfile = "package-evidence", message = signal });
+        var sidecars = Path.GetFullPath(Path.Combine(fixturesRoot, "..", "testdata-ingest", "tracemap-rich", "sidecars-estate2"));
+
+        Check("source", [[source, summary]], echo, false);
+        Check("reversed", [[summary, source]], echo, false);
+        Check("alone", [[summary]], echo, true);
+        Check("other-dir", [[source], [summary]], echo, true);
+        Check("wrong-rule", [[("sample.rule.v1", kind), summary]], echo, true);
+        Check("ci", [[("sample.ci.v1", new { gapKind = "ci-workflow-unreadable", diagnosticKind = "workspace", message = signal })]], signal, true);
+        Check("lock", [[("sample.lock.v1", new { gapKind = "packages-lock-missing", diagnosticKind = "workspace", message = signal })]], signal, true);
+        Check("profile", [[profile]], signal, false);
+        Check("profile-mismatch", [[profile]], signal, true, scanProfile: "other");
+        Check("profile-workspace", [[(manifest, new { gapKind = "scan-profile-reduced-coverage",
+            scanProfile = "package-evidence", diagnosticKind = "workspace", message = signal })]], signal, true, scanProfile: "other");
+        Check("manifest-same", [[source, summary], []], echo, false, knownIn: 0);
+        Check("manifest-other", [[source, summary], []], echo, true, knownIn: 1);
+        Check("manifest-other-first", [[], [source, summary]], echo, true, knownIn: 0);
+        Check("conflict", [[source, summary, ("sample.rule.v1", new { message = echo })]], echo, true, knownIn: 0);
+
+        void Check(string name, (string Rule, object Properties)[][] groups, string target, bool gap,
+            int knownIn = -1, string scanProfile = "package-evidence")
+        {
+            var root = Directory.CreateTempSubdirectory("ua-coverage-").FullName;
+            try
+            {
+                var dirs = new List<string>();
+                for (int i = 0; i < groups.Length; i++)
+                {
+                    var dir = Directory.CreateDirectory(Path.Combine(root, $"scan{i}")).FullName;
+                    dirs.Add(dir);
+                    string Fact(string id, string factType, string ruleId, object properties) => JsonSerializer.Serialize(new
+                    {
+                        factId = id, scanId = $"s{i}", repo = "Sample", commitSha = "c", factType, ruleId,
+                        projectPath = "Sample.csproj", evidenceTier = factType == "AnalysisGap" ? "Tier4Unknown" : "Tier2Structural",
+                        evidence = new { filePath = "Sample.csproj", startLine = 1, endLine = 1 }, properties
+                    });
+                    // A producer in each scan keeps the unrelated no-facts gap from masking bad status.
+                    var producer = Fact($"p{i}", "PackageProduced", "project.file.v1",
+                        new { ecosystem = "nuget", packageName = "Contoso.Sample", manifestKind = "csproj", sourceKind = "build-file" });
+                    File.WriteAllLines(Path.Combine(dir, "facts.ndjson"), groups[i].Select((row, j) =>
+                        Fact($"f{i}-{j}", "AnalysisGap", row.Rule, row.Properties)).Append(producer));
+                    File.WriteAllText(Path.Combine(dir, "scan-manifest.json"), JsonSerializer.Serialize(new
+                    {
+                        repoName = "Sample", commitSha = "c", analysisLevel = "Level2PackageEvidenceReduced", scanProfile,
+                        knownGaps = i == knownIn ? new[] { target } : Array.Empty<string>()
+                    }));
+                }
+                var output = Path.Combine(root, "out");
+                if (Ingest.Run(dirs.ToArray(), output, Path.Combine(sidecars, "producer-evidence.v0.json"),
+                    Path.Combine(sidecars, "ownership.v0.json"), Path.Combine(sidecars, "delta.json")) != 0)
+                    throw new Exception("ingest failed");
+                using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "input", "package-evidence.v0.json")));
+                var row = doc.RootElement.GetProperty("scanCoverage").EnumerateArray().Single();
+                var status = row.GetProperty("status").GetString();
+                if (status != (gap ? "gaps" : "complete") ||
+                    !row.GetProperty(gap ? "gaps" : "notes").EnumerateArray().Any(x => x.GetString() == target))
+                    throw new Exception($"expected {(gap ? "gap" : "note")} for {target}, got {row.GetRawText()}");
+                ok("coverage-" + name);
+            }
+            catch (Exception ex) { fail($"coverage-{name}: {ex.Message}"); }
+            finally { Directory.Delete(root, true); }
+        }
+    }
+
+// ---- declaration eligibility (TraceMap #1026): PackageReference Include versus Update ----
     // The project-file scanner collapses Include and Update into one row that carries no operation.
     // These cases hand-write rows in exactly the pinned scanner's shape (project-file/0.4.2), run
     // them through the real ingest, the planner, apply and the graph, and assert the consumer rule

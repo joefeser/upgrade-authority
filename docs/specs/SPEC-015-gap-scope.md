@@ -19,7 +19,10 @@ A single classifier (`ClassifyScanProblem`) maps every coverage problem to `Gap`
 |---|---|---|
 | AnalysisGap fact, `gapKind` contains `packages-lock` (parse/read/unsupported/group/entry) | lockfile evidence loss | **Gap** |
 | AnalysisGap fact, `gapKind` = `CompilationDiagnostic` / `WorkspaceDiagnostic` / `SdkResolutionFailed` | compile/build health | **Note** |
-| AnalysisGap fact, `diagnosticKind` = `workspace` or `compilation` (any `gapKind` — e.g. `MSBuildRegistrationFailed`) | workspace/compile health by its own structural kind field | **Note** |
+| AnalysisGap fact, `gapKind` starts with `ci-workflow-` | CI producer evidence loss | **Gap** |
+| AnalysisGap fact, `diagnosticKind` = `workspace` or `compilation` unless a package-specific rule takes precedence | workspace/compile health by its own structural kind field | **Note** |
+| Recognized source-only rule and gap kind, or its exact manifest summary backed by that typed fact in this scan | source analysis outside package coverage | **Note** |
+| Reduced package profile marker | **Note** only when the fact and manifest both name `package-evidence` and the manifest states `Level2PackageEvidenceReduced` | otherwise **Gap** |
 | AnalysisGap fact, **no `gapKind`/`diagnosticKind`**, `ruleId` = `repo.manifest.v1`, `message` starts `Compiler diagnostic category:` / `Workspace diagnostic category:` | manifest-extractor echo of compile/build health (real scans carry these message-only facts) | **Note** |
 | AnalysisGap fact, **no `gapKind`/`diagnosticKind`**, `ruleId` = `csharp.syntax.*`, any message | syntax-level diagnostic of the C# source (a broken .cs file — the spec's title case) | **Note** |
 | AnalysisGap fact, any other shape | unknown | **Gap** (conservative default) |
@@ -29,7 +32,8 @@ The message-only rule above is the ONE narrow message prefix match, documented b
 | Ingest-generated: `central pin … no non-lockfile reference consumes it`, `alternate snapshot skipped` | deliberate, non-lossy | **Note** |
 | Manifest `buildStatus` ≠ Succeeded | compile/build health | **Note** |
 | Manifest `analysisLevel` ≠ Level1SemanticAnalysis | semantic-analysis depth (V0 plans never consume semantic tiers) | **Note** |
-| Manifest `knownGaps[]` entry that **matches a fact already classified Note** (exact message equality against a Note-classified AnalysisGap message in the same repo — a structural join, not text parsing: the manifest is RESTATING a fact we already classified) | compile/build health restated | **Note** |
+| Manifest `knownGaps[]` entry matching only Note-classified AnalysisGap facts by exact message in the same repository and scan directory | restated note; another directory cannot corroborate it even at the same revision | **Note** |
+| Manifest entry with conflicting classifications in that scan | preserve the gap regardless of fact order | **Gap** |
 | Manifest `knownGaps[]` entry with no matching fact | scanner-declared, opaque to us | **Gap** (conservative; we cannot introspect what the scanner meant) |
 | Repo with zero facts | total evidence loss | **Gap** (unchanged) |
 
