@@ -245,7 +245,7 @@ internal sealed class BoundCheckout
         static bool Share(string s)
         {
             static bool Name(string part) => part.Trim() is not ("" or "." or "..")
-                && part.IndexOfAny(['\\', ':', '?', '*', '"', '<', '>', '|']) < 0;
+                && !part.Any(c => c < ' ' || c is '\\' or '/' or ':' or '?' or '*' or '"' or '<' or '>' or '|');
             var separator = s.IndexOf('\\');
             return separator > 0 && Name(s[..separator]) && Name(s[(separator + 1)..]);
         }
@@ -255,8 +255,11 @@ internal sealed class BoundCheckout
         {
             var device = volume[4..];
             if (device.StartsWith(@"UNC\", StringComparison.Ordinal)) return Share(device[4..]);
-            return Drive(device) || (device.StartsWith("Volume", StringComparison.OrdinalIgnoreCase)
-                && device.EndsWith('\\') && Guid.TryParseExact(device[6..^1], "B", out _));
+            if (Drive(device)) return true;
+            if (!device.StartsWith("Volume", StringComparison.OrdinalIgnoreCase) || !device.EndsWith('\\')) return false;
+            // TryParseExact still trims padding and accepts some noncanonical numeric spellings.
+            var token = device[6..^1];
+            return Guid.TryParseExact(token, "B", out var id) && token.Equals(id.ToString("B"), StringComparison.OrdinalIgnoreCase);
         }
         return Drive(volume) || (volume.StartsWith(@"\\", StringComparison.Ordinal) && Share(volume[2..]));
     }

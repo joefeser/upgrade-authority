@@ -7694,6 +7694,33 @@ public static class Program
                     if (!BoundCheckout.CompleteWindowsVolume(valid)) throw new Exception("refused " + valid);
             });
 
+            Case("checkout-volume-guid (a parsed GUID must preserve its exact braced spelling except case)", () =>
+            {
+                const string id = "{00000000-0000-0000-0000-000000000001}";
+                foreach (var prefix in new[] { @"\\?\", @"\\.\", @"\??\" })
+                {
+                    bool Accept(string token) => BoundCheckout.CompleteWindowsVolume(prefix + "Volume" + token + "\\");
+                    if (!Accept(id) || !Accept("{aBcDeF01-2345-6789-AbCd-0123456789aB}"))
+                        throw new Exception("valid GUID refused for " + prefix);
+                    // TryParseExact alone trims whitespace. Never repair the volume name.
+                    foreach (var token in new[] { " " + id + " ", " " + id, id + "\t", "\u00A0" + id, id[1..^1],
+                        "{+0000001-0000-0000-0000-000000000001}", "{0000000 -0000-0000-0000-000000000001}" })
+                        if (Accept(token)) throw new Exception("accepted " + prefix + JsonSerializer.Serialize(token));
+                }
+            });
+            Case("checkout-volume-share (reject control characters and embedded separators in either name)", () =>
+            {
+                foreach (var prefix in new[] { @"\\", @"\\?\UNC\", @"\\.\UNC\", @"\??\UNC\" })
+                {
+                    bool Accept(string pair) => BoundCheckout.CompleteWindowsVolume(prefix + pair);
+                    if (!Accept(@"srv\C$") || !Accept(@"srv\shared files"))
+                        throw new Exception("valid share refused for " + prefix);
+                    foreach (var c in Enumerable.Range(0, 32).Select(i => (char)i).Append('/').Append('\\'))
+                        if (Accept($"srv\\sh{c}are") || Accept($"s{c}rv\\share"))
+                            throw new Exception($"accepted U+{(int)c:X4} for {prefix}");
+                }
+            });
+
             if (OperatingSystem.IsWindows())
                 Case("checkout-root-volume (preserve the drive, never reinterpret a malformed share)", () =>
                 {
@@ -7721,6 +7748,27 @@ public static class Program
                         foreach (var input in new[] { malformed, alias, alias + @"\srv\share\repo" })
                             if (BoundCheckout.Canonicalize(input, files) is not null)
                                 throw new Exception("suffix supplied a volume for " + malformed);
+                    }
+                    const string guid = "{00000000-0000-0000-0000-000000000001}";
+                    foreach (var prefix in new[] { @"\\?\", @"\\.\", @"\??\" })
+                    {
+                        var volume = prefix + "Volume" + guid;
+                        files.Links[alias] = volume + @"\repo";
+                        if (BoundCheckout.Canonicalize(alias, files) != volume + @"\repo") throw new Exception("valid GUID target refused");
+                        files.Links[alias] = volume;
+                        if (BoundCheckout.Canonicalize(alias + @"\repo", files) is not null) throw new Exception("suffix completed a GUID");
+                    }
+                    foreach (var target in new[] { @"\\?\Volume " + guid + @" \repo", @"\\srv\sh" + "\t" + @"are\repo",
+                        "/??/C:/repo", @"\??\..\work", @"\\?\unc\srv\share", @"\\.\pipe\foo", @"\\?\GLOBALROOT\Device\x" })
+                    {
+                        files.Links[alias] = target;
+                        if (BoundCheckout.Canonicalize(alias, files) is not null) throw new Exception("accepted malformed or unsupported root");
+                    }
+                    foreach (var volume in new[] { @"\\?\C:\", @"\\?\UNC\srv\share\", @"\\?\Volume" + guid + "\\" })
+                    {
+                        files.Links[volume + "link"] = @"\work";
+                        if (BoundCheckout.Canonicalize(volume + "link", files) != volume + "work")
+                            throw new Exception("lost device volume on relative link");
                     }
                     files.Links[alias] = @"D:\node";
                     files.Links[@"D:\node"] = @"\work";
