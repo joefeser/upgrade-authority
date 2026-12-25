@@ -7512,7 +7512,8 @@ public static class Program
         public IEnumerable<string> ProjectFiles(string p) { Calls.Add("list:" + p); return real.ProjectFiles(p); }
         public void WriteAllText(string p, string text) { Calls.Add("write:" + p); real.WriteAllText(p, text); }
         public readonly Dictionary<string, string> Links = new(Fs.Identity);
-        public string? LinkTarget(string p) { Calls.Add("link:" + p); return Links.TryGetValue(p, out var link) ? link : real.LinkTarget(p); }
+        public bool SyntheticLinksOnly;
+        public string? LinkTarget(string p) { Calls.Add("link:" + p); return Links.TryGetValue(p, out var link) ? link : SyntheticLinksOnly ? null : real.LinkTarget(p); }
     }
 
     // a git that answers from a script and remembers what it was asked
@@ -7681,6 +7682,25 @@ public static class Program
                     throw new Exception("parent step below the boundary must refuse even when in bounds");
             });
 
+            if (OperatingSystem.IsWindows())
+                Case("checkout-root-volume (preserve the drive, never reinterpret a malformed share)", () =>
+                {
+                    var files = new CountingFiles { SyntheticLinksOnly = true };
+                    const string alias = @"C:\a\link";
+                    foreach (var (target, expected) in new (string, string?)[]
+                    {
+                        (@"\\\srv\share\repo", null), ("///srv/share/repo", null), (@"\\srv\\share\repo", null),
+                        (@"\\srv\share\repo", @"\\srv\share\repo"), (@"C:repo", null),
+                        (@"\work\repo", @"C:\work\repo"), ("/work/repo", @"C:\work\repo"),
+                        (@"..\work\repo", @"C:\work\repo"), (@"C:\work\repo", @"C:\work\repo")
+                    })
+                    {
+                        files.Links[alias] = target;
+                        if (BoundCheckout.Canonicalize("C:/a/link", files) != expected)
+                            throw new Exception("wrong root for " + target);
+                    }
+                });
+
             // ---- binding, with a scripted git and a counting filesystem ----
             var canonical = BoundCheckout.Canonicalize(checkout, new RealCheckoutFiles())!;
             var head = ScriptedGit.K("rev-parse", "HEAD"); var top = ScriptedGit.K("rev-parse", "--show-toplevel"); var origin = ScriptedGit.K("remote", "get-url", "origin");
@@ -7696,6 +7716,33 @@ public static class Program
                 git.Answers[status] = (0, "!! obj/\0"); git.Answers[tracked] = (0, "src/App.csproj\n"); git.Answers[diff] = (0, "");
                 return git;
             }
+            Case("checkout-root-probes (both Git roots must resolve; no lexical fallback)", () =>
+            {
+                var files = new CountingFiles();
+                var home = Path.GetDirectoryName(canonical)!;
+                var alias = Path.Combine(home, "fake-alias");
+                Directory.CreateDirectory(alias);
+                files.Links[alias] = "fake-hop";
+                var hop = Path.Combine(home, "fake-hop");
+                files.Links[hop] = canonical;
+                void Expect(string dir, string reported, bool accepts)
+                {
+                    var git = Happy();
+                    git.Answers[top] = (0, reported);
+                    git.Answers[ScriptedGit.K("rev-parse", "--verify", "--end-of-options", "main^{commit}")] = (0, sha);
+                    var tree = CheckoutBinding.Bind(dir, OriginOf, _ => null, RevisionOf, git, files);
+                    var commit = CheckoutBinding.BindCommit(dir, "main", OriginOf, RevisionOf, git, files);
+                    if ((tree.Checkout is not null) != accepts || (commit.Checkout is not null) != accepts)
+                        throw new Exception($"wrong Git binding for {dir} and {reported}");
+                }
+                Expect(alias, canonical, true);
+                Expect(canonical, alias, true);
+                files.Links[hop] = alias;
+                Expect(alias, alias, false);
+                Expect(canonical, alias, false);
+                try { BoundCheckout.Contained(alias, files); throw new Exception("cycle accepted by containment helper"); }
+                catch (InvalidOperationException) { }
+            });
             Case("checkout-root-aliases (Git accepts a chain; a snapshot below Git never binds by alias)", () =>
             {
                 var container = Path.Combine(root, "container");
@@ -7850,6 +7897,15 @@ public static class Program
                 CheckoutBinding.WriteSnapshotDescriptor(tree, "https://example.invalid/org/repo.git", sha);
                 var files0 = new CountingFiles();
                 var git0 = new ScriptedGit();
+                var physical = BoundCheckout.Canonicalize(tree, files0)!;
+                var aliasFiles = new CountingFiles();
+                var home = Path.GetDirectoryName(physical)!;
+                var alias = Path.Combine(home, "fake-tree");
+                Directory.CreateDirectory(alias);
+                aliasFiles.Links[alias] = Path.Combine(home, "fake-child", "..");
+                aliasFiles.Links[Path.Combine(home, "fake-child")] = Path.Combine(physical, "src");
+                if (CheckoutBinding.Bind(alias, _ => null, Named, RevisionOf, new ScriptedGit(), aliasFiles).Checkout?.Root != physical)
+                    bad.Add("standalone snapshot through absolute parent-step chain refused");
                 // Linked worktrees use a file, regular clones a directory. Neither can opt out of Git binding.
                 var marker = Path.Combine(tree, ".git");
                 File.WriteAllText(marker, "gitdir: synthetic");

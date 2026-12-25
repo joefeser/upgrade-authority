@@ -265,8 +265,20 @@ internal sealed class BoundCheckout
         }
         if (!Path.IsPathFullyQualified(absolute)) return null;
         static string[] Parts(string path) => path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-        var cur = Path.GetPathRoot(absolute)!;
-        var remaining = new Queue<string>(Parts(absolute[cur.Length..]));
+        // The string overload normalizes separators; never use that length to slice raw input.
+        static string? TakeRoot(ref string path)
+        {
+            var raw = Path.GetPathRoot(path.AsSpan());
+            if (raw.IsEmpty) return null;
+            var volume = raw.ToString().Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            // Repeated separators can truncate the server/share parsed by GetPathRoot.
+            if (OperatingSystem.IsWindows() && volume.AsSpan(1).Contains(@"\\".AsSpan(), StringComparison.Ordinal)) return null;
+            path = path[raw.Length..];
+            return volume;
+        }
+        var cur = TakeRoot(ref absolute);
+        if (cur is null) return null;
+        var remaining = new Queue<string>(Parts(absolute));
         var followed = 0;
         while (remaining.TryDequeue(out var part))
         {
@@ -279,9 +291,11 @@ internal sealed class BoundCheckout
             if (++followed > 40 || link.Length == 0) return null;
             if (Path.IsPathRooted(link))
             {
-                if (!Path.IsPathFullyQualified(link)) return null;
-                cur = Path.GetPathRoot(link)!;
-                link = link[cur.Length..];
+                if (Path.IsPathFullyQualified(link)) cur = TakeRoot(ref link);
+                else if (OperatingSystem.IsWindows() && link[0] is '/' or '\\')
+                    cur = Path.GetPathRoot(cur); // volume-relative, unlike C:repo
+                else return null;
+                if (cur is null) return null;
             }
             remaining = new Queue<string>(Parts(link).Concat(remaining));
         }
