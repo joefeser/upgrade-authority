@@ -7967,11 +7967,18 @@ public static class Program
                 (BoundCheckout? Checkout, string? Why) BindTree(CountingFiles files) => CheckoutBinding.Bind(tree, _ => null, Named, RevisionOf, new ScriptedGit(), files);
                 var descriptor = Path.Combine(tree, CheckoutBinding.SnapshotFileName);
                 var physical = BoundCheckout.Canonicalize(tree, new RealCheckoutFiles())!;
+                // Check the recorded spelling, not filesystem identity: even a case-only alias is a different read.
+                var expectedRead = "read:" + Path.Combine(physical, CheckoutBinding.SnapshotFileName);
+                bool UnexpectedRead(string call) => call.StartsWith("read:", StringComparison.Ordinal)
+                    && !string.Equals(call, expectedRead, StringComparison.Ordinal);
+                if (UnexpectedRead(expectedRead)) bad.Add("the descriptor read was rejected");
+                if (!UnexpectedRead("read:" + Path.Combine(physical, ".UA-SNAPSHOT.JSON"))) bad.Add("case-only descriptor alias accepted");
+                if (!UnexpectedRead("read:" + Path.Combine(physical, "child", CheckoutBinding.SnapshotFileName))) bad.Add("nested descriptor accepted");
                 void Want(string what, CountingFiles files, string? why, BoundCheckout? bound)
                 {
                     if (bound is not null || string.IsNullOrWhiteSpace(why) || !Why(why).Contains(what, StringComparison.Ordinal)) bad.Add($"[{what}] was refused for another reason or came back bound ({Why(why)})");
                     // the descriptor itself is the one file binding reads: it is what names the repository and the revision
-                    if (files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal) && !Fs.Identity.Equals(c["read:".Length..], Path.Combine(physical, CheckoutBinding.SnapshotFileName)))) bad.Add($"[{what}] content was read before the tree was bound: {string.Join(" | ", files.Calls)}");
+                    if (files.Calls.Any(UnexpectedRead)) bad.Add($"[{what}] content was read before the tree was bound: {string.Join(" | ", files.Calls)}");
                 }
                 // the descriptor is written over the tree as it stands
                 CheckoutBinding.WriteSnapshotDescriptor(tree, "https://example.invalid/org/repo.git", sha);

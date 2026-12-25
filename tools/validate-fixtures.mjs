@@ -275,6 +275,10 @@ function graphErrors(graphText, name) {
 }
 
 const dirs = readdirSync(fixturesDir).filter(d => statSync(join(fixturesDir, d)).isDirectory());
+if (dirs.length === 0) {
+  console.error("FAIL no fixture directories found in " + fixturesDir);
+  process.exit(1);
+}
 for (const d of dirs) {
   const p = join(fixturesDir, d, "golden", "plan.json");
   if (!existsSync(p)) { console.log(`FAIL ${d}: no golden plan.json`); fails++; continue; }
