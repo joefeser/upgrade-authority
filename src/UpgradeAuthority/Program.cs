@@ -7682,6 +7682,18 @@ public static class Program
                     throw new Exception("parent step below the boundary must refuse even when in bounds");
             });
 
+            Case("checkout-volume-shapes (Windows parsed prefixes, independent of host OS)", () =>
+            {
+                // For \\srv\\share the runtime stops BEFORE the second separator: the share is empty.
+                foreach (var invalid in new[] { @"\", @"\\", @"\\srv", @"\\srv\", @"\\\srv", @"\\srv\..",
+                    @"\\srv\.", @"\\srv\ ", @"\\?\", @"\\.\", @"\??\", @"\\?\UNC\srv\", @"\\?\C:", @"C:", @"\\?\UNC\" })
+                    if (BoundCheckout.CompleteWindowsVolume(invalid)) throw new Exception("accepted " + invalid);
+                foreach (var valid in new[] { @"C:\", @"\\srv\share", @"\\srv\C$", @"\\?\C:\", @"\\.\C:\", @"\??\C:\",
+                    @"\\?\UNC\srv\share", @"\\.\UNC\srv\share", @"\??\UNC\srv\share",
+                    @"\\?\Volume{00000000-0000-0000-0000-000000000001}\" })
+                    if (!BoundCheckout.CompleteWindowsVolume(valid)) throw new Exception("refused " + valid);
+            });
+
             if (OperatingSystem.IsWindows())
                 Case("checkout-root-volume (preserve the drive, never reinterpret a malformed share)", () =>
                 {
@@ -7692,6 +7704,9 @@ public static class Program
                         (@"\\\srv\share\repo", null), ("///srv/share/repo", null), (@"\\srv\\share\repo", null),
                         (@"\\srv\share\repo", @"\\srv\share\repo"), (@"C:repo", null),
                         (@"\work\repo", @"C:\work\repo"), ("/work/repo", @"C:\work\repo"),
+                        (@"\\srv\share\\repo", @"\\srv\share\repo"), (@"\\srv/share\repo", @"\\srv\share\repo"),
+                        (@"\\?\C:\repo", @"\\?\C:\repo"), (@"\\.\C:\repo", @"\\.\C:\repo"),
+                        (@"\??\C:\repo", @"\??\C:\repo"), (@"\\?\UNC\srv\share\repo", @"\\?\UNC\srv\share\repo"),
                         (@"..\work\repo", @"C:\work\repo"), (@"C:\work\repo", @"C:\work\repo")
                     })
                     {
@@ -7699,6 +7714,20 @@ public static class Program
                         if (BoundCheckout.Canonicalize("C:/a/link", files) != expected)
                             throw new Exception("wrong root for " + target);
                     }
+                    foreach (var malformed in new[] { @"\\", "//", @"\\srv", @"\\srv\", @"\\srv\\share\repo",
+                        @"\?\..\work\repo", "/?/../work/repo", @"\\?\UNC\srv\\share", @"\\?\UNC\srv" })
+                    {
+                        files.Links[alias] = malformed;
+                        foreach (var input in new[] { malformed, alias, alias + @"\srv\share\repo" })
+                            if (BoundCheckout.Canonicalize(input, files) is not null)
+                                throw new Exception("suffix supplied a volume for " + malformed);
+                    }
+                    files.Links[alias] = @"D:\node";
+                    files.Links[@"D:\node"] = @"\work";
+                    files.Links[@"\\srv\share\a"] = @"\work";
+                    if (BoundCheckout.Canonicalize(alias, files) != @"D:\work"
+                        || BoundCheckout.Canonicalize(@"\\srv\share\a", files) != @"\\srv\share\work")
+                        throw new Exception("volume-relative target did not inherit the current volume");
                 });
 
             // ---- binding, with a scripted git and a counting filesystem ----

@@ -237,6 +237,30 @@ internal sealed class BoundCheckout
         return new SiteText(reader.ReadToEnd(), null);
     }
 
+    // IsPathFullyQualified classifies prefixes; it does not guarantee a complete volume.
+    // Inspect only the parsed root: a later component must never supply a missing share.
+    internal static bool CompleteWindowsVolume(string volume)
+    {
+        static bool Drive(string s) => s.Length == 3 && char.IsAsciiLetter(s[0]) && s[1] == ':' && s[2] == '\\';
+        static bool Share(string s)
+        {
+            static bool Name(string part) => part.Trim() is not ("" or "." or "..")
+                && part.IndexOfAny(['\\', ':', '?', '*', '"', '<', '>', '|']) < 0;
+            var separator = s.IndexOf('\\');
+            return separator > 0 && Name(s[..separator]) && Name(s[(separator + 1)..]);
+        }
+
+        if (volume.StartsWith(@"\\?\", StringComparison.Ordinal) || volume.StartsWith(@"\\.\", StringComparison.Ordinal)
+            || volume.StartsWith(@"\??\", StringComparison.Ordinal))
+        {
+            var device = volume[4..];
+            if (device.StartsWith(@"UNC\", StringComparison.Ordinal)) return Share(device[4..]);
+            return Drive(device) || (device.StartsWith("Volume", StringComparison.OrdinalIgnoreCase)
+                && device.EndsWith('\\') && Guid.TryParseExact(device[6..^1], "B", out _));
+        }
+        return Drive(volume) || (volume.StartsWith(@"\\", StringComparison.Ordinal) && Share(volume[2..]));
+    }
+
     // Resolve every component's links (chained included), top-down: a link on an ancestor escapes a check of
     // the final file alone. With a boundary the walk starts at the boundary — its own path is canonical — and
     // stops the moment a link leaves it: nothing beyond is probed.
@@ -271,8 +295,7 @@ internal sealed class BoundCheckout
             var raw = Path.GetPathRoot(path.AsSpan());
             if (raw.IsEmpty) return null;
             var volume = raw.ToString().Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-            // Repeated separators can truncate the server/share parsed by GetPathRoot.
-            if (OperatingSystem.IsWindows() && volume.AsSpan(1).Contains(@"\\".AsSpan(), StringComparison.Ordinal)) return null;
+            if (OperatingSystem.IsWindows() && !CompleteWindowsVolume(volume)) return null;
             path = path[raw.Length..];
             return volume;
         }

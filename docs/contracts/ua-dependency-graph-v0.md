@@ -1361,6 +1361,10 @@ A directory that is part of a repository rather than the repository itself does 
 Resolve the checkout root and Git top level component by component, following
 link targets before parent steps and remaining components. Refuse unresolved
 chains (including more than 40 hops) rather than using a lexical fallback.
+On Windows require a complete drive, UNC server and share, or device-prefixed
+drive, UNC share or volume GUID before processing a suffix. A single leading
+separator on a relative link inherits its parent's current volume. Do not
+infer equivalence between device-prefixed paths and ordinary Git paths.
 Check snapshot ancestry at the resolved root. Inside that boundary a link
 target containing a parent step is still refused.
 A Git marker (including a worktree file or dangling link) at the root requires Git
