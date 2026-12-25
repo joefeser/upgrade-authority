@@ -5800,6 +5800,7 @@ public static class Program
         Check("alone", [[summary]], echo, true);
         Check("other-dir", [[source], [summary]], echo, true);
         Check("other-summary", [[source, summary], [summary]], echo, true);
+        Check("other-summary-first", [[summary], [source, summary]], echo, true);
         Check("wrong-rule", [[("sample.rule.v1", kind), summary]], echo, true);
         Check("ci", [[("sample.ci.v1", new { gapKind = "ci-workflow-unreadable", diagnosticKind = "workspace", message = signal })]], signal, true);
         Check("lock", [[("sample.lock.v1", new { gapKind = "packages-lock-missing", diagnosticKind = "workspace", message = signal })]], signal, true);
@@ -6780,7 +6781,15 @@ public static class Program
             Scan("x-decl-ok", Site("x-decl-ok"), Ref("x-decl-ok", site, 7, widget, "1.0.0", capable, declaration: "include"));
             Scan("x-pin-rev", Ref("x-pin-rev", site, 6, widget, "", capable, declaration: "include"), At(Pin("x-pin-rev", "Directory.Packages.props", 3, widget, "1.0.0"), sha2));
             Scan("x-pin-ok", Ref("x-pin-ok", site, 6, widget, "", capable, declaration: "include"), Pin("x-pin-ok", "Directory.Packages.props", 3, widget, "1.0.0"));
-            var all = new[] { "x-lock-norev", "x-lock-rev2", "x-ref-norev", "x-ref-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-row-target", "x-row-target-ok", "x-ok", "x-ok-multi", "x-ok-deps", "x-ok-nostructure", "x-decl-rev", "x-decl-target", "x-decl-ok", "x-pin-rev", "x-pin-ok" };
+            // An unversioned row added to an otherwise usable pair cannot silently join its lock.
+            foreach (var repo in new[] { "x-extra", "x-two-extra", "x-only-unknown" })
+            {
+                var rev = repo == "x-only-unknown" ? "unknown" : placeholder;
+                Scan(repo, At(Site(repo), rev), At(Beside(repo), repo == "x-two-extra" ? sha2 : rev),
+                    At(Ref(repo, site, 9, "Sample.Other", "1.0.0", legacy), "unknown"),
+                    ProjectAt(repo, site), Targets(repo, site, "net8.0"));
+            }
+            var all = new[] { "x-extra", "x-two-extra", "x-only-unknown", "x-lock-norev", "x-lock-rev2", "x-ref-norev", "x-ref-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-row-target", "x-row-target-ok", "x-ok", "x-ok-multi", "x-ok-deps", "x-ok-nostructure", "x-decl-rev", "x-decl-target", "x-decl-ok", "x-pin-rev", "x-pin-ok" };
             var fx = Path.Combine(root, "fixtures-x", "corroboration"); Directory.CreateDirectory(fx);
             if (IngestInto(fx, all) != 0) throw new Exception("ingest exited non-zero");
             var e = EvidenceOf(fx);
@@ -6788,6 +6797,11 @@ public static class Program
             bool HasLocks(string repo) => locks.Repos.Any(r => r.Repo == repo && r.Rows.Count > 0);
             if (HasLocks("x-lock-norev") || HasLocks("x-ref-norev") || HasLocks("x-lock-rev2") || HasLocks("x-ref-rev2") || !HasLocks("x-ok"))
                 bad.Add("lock evidence must survive only for the single-revision control");
+            if (!HasLocks("x-only-unknown")) bad.Add("all-unversioned legacy locks were lost");
+            if (HasLocks("x-extra") || CoverageOf(e, "x-extra")?.Gaps.Any(g => g.Contains("lock rows withheld", StringComparison.Ordinal)) != true)
+                bad.Add("mixed evidence did not withhold locks with an explicit gap");
+            if (HasLocks("x-two-extra") || CoverageOf(e, "x-two-extra")?.Gaps.Any(g => g.Contains("2 revisions", StringComparison.Ordinal)) != true)
+                bad.Add("unversioned row masked a two-revision conflict");
             const string uq = "Project=unqualified/-/1/";
             foreach (var repo in new[] { "x-lock-norev", "x-lock-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-ok-nostructure" })
                 Want(repo, ShapeOf(e, repo), uq);
@@ -7497,7 +7511,8 @@ public static class Program
         public byte[]? ReadAllBytes(string p) { Calls.Add("read:" + p); return real.ReadAllBytes(p); }
         public IEnumerable<string> ProjectFiles(string p) { Calls.Add("list:" + p); return real.ProjectFiles(p); }
         public void WriteAllText(string p, string text) { Calls.Add("write:" + p); real.WriteAllText(p, text); }
-        public string? LinkTarget(string p) { Calls.Add("link:" + p); return real.LinkTarget(p); }
+        public readonly Dictionary<string, string> Links = new(Fs.Identity);
+        public string? LinkTarget(string p) { Calls.Add("link:" + p); return Links.TryGetValue(p, out var link) ? link : real.LinkTarget(p); }
     }
 
     // a git that answers from a script and remembers what it was asked
@@ -7643,6 +7658,29 @@ public static class Program
                 if (bad.Count > 0) throw new Exception($"{bad.Count} link check(s) wrong: " + string.Join("; ", bad));
             });
 
+            Case("checkout-root-walk (resolve each component before its parent step; stop cycles)", () =>
+            {
+                var files = new CountingFiles();
+                var home = BoundCheckout.Canonicalize(root, files)!;
+                string P(string name) => Path.Combine(home, name);
+                files.Links[P("first")] = "second";
+                files.Links[P("second")] = Path.Combine(checkout, "src");
+                files.Links[P("redirect")] = Path.Combine("first", "..");
+                files.Links[P("cycle")] = "cycle";
+                for (int i = 0; i < 41; i++) files.Links[P("hop" + i)] = "hop" + (i + 1);
+                if (!Fs.Identity.Equals(BoundCheckout.Canonicalize(P("hop1"), files), P("hop41"))
+                    || BoundCheckout.Canonicalize(P("hop0"), files) is not null) throw new Exception("wrong root link limit");
+                if (BoundCheckout.Canonicalize(P("cycle"), files) is not null) throw new Exception("cycle accepted");
+                if (!Fs.Identity.Equals(BoundCheckout.Canonicalize(P("redirect"), files), P("repo")))
+                    throw new Exception("parent step collapsed before resolving the link");
+                files.Links[Path.Combine(home, "repo", "src", "parent")] = Path.Combine("..", "src", "App.csproj");
+                files.Links[Path.Combine(home, "repo", "src", "dangling")] = "missing";
+                if (BoundCheckout.Contained(checkout, files).Read("src/dangling").Read)
+                    throw new Exception("dangling link was readable");
+                if (BoundCheckout.Contained(checkout, files).Read("src/parent").Read)
+                    throw new Exception("parent step below the boundary must refuse even when in bounds");
+            });
+
             // ---- binding, with a scripted git and a counting filesystem ----
             var canonical = BoundCheckout.Canonicalize(checkout, new RealCheckoutFiles())!;
             var head = ScriptedGit.K("rev-parse", "HEAD"); var top = ScriptedGit.K("rev-parse", "--show-toplevel"); var origin = ScriptedGit.K("remote", "get-url", "origin");
@@ -7658,6 +7696,48 @@ public static class Program
                 git.Answers[status] = (0, "!! obj/\0"); git.Answers[tracked] = (0, "src/App.csproj\n"); git.Answers[diff] = (0, "");
                 return git;
             }
+            Case("checkout-root-aliases (Git accepts a chain; a snapshot below Git never binds by alias)", () =>
+            {
+                var container = Path.Combine(root, "container");
+                var nested = Path.Combine(container, "nested");
+                Directory.CreateDirectory(nested);
+                Directory.CreateDirectory(Path.Combine(container, ".git"));
+                CheckoutBinding.WriteSnapshotDescriptor(nested, "org/repo", sha);
+                var single = Path.Combine(root, "single");
+                var twice = Path.Combine(root, "twice");
+                var alias = Path.Combine(root, "alias");
+                var chained = Path.Combine(root, "chained");
+                var linkedParent = Path.Combine(root, "linked-parent");
+                try
+                {
+                    Directory.CreateSymbolicLink(single, checkout);
+                    Directory.CreateSymbolicLink(twice, "single");
+                    Directory.CreateSymbolicLink(alias, nested);
+                    Directory.CreateSymbolicLink(chained, "alias");
+                    Directory.CreateSymbolicLink(linkedParent, container);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                { Console.WriteLine($"note: root aliases skipped ({ex.GetType().Name})"); return; }
+                var bad = new List<string>();
+                foreach (var path in new[] { checkout, single, twice })
+                {
+                    var git = Happy();
+                    git.Answers[ScriptedGit.K("rev-parse", "--verify", "--end-of-options", "main^{commit}")] = (0, sha);
+                    if (CheckoutBinding.Bind(path, OriginOf, _ => null, RevisionOf, git).Checkout?.Root != canonical)
+                        bad.Add("checkout " + Path.GetFileName(path));
+                    if (CheckoutBinding.BindCommit(path, "main", OriginOf, RevisionOf, git).Checkout?.Root != canonical)
+                        bad.Add("commit " + Path.GetFileName(path));
+                }
+                foreach (var path in new[] { nested, alias, chained, Path.Combine(linkedParent, "nested") })
+                {
+                    var files = new CountingFiles();
+                    var result = CheckoutBinding.Bind(path, OriginOf, n => n, RevisionOf, new ScriptedGit(), files);
+                    if (result.Checkout is not null || !Why(result.Why).Contains("not a standalone tree", StringComparison.Ordinal)
+                        || files.Calls.Any(c => c.StartsWith("read:", StringComparison.Ordinal)))
+                        bad.Add("nested " + Path.GetFileName(path));
+                }
+                if (bad.Count > 0) throw new Exception(string.Join("; ", bad));
+            });
             (BoundCheckout? Checkout, string? Why) BindWith(ScriptedGit git, CountingFiles files) => CheckoutBinding.Bind(checkout, OriginOf, _ => null, RevisionOf, git, files);
             void Refused(BoundCheckout? bound, string? why, CountingFiles files, string text)
             {
@@ -7786,6 +7866,14 @@ public static class Program
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
                 { Console.WriteLine($"note: dangling Git marker check skipped ({ex.GetType().Name})"); }
+                try
+                {
+                    Directory.CreateSymbolicLink(marker, "missing-dir");
+                    try { if (BindTree(new CountingFiles()).Checkout is not null) bad.Add("dangling directory Git marker accepted"); }
+                    finally { if (OperatingSystem.IsWindows()) Directory.Delete(marker); else File.Delete(marker); }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                { Console.WriteLine($"note: dangling directory marker skipped ({ex.GetType().Name})"); }
                 var parentMarker = Path.Combine(root, ".git");
                 Directory.CreateDirectory(parentMarker);
                 try

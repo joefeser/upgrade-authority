@@ -1358,6 +1358,11 @@ is derived, and apply exits 6 naming the reason and every candidate site.
 A directory that is part of a repository rather than the repository itself does not bind.
 
 **Without Git.** An exported tree binds through a descriptor, `.ua-snapshot.json` at its root.
+Resolve the checkout root and Git top level component by component, following
+link targets before parent steps and remaining components. Refuse unresolved
+chains (including more than 40 hops) rather than using a lexical fallback.
+Check snapshot ancestry at the resolved root. Inside that boundary a link
+target containing a parent step is still refused.
 A Git marker (including a worktree file or dangling link) at the root requires Git
 verification instead. A descriptor below a Git root does not bind. Git path checks
 use exact spelling: a case-only mismatch can refuse even on case-insensitive storage.

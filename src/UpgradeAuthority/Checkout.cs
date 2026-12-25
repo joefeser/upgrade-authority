@@ -124,7 +124,7 @@ internal sealed class BoundCheckout
     internal static BoundCheckout Contained(string dir, ICheckoutFiles? files = null)
     {
         files ??= new RealCheckoutFiles();
-        return new BoundCheckout(Canonicalize(Path.GetFullPath(dir), files) ?? Path.GetFullPath(dir), "", "", "containment only (no revision verified)", false, files);
+        return new BoundCheckout(Canonicalize(Path.GetFullPath(dir), files) ?? throw new InvalidOperationException("unresolved checkout root"), "", "", "containment only (no revision verified)", false, files);
     }
 
     // Resolve a path that came from evidence. Null when it is refused; nothing is read either way.
@@ -263,12 +263,27 @@ internal sealed class BoundCheckout
             }
             return at;
         }
-        var root = Path.GetPathRoot(absolute) ?? string.Empty;
-        var cur = root.Length > 0 ? root : absolute[..absolute.IndexOf(Path.DirectorySeparatorChar)];
-        foreach (var seg in absolute[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        if (!Path.IsPathFullyQualified(absolute)) return null;
+        static string[] Parts(string path) => path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        var cur = Path.GetPathRoot(absolute)!;
+        var remaining = new Queue<string>(Parts(absolute[cur.Length..]));
+        var followed = 0;
+        while (remaining.TryDequeue(out var part))
         {
-            var next = Path.Combine(cur, seg);
-            cur = files.LinkTarget(next) is { } link ? Path.GetFullPath(link, cur) : next;
+            // Resolve a raw target before consuming either its parent steps or the caller's suffix.
+            if (part == ".") continue;
+            if (part == "..") { cur = Path.GetDirectoryName(cur) ?? cur; continue; }
+            var next = Path.Join(cur, part);
+            var link = files.LinkTarget(next);
+            if (link is null) { cur = next; continue; }
+            if (++followed > 40 || link.Length == 0) return null;
+            if (Path.IsPathRooted(link))
+            {
+                if (!Path.IsPathFullyQualified(link)) return null;
+                cur = Path.GetPathRoot(link)!;
+                link = link[cur.Length..];
+            }
+            remaining = new Queue<string>(Parts(link).Concat(remaining));
         }
         return cur;
     }
@@ -373,7 +388,8 @@ internal static class CheckoutBinding
     {
         files ??= new RealCheckoutFiles();
         if (!files.DirectoryExists(Path.GetFullPath(dir))) return (null, $"checkout not found: {Path.GetFullPath(dir)}");
-        var root = BoundCheckout.Canonicalize(Path.GetFullPath(dir), files) ?? Path.GetFullPath(dir);
+        var root = BoundCheckout.Canonicalize(Path.GetFullPath(dir), files);
+        if (root is null) return (null, "the checkout root could not be resolved");
         var descriptor = Path.Combine(root, SnapshotFileName);
         var gitMarker = Path.Combine(root, ".git");
         if (!files.DirectoryExists(gitMarker) && !files.FileExists(gitMarker) && files.LinkTarget(gitMarker) is null && files.FileExists(descriptor))
@@ -431,7 +447,7 @@ internal static class CheckoutBinding
         var headSha = head.Trim();
         if (rcHead != 0 || !Regex.IsMatch(headSha, "^[0-9a-fA-F]{40}$")) return (null, "the checkout is neither a git repository at a commit nor a tree with a verified snapshot descriptor");
         var (rcTop, top) = git.Run(dir, "rev-parse", "--show-toplevel");
-        if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files) ?? top.Trim(), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
+        if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
         var (rcOrigin, origin) = git.Run(dir, "remote", "get-url", "origin");
         var (repoKey, revision, why) = Identify(rcOrigin == 0 ? origin : "", repoOfOrigin, revisionOf);
         if (repoKey is null) return (null, why);
@@ -462,12 +478,13 @@ internal static class CheckoutBinding
         git ??= new GitProbe();
         files ??= new RealCheckoutFiles();
         if (!files.DirectoryExists(Path.GetFullPath(repoDir))) return (null, $"checkout not found: {Path.GetFullPath(repoDir)}");
-        var root = BoundCheckout.Canonicalize(Path.GetFullPath(repoDir), files) ?? Path.GetFullPath(repoDir);
+        var root = BoundCheckout.Canonicalize(Path.GetFullPath(repoDir), files);
+        if (root is null) return (null, "the checkout root could not be resolved");
         var (rcSha, sha) = git.Run(repoDir, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}");
         var commit = sha.Trim();
         if (rcSha != 0 || !Regex.IsMatch(commit, "^[0-9a-fA-F]{40}$")) return (null, $"'{revision}' is not a commit in the repository");
         var (rcTop, top) = git.Run(repoDir, "rev-parse", "--show-toplevel");
-        if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files) ?? top.Trim(), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
+        if (rcTop != 0 || !Fs.Identity.Equals(BoundCheckout.Canonicalize(top.Trim(), files), root)) return (null, "the checkout is a part of a git repository, not the repository itself");
         var (rcOrigin, origin) = git.Run(repoDir, "remote", "get-url", "origin");
         var (repoKey, evidenceRevision, why) = Identify(rcOrigin == 0 ? origin : "", repoOfOrigin, revisionOf);
         if (repoKey is null) return (null, why);
