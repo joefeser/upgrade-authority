@@ -133,7 +133,7 @@
       },
       {
         "subject": "corelib declaration not qualified",
-        "detail": "1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the scan's project-file extractor did not distinguish PackageReference Include from Update, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency"
+        "detail": "1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the evidence does not qualify these rows as PackageReference Include declarations, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency"
       },
       {
         "subject": "svc coverage (lockfile-evidenced)",

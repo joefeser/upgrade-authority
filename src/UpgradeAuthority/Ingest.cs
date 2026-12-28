@@ -50,12 +50,8 @@ public static class Ingest
     }
 
     // ---- the scanner's corrected contract (TraceMap #1026): the ONE integration point ----
-    // Given a project-file row's extractor version and its properties: "include" when the row IS an
-    // explicit eligible declaration, "update" when it is a modification site, null when the row
-    // carries no such statement. NO extractor version is known to qualify today — the pinned
-    // project-file/0.4.2 collapses Include and Update into one row — so the default answers null
-    // for everything and every scanner row reads unqualified. When the scanner ships its contract
-    // this delegate is where UA learns it; nothing about that contract is guessed here first.
+    // Only a qualified Include establishes membership by itself. Earlier scanners
+    // collapsed Include and Update; future versions require explicit qualification.
     internal static Func<string?, IReadOnlyDictionary<string, JsonElement>?, string?> ExplicitDeclaration { get; set; } = Eligibility.StatedDeclaration; // (extractorVersion, properties)
 
     internal static string NormalizeRepoBasic(string repo) => NormBasic(repo); // SPEC-014: shared normalization
@@ -312,7 +308,7 @@ public static class Ingest
             byRevision[commit] = byRevision.GetValueOrDefault(commit) + 1;
         }
         // ---- declaration eligibility (TraceMap #1026; Eligibility in Models.cs) ----
-        // The project-file scanner collapses <PackageReference Include="X"/> and <PackageReference
+        // Legacy project-file scanners collapse <PackageReference Include="X"/> and <PackageReference
         // Update="X"/> into one row that carries no operation, so a row alone cannot establish that the
         // repo consumes the package (an orphan Update modifies nothing). Membership is established only
         // by (1) the scanner's own corrected contract stating an eligible declaration, or (2) something
@@ -387,6 +383,39 @@ public static class Ingest
         bool DeclaredFor(string repoKey, string owner, string pkg, string rowCommit, string rowTfm)
             => rowCommit.Length > 0 && declaredRefs.TryGetValue((repoKey, owner, pkg.ToLowerInvariant()), out var declared)
                && declared.Any(d => string.Equals(d.Commit, rowCommit, StringComparison.OrdinalIgnoreCase) && (d.Tfm.Length == 0 || (rowTfm.Length > 0 && string.Equals(d.Tfm, rowTfm, StringComparison.OrdinalIgnoreCase))));
+
+        // Read once, by scan directory. A commit on the fact identifies the scan,
+        // not the build. A legacy mtime verdict cannot certify the latter.
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+        var buildRevisions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (dir, manifest) in manifests)
+        {
+            var path = Path.Combine(dir, "scan-estate.json");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var meta = JsonSerializer.Deserialize<ScanEstate.CacheMeta>(File.ReadAllText(path), JsonOpts);
+                if (meta is { SchemaVersion: "scan-estate-cache.v2", ScanMode: "worktree", StaleScan: false,
+                    IndexDepsJson: true, BuildFreshness: "fresh-by-build", BuiltRevision: { Length: > 0 } revision } &&
+                    ScanEstate.HasContentFingerprint(meta.DepsFingerprint) &&
+                    revision != "unknown" && revision == manifest?.CommitSha)
+                    buildRevisions[dir] = revision;
+            }
+            catch (JsonException) { /* malformed cache metadata cannot confer freshness */ }
+        }
+        // The downstream freshness file is repo-wide. Never lend a sibling scan's
+        // proof to an unbound output, even when both scans name the same HEAD.
+        var verifiedBuilds = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var (f, manifest, dir) in allFacts)
+        {
+            if (f.FactType != "PackageReferenced" || Prop(f, "manifestKind") != "deps.json" || !ReadsAsNuGet(f)) continue;
+            var key = RepoKey(f, manifest);
+            var verified = buildRevisions.TryGetValue(dir, out var revision) && revision == f.CommitSha
+                && (!f.Properties!.ContainsKey("freshness") || Prop(f, "freshness") is "unknown" or "fresh")
+                && (!f.Properties.ContainsKey("buildCommitSha") || Prop(f, "buildCommitSha") == "unknown" || Prop(f, "buildCommitSha") == revision)
+                && Digest(Prop(f, "manifestSha256"));
+            verifiedBuilds[key] = verified && verifiedBuilds.GetValueOrDefault(key, true);
+        }
         foreach (var (f, manifest, dir) in allFacts)
         {
             if (f.FactType != "PackageReferenced") continue;
@@ -397,6 +426,7 @@ public static class Ingest
             if (mk == "packages.lock.json" || mk == "deps.json")
             {
                 if (Prop(f, "dependencyRelation") != "direct") continue;
+                if (mk == "deps.json" && !verifiedBuilds.GetValueOrDefault(RepoKey(f, manifest))) continue;
                 var lk = (RepoKey(f, manifest), pkg.ToLowerInvariant());
                 var lockPath = mk == "deps.json" ? Prop(f, "manifestPath") ?? f.Evidence?.FilePath ?? "" : Prop(f, "lockfilePath") ?? f.Evidence?.FilePath ?? "";
                 (resolvedDirect.TryGetValue(lk, out var list2) ? list2 : resolvedDirect[lk] = new()).Add((lockPath, Prop(f, "targetFramework") ?? "", f.CommitSha == "unknown" ? "" : f.CommitSha ?? "", mk == "deps.json"));
@@ -526,7 +556,7 @@ public static class Ingest
                 Line = startLine, EndLine = endLine,
                 Projects = mk == "packages.config" ? new List<string>() : new List<string> { OwnerOf(f) }, // the project that owns the reference; the site may be an imported file
                 Eligibility = eligibility,
-                Operation = Prop(f, "operation") is { } stated && (isOperation || ExtractorOf(f) == Eligibility.StatingExtractor) ? stated : null, // stated by the draft extractor on a declaration and on an operation row alike
+                Operation = Prop(f, "operation") is { } stated && (isOperation || Eligibility.StatesOperations(ExtractorOf(f))) ? stated : null, // stated by the draft extractor on a declaration and on an operation row alike
                 OperationReason = isOperation ? Prop(f, "reason") : null,
                 Guards = isOperation ? Prop(f, "guards") : null,
             };
@@ -572,7 +602,7 @@ public static class Ingest
             foreach (var r in rows.Where(r => Surviving(repo, r) && unqualifiedWhyOf.ContainsKey((repo, r))))
                 foreach (var condition in unqualifiedWhyOf[(repo, r)].Split("; ")) unmet[condition] = unmet.GetValueOrDefault(condition) + 1;
             var unmetText = unmet.Count == 0 ? "" : $" — {unmet.Values.Sum()} of them beside a resolved direct row that does not qualify them: {string.Join(", ", unmet.Select(kv => $"{kv.Key} ({kv.Value})"))}";
-            repoIngestGaps.Add((repo, $"{packages.Count} package reference(s) cannot establish consumption ({string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" … +{names.Count - 6} more" : "")}) — the scan's project-file extractor ({extractors}) does not distinguish PackageReference Include from Update; not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct row of the same revision, project and target{unmetText}"));
+            repoIngestGaps.Add((repo, $"{packages.Count} package reference(s) cannot establish consumption ({string.Join(", ", names.Take(6))}{(names.Count > 6 ? $" … +{names.Count - 6} more" : "")}) — no qualified PackageReference Include evidence (extractors: {extractors}; requires project-file/0.5.0 or project-file/0.5.1 and declarationEligibility=declared); not consumer evidence until rescanned with a qualifying extractor or corroborated by a resolved direct row of the same revision, project and target{unmetText}"));
         }
         // TraceMap #1026: the scan states the operation and does not qualify the site as a declaration. Nothing
         // disappears — the rows are on disk as audit and edit-site evidence, and the repository's coverage names them.
@@ -585,7 +615,7 @@ public static class Ingest
         }
         var unqualifiedCount = unqualifiedRows.Sum(kv => kv.Value.Count(r => Surviving(kv.Key, r)));
         if (unqualifiedCount > 0)
-            Console.Error.WriteLine($"note: {unqualifiedCount} package reference row(s) in {unqualifiedRows.Count(kv => kv.Value.Any(r => Surviving(kv.Key, r)))} repo(s) cannot establish consumption — the scanner does not distinguish PackageReference Include from Update; they are edit-site metadata only until a qualifying rescan or a resolved direct dependency (see each repo's coverage)");
+            Console.Error.WriteLine($"note: {unqualifiedCount} package reference row(s) in {unqualifiedRows.Count(kv => kv.Value.Any(r => Surviving(kv.Key, r)))} repo(s) cannot establish consumption — missing qualified PackageReference Include evidence; they are edit-site metadata only until a qualifying rescan or a resolved direct dependency (see each repo's coverage)");
 
         // ---- central package management pins (SPEC-009 §3a) ----
         // CentralPackageVersionDeclared facts map onto the CPM fact shape the planner already speaks (F7).
@@ -1073,35 +1103,13 @@ public static class Ingest
         // Windows — artifact bytes must not float with the host runtime (same class as StableJsonEncoder)
         File.WriteAllText(Path.Combine(inputDir, "package-evidence.v0.json"), JsonSerializer.Serialize(pkgEvidence, WriteOpts).ReplaceLineEndings("\n"));
 
-        // SPEC-019 §5.3: assemble the freshness channel — scan-estate recorded per-scan buildFreshness
-        // next to the facts (folder-name keyed); translate to REPO keys here (the one place that knows both).
-        var freshnessEntries = new List<BuildFreshnessEntry>();
-        foreach (var dir in scanDirs)
-        {
-            var sePath = Path.Combine(dir, "scan-estate.json");
-            if (!File.Exists(sePath)) continue;
-            try
-            {
-                using var seDoc = JsonDocument.Parse(File.ReadAllText(sePath));
-                if (seDoc.RootElement.ValueKind == JsonValueKind.Object
-                    && seDoc.RootElement.TryGetProperty("buildFreshness", out var bf) && bf.ValueKind == JsonValueKind.String)
-                {
-                    var dirName = Path.GetFileName(Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar));
-                    var value = bf.GetString()!;
-                    // C41 r13: freshness belongs to THIS dir's repos only — two dirs sharing a basename
-                    // (org-a/service, org-b/service) must never cross-assign values
-                    var (dirKeys, dirErr) = EnumerateRepoKeysChecked(new[] { dir });
-                    if (dirErr is null)
-                        foreach (var key in dirKeys)
-                            if (repoKeys.ContainsKey(key))
-                                freshnessEntries.Add(new BuildFreshnessEntry { Repo = key, Freshness = value });
-                }
-            }
-            catch (JsonException) { /* broken metadata is the scan's problem (warned at scan time) */ }
-        }
+        var freshnessPath = Path.Combine(inputDir, "build-freshness.v0.json");
+        var freshnessEntries = verifiedBuilds.Select(kv => new BuildFreshnessEntry
+            { Repo = kv.Key, Freshness = kv.Value ? "fresh-by-build" : "stale" }).ToList();
         if (freshnessEntries.Count > 0)
-            File.WriteAllText(Path.Combine(inputDir, "build-freshness.v0.json"), JsonSerializer.Serialize(
+            File.WriteAllText(freshnessPath, JsonSerializer.Serialize(
                 new BuildFreshnessFile { SchemaVersion = "build-freshness.v0", Repos = freshnessEntries }, WriteOpts).ReplaceLineEndings("\n"));
+        else if (File.Exists(freshnessPath)) File.Delete(freshnessPath);
 
         // Lockfile rows — SPEC-008: one v2 file for ALL repos with lockfile facts (repos sorted by name);
         // no lockfile file at all when there are none (unchanged for lockfile-less scans)

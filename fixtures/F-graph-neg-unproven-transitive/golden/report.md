@@ -15,7 +15,7 @@
 | Repo | Classification | Ownership | Action | Evidence | Confidence | Why |
 |---|---|---|---|---|---|---|
 | core | affected | self | executable | producer-evidence.v0 | fixture-declared ×1 | produces Contoso.Core (delta target) |
-| svc | unknown | self | unknown | package-evidence.v0 | declared ×1 | build evidence stale: deps.json closure predates the current commit — neither exposure nor safety can be proven from it; classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence |
+| svc | unknown | self | unknown | package-evidence.v0 | declared ×1 | build evidence stale: deps.json closure is not verified for the current commit — neither exposure nor safety can be proven from it; classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence |
 
 ## Uncertainty
 None.

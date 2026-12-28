@@ -27,7 +27,7 @@
 
 ### Gaps
 - **Newtonsoft.Json producer**: Newtonsoft.Json is declared external via producer-evidence.v0 externalPackages — attribution is evidence-backed; no scanner/advisory input is claimed (V0 does not ingest scanners)
-- **corelib declaration not qualified**: 1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the scan's project-file extractor did not distinguish PackageReference Include from Update, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency
+- **corelib declaration not qualified**: 1 package reference row(s) cannot establish consumption: Newtonsoft.Json (src/Core.csproj:7) — the evidence does not qualify these rows as PackageReference Include declarations, so corelib is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency
 - **svc coverage (lockfile-evidenced)**: scan gaps on NuGet lockfile analysis reported `packages-lock-group-unsupported`. — svc is affected via lockfile-evidenced transitive exposure; the gaps qualify how much additional work is unknown, they do not erase the evidenced exposure
 
 ### Findings

@@ -117,7 +117,7 @@
           "version": "3.1.1",
           "evidence": "declaration-unqualified",
           "status": "unclassified",
-          "reason": "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update"
+          "reason": "declared pin cannot establish consumption: no qualified PackageReference Include evidence"
         },
         {
           "repo": "svc",

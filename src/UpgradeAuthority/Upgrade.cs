@@ -52,7 +52,7 @@ public static class Upgrade
 
     // the one wording for "this repository has no live pin" — the targeted refusal, the sweep's skip
     // line, and the notes of the two readers that would otherwise simply not mention the repository
-    internal const string UnqualifiedOnlyNote = "every package row for it is an unqualified declaration (the scan could not distinguish PackageReference Include from Update); nothing to count until a qualifying rescan, or a resolved direct dependency corroborates a row — see the repo's coverage";
+    internal const string UnqualifiedOnlyNote = "every package row for it is an unqualified declaration (no qualified PackageReference Include evidence); nothing to count until a qualifying rescan, or a resolved direct dependency corroborates a row — see the repo's coverage";
 
     private static bool TryLoadEvidence(string fixtureDir, out PackageEvidence? evidence, out string error)
         => TryLoadEvidence(fixtureDir, out evidence, out error, out _);

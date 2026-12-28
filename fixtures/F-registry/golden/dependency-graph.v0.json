@@ -4,15 +4,15 @@
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0",
-    "value": "07c567b987abfae947f00c321937a349043f4e9b97647bba0aaf4261362a0549"
+    "value": "1e438238dd6359b802e0e2f914b74de6d1ca50b204110916eb015c7ca576bdf8"
   },
   "semanticDigest": {
     "algorithm": "sha256",
     "canonicalization": "json-rfc8785-jcs",
     "digestDomain": "io.ua.dependency-graph.v0/semantic",
-    "value": "14738f76f332628660e918c78b549ac565aa90b4f9e7e272c30ae3d4c8aa9cd9"
+    "value": "21ec2789359291d793ffe489d23befcd8b2e7dcd8aed03bbc7e641ffb9f4fc62"
   },
-  "generator": "1.0.0+3839b2656b735efaacfa0c87e8398b24c0fd76cf",
+  "generator": "1.0.0+608d8abace282f7dba41deea03a973930ee6c772",
   "snapshot": {
     "repos": [
       "billing",
@@ -629,7 +629,7 @@
       "packages": [
         "Newtonsoft.Json"
       ],
-      "detail": "1 package reference row(s) cannot establish consumption (Newtonsoft.Json) - the scan's project-file extractor did not distinguish PackageReference Include from Update, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"
+      "detail": "1 package reference row(s) cannot establish consumption (Newtonsoft.Json) - the evidence does not qualify these rows as PackageReference Include declarations, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"
     }
   ]
 }

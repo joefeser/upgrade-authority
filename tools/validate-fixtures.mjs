@@ -502,7 +502,7 @@ for (const d of dirs) {
                 || i2.reason.startsWith("advisory fixedIn ") && i2.reason.endsWith(" not a plain numeric pin")
                 || i2.reason.startsWith("both installed ") && i2.reason.includes(" and advisory fixedIn ") && i2.reason.endsWith(" not plain numeric pins")
                 || i2.reason === gap
-                || i2.evidence === "declaration-unqualified" && i2.reason === "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update";
+                || i2.evidence === "declaration-unqualified" && i2.reason === "declared pin cannot establish consumption: no qualified PackageReference Include evidence";
               if (!ok) errs.push("audit reason outside the pinned exact vocabulary: " + i2.reason.slice(0, 40));
             }
             const rank = i2.status === "affected" ? 2 : i2.status === "unclassified" ? 1 : 0;

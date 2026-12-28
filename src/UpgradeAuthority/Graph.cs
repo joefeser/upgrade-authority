@@ -1233,7 +1233,7 @@ public static class Graph
             // consumer never reads the missing edge as an absence of reference.
             var unqualified = e.UnqualifiedView.GetValueOrDefault(repo)?.Where(f => f.Format != "cpm").ToList();
             if (unqualified is { Count: > 0 })
-                list.Add(("declaration-unqualified", repo, null, $"{unqualified.Count} package reference row(s) cannot establish consumption ({string.Join(", ", unqualified.Select(f => f.PackageId).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))}) - the scan's project-file extractor did not distinguish PackageReference Include from Update, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"));
+                list.Add(("declaration-unqualified", repo, null, $"{unqualified.Count} package reference row(s) cannot establish consumption ({string.Join(", ", unqualified.Select(f => f.PackageId).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))}) - the evidence does not qualify these rows as PackageReference Include declarations, so no declared edge is emitted for them and no edit is derived; rescan with a qualifying extractor or rely on a resolved direct dependency"));
             if (scan is null)
                 list.Add(("scan-coverage", repo, null, "no scan-coverage record exists for this repo - an observed edge still counts, an absent one proves nothing"));
             else if (scan.Status != "complete")

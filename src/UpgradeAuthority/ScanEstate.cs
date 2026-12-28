@@ -44,12 +44,13 @@ public static class ScanEstate
 
     public sealed class CacheMeta
     {
-        [JsonPropertyName("schemaVersion")] public string SchemaVersion { get; set; } = "scan-estate-cache.v2"; // SPEC-019 §6: v1/unknown ⇒ rescan
+        [JsonRequired, JsonPropertyName("schemaVersion")] public string SchemaVersion { get; set; } = "scan-estate-cache.v2"; // SPEC-019 §6: v1/unknown ⇒ rescan
         [JsonPropertyName("exclude")] public List<string> Exclude { get; set; } = new();
         [JsonPropertyName("tracemapSha256")] public string? TracemapSha256 { get; set; }
         [JsonPropertyName("tracemapVersionsSha256")] public string? TracemapVersionsSha256 { get; set; } // extractor-version-set hash — THE cache key since 2026-10-22 (dll bytes only as fallback); null = pre-versions tracemap or stub scanner
-        [JsonPropertyName("staleScan")] public bool StaleScan { get; set; }
-        [JsonPropertyName("depsFingerprint")] public string? DepsFingerprint { get; set; } // sorted (path,size,mtime) hash of bin/**/*.deps.json — make-style skip key
+        [JsonRequired, JsonPropertyName("staleScan")] public bool StaleScan { get; set; }
+        [JsonPropertyName("depsFingerprint")] public string? DepsFingerprint { get; set; }
+        [JsonPropertyName("builtRevision")] public string? BuiltRevision { get; set; }
         [JsonPropertyName("indexDepsJson")] public bool IndexDepsJson { get; set; }
         [JsonPropertyName("indexCiProducers")] public bool IndexCiProducers { get; set; }
         [JsonPropertyName("ciHintsSha256")] public string? CiHintsSha256 { get; set; }
@@ -444,17 +445,17 @@ public static class ScanEstate
                 // like the never-flag); the satellite is pristine by construction, so a scan is always
                 // a point-in-time snapshot of exactly the recorded tip.
                 var pullNote = TrySafePull();
-                var scanInPlace = !alwaysWorktree && (pullNote is null || pullNote.Length == 0);
+                var scanInPlace = !build && !alwaysWorktree && (pullNote is null || pullNote.Length == 0);
                 if (pullNote is null)
                 {
                     pulledTo[name] = trunk;
-                    Console.Error.WriteLine(alwaysWorktree
-                        ? $"pull   {name}: clean on-trunk checkout fast-forwarded to {trunk} (scan frozen on a satellite by --always-worktree)"
+                    Console.Error.WriteLine(!scanInPlace
+                        ? $"pull   {name}: clean on-trunk checkout fast-forwarded to {trunk} (scan frozen on a satellite)"
                         : $"pull   {name}: clean on-trunk checkout fast-forwarded to {trunk} — scanning in place (no satellite)");
                 }
                 if (!scanInPlace)
                 {
-                    if (!alwaysWorktree && pullNote is not null && pullNote != "--never-ff-or-pull")
+                    if (!alwaysWorktree && !string.IsNullOrEmpty(pullNote) && pullNote != "--never-ff-or-pull")
                         Console.Error.WriteLine($"note   {name}: no in-place scan ({pullNote}) — scanning a satellite worktree at {trunk}");
                     // at-tip ("") under the default posture: silent — it's the common case, and the
                     // scanning line itself shows the in-place shape; narrating every clean repo every
@@ -561,8 +562,8 @@ public static class ScanEstate
                 continue;
             }
             // build freshness + fingerprint (in-place: computed here; worktree: none now, recorded after build/scan)
-            var freshnessNow = worktreeMode ? "none" : ComputeBuildFreshness(repoPath, headSha, indexDepsJson); // C26 r9: fresh-by-build is assigned by the worker AFTER the build succeeds — never optimistically
-            var fingerprintNow = worktreeMode || !indexDepsJson ? null : DepsFingerprint(repoPath); // C20 r7: no deps indexing => no build-output skip key (a local rebuild must not rescan a source-only scan); worktree records at scan time instead
+            var fingerprintNow = worktreePath is not null || !indexDepsJson ? null : DepsFingerprint(repoPath);
+            var freshnessNow = InPlaceFreshness(fingerprintNow);
             CacheMeta? meta = null;
             if (hasManifest && hasFacts && File.Exists(Path.Combine(scanDir, "scan-estate.json")))
             {
@@ -588,7 +589,7 @@ public static class ScanEstate
                     || (!staleWaived && meta.ScanMode is "worktree" or "in-place")) // clean-tip caches speak across production modes: a pulled repo's in-place cache must reuse on later worktree runs (content is identical at a clean tip — satellite-pristine vs clean-at-tip checkout; the StaleScan clause below already gates staleness, and stale-waived runs keep the exact-mode rule, review r5 parity)
                 && meta.Trunk == trunk
                 && Ord(meta.BuildFreshness) == Ord(freshnessNow)
-                && (worktreeMode || Ord(meta.DepsFingerprint) == Ord(fingerprintNow)) // in-place: a rebuild with same HEAD changes the fingerprint ⇒ rescan (SPEC-019 §6)
+                && Ord(meta.DepsFingerprint) == Ord(fingerprintNow)
                 && !build // Codex P2: --build is an explicit freshness-seeking action — it always executes (a pre-build cache match must not skip the requested build)
                 && Ord(fingerprintNow) != "!truncated" && Ord(meta.DepsFingerprint) != "!truncated"; // C12 r4: sentinel-to-sentinel equality must never authorize reuse
             if (reuse)
@@ -668,6 +669,7 @@ public static class ScanEstate
                 {
                     {
                         // provably-fresh deps.json: compile the satellite at the scanned commit (§3.2)
+                        var cleanStart = indexDepsJson && DepsFingerprint(satellite) is null;
                         var psiB = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                         psiB.ArgumentList.Add("build");
                         psiB.ArgumentList.Add(satellite);
@@ -686,8 +688,9 @@ public static class ScanEstate
                             }
                             return;
                         }
-                        fingerprint = DepsFingerprint(satellite); // recorded from the tree actually scanned (§6)
-                        freshness = indexDepsJson ? "fresh-by-build" : freshness;
+                        fingerprint = indexDepsJson ? DepsFingerprint(satellite) : null;
+                        freshness = cleanStart && fingerprint is not (null or "!truncated")
+                            ? "fresh-by-build" : InPlaceFreshness(fingerprint);
                     }
                 }
                 else if (build)
@@ -712,7 +715,14 @@ public static class ScanEstate
                         return;
                     }
                     fingerprint = indexDepsJson ? DepsFingerprint(repoPath) : null; // C24 r8: no indexing => no build-output skip key stored (a stored hash would force one needless rescan on the next source-only run)
-                    freshness = indexDepsJson ? ComputeBuildFreshness(repoPath, headSha, true) : freshness;
+                    freshness = InPlaceFreshness(fingerprint);
+                }
+                else if (satellite is not null && indexDepsJson)
+                {
+                    // A checkout can contain tracked manifests. Compare against its
+                    // actual starting bytes, but never treat them as a verified build.
+                    fingerprint = DepsFingerprint(satellite);
+                    freshness = InPlaceFreshness(fingerprint);
                 }
                 ClearLeftovers(scansDir, entry.Name);
                 var tmp = Path.Combine(scansDir, "." + entry.Name + ".tmp-" + Guid.NewGuid().ToString("N")[..8]);
@@ -734,6 +744,12 @@ public static class ScanEstate
                     Console.Error.WriteLine($"warning: {entry.Name}: scan exited {rc} — retrying in {scanDelays[scanAttempts]}ms (transient class: contention/races/api)");
                     System.Threading.Thread.Sleep(scanDelays[scanAttempts]);
                     scanAttempts++;
+                }
+                // The satellite and its build outputs cease to exist on cleanup.
+                if (rc == 0 && indexDepsJson && DepsFingerprint(scanTarget) != fingerprint)
+                {
+                    fingerprint = "!truncated";
+                    freshness = "stale";
                 }
                 if (satellite is not null)
                 {
@@ -797,6 +813,7 @@ public static class ScanEstate
                 {
                     Exclude = tracemapExcludes.ToList(), TracemapSha256 = dllHash, TracemapVersionsSha256 = versionsKey, StaleScan = staleWaived,
                     DepsFingerprint = fingerprint, IndexDepsJson = indexDepsJson, IndexCiProducers = indexCiProducers, CiHintsSha256 = ciHintsSha, BuildFreshness = freshness,
+                    BuiltRevision = freshness == "fresh-by-build" ? headSha : null,
                     ScanMode = worktreePath is not null ? "worktree" : "in-place",
                     Trunk = resolvedTrunk, // recorded RESOLVED so --trunk main == auto-detect (§6)
                 };
@@ -983,6 +1000,10 @@ public static class ScanEstate
                     && cachedMeta.Exclude.SequenceEqual(tracemapExcludes)
                     && (tracemapDll is null || CacheKeyMatches(cachedMeta, versionsKey, dllHash))
                     && cachedMeta.IndexDepsJson == indexDepsJson
+                    && (!indexDepsJson || ((HasContentFingerprint(cachedMeta.DepsFingerprint) ||
+                            (cachedMeta.DepsFingerprint is null && cachedMeta.BuildFreshness == "none")) &&
+                        (worktreeMode || (Directory.Exists(Path.Combine(reposRoot, fname)) &&
+                            DepsFingerprint(Path.Combine(reposRoot, fname)) == cachedMeta.DepsFingerprint))))
                     && cachedMeta.IndexCiProducers == indexCiProducers
                     && Ord(cachedMeta.CiHintsSha256) == Ord(ciHintsSha)
                     && cachedMeta.ScanMode == (worktreeMode ? "worktree" : "in-place")
@@ -1337,18 +1358,8 @@ public static class ScanEstate
     static string Sha7(string sha) => sha.Length <= 7 ? sha : sha[..7];
     static string Ord(string? s) => s ?? "";
 
-    // SPEC-019 §5.2: OLDEST bin/**/*.deps.json mtime (min — conservative) vs the HEAD COMMITTER date, boundary >=.
-    static string ComputeBuildFreshness(string repoPath, string headSha, bool indexDepsJson)
-    {
-        if (!indexDepsJson) return "none";
-        var (files, truncated) = DepsManifests(repoPath);
-        if (files.Count == 0 && !truncated) return "none";
-        if (truncated) return "stale"; // fail closed: a discarded suffix could hold the OLDEST manifest (Codex P1 r3)
-        if (GitT(repoPath, "log -1 --format=%ct HEAD", out var ctOut, out _) != 0) return "stale"; // no committer date ⇒ cannot certify fresh
-        if (!long.TryParse(ctOut.Trim(), out var commitTime)) return "stale";
-        var oldest = files.Min(f => new FileInfo(f).LastWriteTimeUtc.Ticks);
-        return new DateTimeOffset(oldest, TimeSpan.Zero).ToUnixTimeSeconds() >= commitTime ? "fresh" : "stale";
-    }
+    // An existing bin tree can survive a rollback or contain unrelated project outputs.
+    static string InPlaceFreshness(string? fingerprint) => fingerprint is null ? "none" : "stale";
 
     // Bounded manual walk (Codex P2 r3): Take() bounds matches, NOT the traversal — the walk itself
     // carries the budget. Truncation FAILS CLOSED everywhere it flows (freshness => stale; fingerprint
@@ -1418,17 +1429,45 @@ public static class ScanEstate
         }
     }
 
-    // make-style skip key: metadata only (path, size, mtime), never content reads (SPEC-019 §6)
+    internal static bool HasContentFingerprint(string? value)
+    {
+        const string prefix = "content-v1:";
+        return value is not null && value.StartsWith(prefix, StringComparison.Ordinal) &&
+            value.Length == prefix.Length + 64 && value[prefix.Length..].All(Uri.IsHexDigit);
+    }
+
+    // Bound content reads to the scanner's per-file and aggregate budgets. Never
+    // let two partial observations compare equal, even if their metadata matches.
     static string? DepsFingerprint(string root)
     {
         var (files, truncated) = DepsManifests(root);
-        if (truncated) return "!truncated"; // never equals a real hash ⇒ no false cache reuse (Codex P1 r3)
+        if (truncated) return "!truncated";
         if (files.Count == 0) return null;
-        using var sha = System.Security.Cryptography.SHA256.Create();
-        var parts = files.Select(f => { var fi = new FileInfo(f); return $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}"; });
-        var bytes = System.Text.Encoding.UTF8.GetBytes(string.Join("\n", parts));
-        var hash = Convert.ToHexString(sha.ComputeHash(bytes)).ToLowerInvariant();
-        return hash;
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var remaining = 64 * 1024 * 1024;
+        var buffer = new byte[65536];
+        try
+        {
+            foreach (var file in files)
+            {
+                var info = new FileInfo(file);
+                if (info.Length > Math.Min(remaining, 8 * 1024 * 1024) || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "!truncated";
+                var size = (int)info.Length;
+                remaining -= size;
+                hash.AppendData(System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant($"{Path.GetRelativePath(root, file)}\0{size}\0{info.LastWriteTimeUtc.Ticks}\0")));
+                using var stream = File.OpenRead(file);
+                while (size > 0)
+                {
+                    var n = stream.Read(buffer, 0, Math.Min(size, buffer.Length));
+                    if (n == 0) return "!truncated";
+                    hash.AppendData(buffer, 0, n);
+                    size -= n;
+                }
+                if (stream.ReadByte() != -1) return "!truncated";
+            }
+            return "content-v1:" + Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "!truncated"; }
     }
 
     // crash-leftover sweep: exact-pattern children for THIS repo under <root>/ua/ only — never beyond the namespace (§3.2)

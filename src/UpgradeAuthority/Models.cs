@@ -143,12 +143,12 @@ public sealed class Fact
 // repo consumes the package?" Ingest decides it; every reader (planner, apply, graph, registry,
 // the update layer) asks here, so no surface can re-derive a consumer from an edit site.
 //
-// Why it exists: the project-file scanner collapses <PackageReference Include="X"/> and
+// Why it exists: legacy project-file scanners collapse <PackageReference Include="X"/> and
 // <PackageReference Update="X"/> into one fact with no operation on the row (TraceMap #1026).
 // An orphan Update modifies nothing, yet the row is byte-identical to a real reference — so a
 // scanner row alone cannot establish consumption. It can when the scanner's contract says the
-// row IS an eligible declaration (Ingest.ExplicitDeclaration — no extractor version is known to
-// qualify yet), or when an independent resolved DIRECT dependency corroborates it.
+// row IS an eligible declaration (Ingest.ExplicitDeclaration), or when an independent
+// resolved DIRECT dependency corroborates it.
 //
 // Fail closed: a row with no eligibility in scanner output reads UNQUALIFIED, never a consumer.
 // Operator-authored evidence (anything not written by the scanner path) asserts its references
@@ -165,7 +165,7 @@ public static class Eligibility
     // what drift.v1 and audit.v1 call a pin behind an unqualified row, and why it reads unclassified
     // there — one sentence in both reports (audit pins its reason vocabulary exactly)
     public const string UnqualifiedPinEvidence = "declaration-unqualified";
-    public const string UnqualifiedPinReason = "declared pin cannot establish consumption: the scan does not distinguish PackageReference Include from Update";
+    public const string UnqualifiedPinReason = "declared pin cannot establish consumption: no qualified PackageReference Include evidence";
 
     // TraceMap #1026 — the project-file extractor version that states the operation on a project
     // PackageReference row, and what the row must say to be an eligible declaration.
@@ -173,9 +173,13 @@ public static class Eligibility
     // An earlier extractor, a missing qualifier or any other value leaves the row unqualified.
     public const string ProvisionalContractHead = "tracemap draft PR #1036 b81ecebb";
     public const string StatingExtractor = "project-file/0.5.0";
+    // TraceMap 200c0fb13 changed producer test flags only. Never infer compatibility by version ordering.
+    public static bool StatesOperations(string? extractorVersion)
+        => extractorVersion is StatingExtractor or "project-file/0.5.1";
+
     public static string? StatedDeclaration(string? extractorVersion, IReadOnlyDictionary<string, JsonElement>? properties)
     {
-        if (extractorVersion != StatingExtractor || properties is null) return null;
+        if (!StatesOperations(extractorVersion) || properties is null) return null;
         return Prop(properties, "operation") == "Include" && Prop(properties, "declarationEligibility") == "declared" ? "include" : null;
     }
     static string? Prop(IReadOnlyDictionary<string, JsonElement> properties, string name)

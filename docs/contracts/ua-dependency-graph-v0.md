@@ -1119,11 +1119,18 @@ names the extractor version and the two properties — is where ua learns it, an
 `contract-1036`, whose rows carry the draft's own shape, is what a requalification runs first.
 The two-review quorum has not reviewed this section.
 
+The local trial also recognizes exactly `project-file/0.5.1` for declaration operations.
+TraceMap `200c0fb13` changed inferred producer eligibility, not the declaration
+contract. This is not forward compatibility or a promotion of the scanner.
+A missing or unsupported version, non-Include operation or missing declaration
+qualifier cannot qualify a project reference on its own. Previously ingested
+fixtures retain their recorded decisions; replay the original facts to reassess.
+
 ### 23.1 What each fact becomes
 
 | From the scan | What ua writes |
 |---|---|
-| A project `PackageReference Include` the scan qualifies (`PackageReferenced`; `operation: Include`; `declarationEligibility: declared`; `project-file/0.5.0`) | `declared`. `projects` is the **owning project** (`projectPath`); `path` is the **site** (`evidence.filePath`), which may be `Directory.Build.props` or another imported file. One row per owning project at a shared site. |
+| A project `PackageReference Include` the scan qualifies (`PackageReferenced`; `operation: Include`; `declarationEligibility: declared`; `project-file/0.5.0` or `project-file/0.5.1`) | `declared`. `projects` is the **owning project** (`projectPath`); `path` is the **site** (`evidence.filePath`), which may be `Directory.Build.props` or another imported file. One row per owning project at a shared site. |
 | Any other operation (`NuGetPackageOperation`: an `Update` of nothing, a `Remove`, a guarded or conditional site, a removed or unresolvable one) | a row with `eligibility: unqualified`, carrying `operation`, `operationReason` and `guards`. Audit and edit-site evidence; never a consumer; never dropped — the repository's coverage names it |
 | `dependencyScope` (`runtime` before the draft, `unknown` in it) | not read. ua has never decided membership from it |
 | `effectiveVersionStatus`, `editAuthority` | not read. The site a project resolves through is derived here (§23.3), not taken from the scan |

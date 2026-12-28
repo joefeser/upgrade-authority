@@ -1986,6 +1986,48 @@ public static class Program
         }
         JsonDocument SEManifest(string outDir) => JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "scan-estate.v1.json")));
 
+        // A checked-in manifest is inventory, not build proof. Refreshing another
+        // repo must not evict a stable satellite just because it had output at checkout.
+        var satelliteRoot = Path.Combine(Path.GetTempPath(), "ua-sat-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            EstateRepo(satelliteRoot, "other");
+            EstateRepo(satelliteRoot, "empty");
+            var tracked = EstateRepo(satelliteRoot, "tracked");
+            Directory.CreateDirectory(Path.Combine(tracked, "bin"));
+            File.WriteAllText(Path.Combine(tracked, "bin", "App.deps.json"), "{}");
+            foreach (var cmd in new[] { "add -f bin/App.deps.json", "commit -qm tracked", "push -q origin main" })
+                if (Push.Git(tracked, cmd, out _, out var err) != 0) throw new Exception(err);
+
+            var output = Path.Combine(satelliteRoot, "out");
+            foreach (var target in new string?[] { null, "other" })
+            {
+                if (ScanEstate.Run(Path.Combine(satelliteRoot, "repos"), output, null, null, "team-a", false,
+                    Array.Empty<string>(), "Newtonsoft.Json", "12.0.3", "13.0.3", StubScanner,
+                    worktreeMode: true, worktreeRoot: Path.Combine(satelliteRoot, "work"), indexDepsJson: true,
+                    alwaysWorktree: true, rescanOnly: target) != 0) throw new Exception("scan failed");
+                using var evidence = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "fixture", "input", "package-evidence.v0.json")));
+                var names = evidence.RootElement.GetProperty("scanCoverage").EnumerateArray()
+                    .Select(r => r.GetProperty("repo").GetString()).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+                if (!names.SequenceEqual(new[] { "empty", "other", "tracked" }))
+                    throw new Exception($"coverage after {target ?? "full"} refresh: {string.Join(",", names)}");
+                if (target is null) continue;
+                using var receipt = SEManifest(output);
+                foreach (var name in new[] { "empty", "tracked" })
+                {
+                    var row = receipt.RootElement.GetProperty("repos").EnumerateArray().Single(r => r.GetProperty("name").GetString() == name);
+                    var meta = JsonSerializer.Deserialize<ScanEstate.CacheMeta>(File.ReadAllText(Path.Combine(output, "scans", name, "scan-estate.json")))!;
+                    if (row.GetProperty("status").GetString() != "rescan-bypassed" || meta.BuiltRevision is not null ||
+                        (name == "tracked" ? meta.BuildFreshness != "stale" || !ScanEstate.HasContentFingerprint(meta.DepsFingerprint)
+                                           : meta.BuildFreshness != "none" || meta.DepsFingerprint is not null))
+                        throw new Exception($"incorrect no-build cache for {name}");
+                }
+            }
+            Console.WriteLine("ok   estate-satellite-selective"); pass++;
+        }
+        catch (Exception ex) { fail++; Console.WriteLine($"FAIL estate-satellite-selective: {ex.Message}"); }
+        finally { ForceDelete(satelliteRoot); }
+
         // 1. happy path: bootstrap + chain + byte equivalence with the manual runbook §4 sequence
         var seRoot1 = Path.Combine(Path.GetTempPath(), "ua-se1-" + Guid.NewGuid().ToString("N")[..8]);
         var seOut1 = Path.Combine(Path.GetTempPath(), "ua-se1-out-" + Guid.NewGuid().ToString("N")[..8]);
@@ -4367,7 +4409,7 @@ public static class Program
             if (rM19.Classification != "not-affected" || !rM19.Reasons[0].Contains("lockfile closure (Newtonsoft.Json direct) and build-resolved closure"))
                 throw new Exception("mixed closure must name both evidence kinds");
             if (!planM19.Uncertainty.Findings!.Any(f => f.Subject == "repo version disagreement: Newtonsoft.Json")) throw new Exception("lockfile-vs-deps.json divergence must fire T10");
-            foreach (var (mode19, want19) in new[] { ("stale", "build evidence stale: deps.json closure predates the current commit"), ("none", "classification unknown") })
+            foreach (var (mode19, want19) in new[] { ("stale", "build evidence stale: deps.json closure is not verified for the current commit"), ("none", "classification unknown") })
             {
                 var sc19 = Path.Combine(Path.GetTempPath(), "ua-d19g-" + mode19 + "-" + Guid.NewGuid().ToString("N")[..8]);
                 CopyDir(fd19, sc19);
@@ -4485,6 +4527,23 @@ public static class Program
                         if (ScanEstate.Run(Path.Combine(root20, "repos"), out20c, null, null, "team-a", false, Array.Empty<string>(), "P", "1", "2", Count20c,
                 indexDepsJson: true) != 0) throw new Exception("post-bin run failed");
             if (calls20c != 1) throw new Exception($"new build output must change the fingerprint and force a rescan (calls={calls20c})");
+            var output20 = Path.Combine(fakeBin, "alpha.deps.json");
+            var stamp20 = File.GetLastWriteTimeUtc(output20);
+            void CheckDeps20(int expectedCalls)
+            {
+                calls20c = 0;
+                if (ScanEstate.Run(Path.Combine(root20, "repos"), out20c, null, null, "team-a", false, Array.Empty<string>(), "P", "1", "2", Count20c,
+                    indexDepsJson: true) != 0 || calls20c != expectedCalls)
+                    throw new Exception($"same-stat manifest: expected {expectedCalls} scans, got {calls20c}");
+                using var result20 = SEManifest(out20c);
+                if (result20.RootElement.GetProperty("repos")[0].GetProperty("buildFreshness").GetString() != "stale")
+                    throw new Exception("mtime after HEAD cannot establish build revision");
+            }
+            CheckDeps20(0);
+            File.WriteAllText(output20, "[]");
+            File.SetLastWriteTimeUtc(output20, stamp20);
+            CheckDeps20(1);
+            CheckDeps20(0);
             var calls20d = 0;
             int Count20d(ScanEstate.ScanRequest r) { System.Threading.Interlocked.Increment(ref calls20d); return StubScanner(r); }
             if (ScanEstate.Run(Path.Combine(root20, "repos"), out20c, null, null, "team-a", false, Array.Empty<string>(), "P", "1", "2", Count20d,
@@ -6334,6 +6393,9 @@ public static class Program
             }, "NuGetLockfileExtractor", "nuget-lockfile/0.1.0");
             // ---- the repositories: a lock file sits in its project's own directory, as NuGet writes it ----
             Scan("t-plain", StatedRef("t-plain", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj"));                                     // a real Include and no lockfile: a consumer on the scan's own word
+            Scan("t-patch", StatedRef("t-patch", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", "project-file/0.5.1"));
+            Scan("t-future", StatedRef("t-future", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", "project-file/0.5.2"));
+            Scan("t-patch-guard", StatedRef("t-patch-guard", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", "project-file/0.5.1", "unqualified"));
             Scan("t-old", StatedRef("t-old", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", legacy));                                 // the same site under the pinned extractor: still unqualified
             Scan("t-guard", StatedRef("t-guard", "src/App.csproj", 6, widget, "1.0.0", "src/App.csproj", draft, "unqualified"));               // stated, and not qualified by the scan
             Scan("t-import", StatedRef("t-import", "Directory.Build.props", 3, widget, "", "src/Api/Api.csproj"), StatedRef("t-import", "Directory.Build.props", 3, widget, "", "src/Worker/Worker.csproj"),
@@ -6351,7 +6413,7 @@ public static class Program
                 Op("t-override-import", "src/App.csproj", 6, widget, "Update", "modification", versionOverride: "9.9.9", projectPath: "src/App.csproj"), Pin("t-override-import", "Directory.Packages.props", 6, widget, "1.0.0"));
             Scan("t-override-one", StatedRef("t-override-one", "Directory.Build.props", 3, widget, "", "src/Api/Api.csproj"), StatedRef("t-override-one", "Directory.Build.props", 3, widget, "", "src/Worker/Worker.csproj"),
                 Op("t-override-one", "src/Worker/Worker.csproj", 6, widget, "Update", "modification", versionOverride: "9.9.9", projectPath: "src/Worker/Worker.csproj"), Pin("t-override-one", "Directory.Packages.props", 6, widget, "1.0.0"));
-            var tRepos = new[] { "t-plain", "t-old", "t-guard", "t-import", "t-sibling", "t-target", "t-target-ok", "t-update", "t-orphan-op", "t-override-import", "t-override-one" };
+            var tRepos = new[] { "t-plain", "t-patch", "t-future", "t-patch-guard", "t-old", "t-guard", "t-import", "t-sibling", "t-target", "t-target-ok", "t-update", "t-orphan-op", "t-override-import", "t-override-one" };
             var own1036 = Path.Combine(sidecars, "ownership-1036.json");
             File.WriteAllText(own1036, JsonSerializer.Serialize(new { schemaVersion = "ownership.v0", selfTeamId = "team-apps", ownerships = tRepos.Concat(new[] { "lib-producer" }).Select(r => new { repo = r, team = "team-apps" }) }));
             string IngestProduction(string name, params string[] repos)
@@ -6366,6 +6428,12 @@ public static class Program
                 string EligibilityOf(string repo) => string.Join(",", e.Facts.Where(f => f.Repo == repo && f.PackageId == widget && f.ConstraintSource != "Directory.Packages.props").OrderBy(f => f.Path, StringComparer.Ordinal).ThenBy(f => f.Line).Select(f => $"{f.ConstraintSource}={f.Eligibility}"));
                 // ---- consumer eligibility: the scan's own word, or nothing ----
                 Want("t-plain", EligibilityOf("t-plain"), "Project=declared");
+                Want("t-patch", EligibilityOf("t-patch"), "Project=declared");
+                Want("t-future", EligibilityOf("t-future"), "Project=unqualified");
+                Want("t-patch-guard", EligibilityOf("t-patch-guard"), "Project=unqualified");
+                if (e.Facts.Single(f => f.Repo == "t-patch").Operation != "Include") bad.Add("0.5.1 lost operation");
+                if (CoverageOf(e, "t-future")?.Gaps.Any(g => g.Contains("project-file/0.5.2") && g.Contains("no qualified PackageReference Include")) != true)
+                    bad.Add("unsupported extractor must be named without misreporting a missing operation");
                 Want("t-old", EligibilityOf("t-old"), "Project=unqualified");
                 Want("t-guard", EligibilityOf("t-guard"), "Project=unqualified");
                 // the operation row is kept as evidence, states what it is, and is never a consumer
@@ -6390,9 +6458,9 @@ public static class Program
                 Want("t-target-ok", EligibilityOf("t-target-ok"), "Project=corroborated");
                 // ---- the plan: what the scan states is a consumer with no lockfile behind it ----
                 var plan = PlanOf(all);
-                foreach (var repo in new[] { "t-plain", "t-import", "t-sibling", "t-target-ok", "t-update", "t-orphan-op", "t-override-import", "t-override-one" })
+                foreach (var repo in new[] { "t-plain", "t-patch", "t-import", "t-sibling", "t-target-ok", "t-update", "t-orphan-op", "t-override-import", "t-override-one" })
                     if (ClassOf(plan, repo) != "affected") bad.Add($"{repo} must be affected (got {ClassOf(plan, repo)})");
-                foreach (var repo in new[] { "t-old", "t-guard", "t-target" })
+                foreach (var repo in new[] { "t-old", "t-future", "t-patch-guard", "t-guard", "t-target" })
                     if (ClassOf(plan, repo) == "not-affected") bad.Add($"{repo} holds a declaration the scan does not qualify: unknown, never clean not-affected");
                 // ---- identity is ecosystem-specific: a change that names another ecosystem is refused by name ----
                 var foreign = Path.Combine(root, "fixtures-1036", "python-delta");
@@ -6775,7 +6843,33 @@ public static class Program
             Scan("x-row-target-ok", RefAt("x-row-target-ok", "net10.0"), LockTfm("x-row-target-ok", "net10.0"), ProjectAt("x-row-target-ok", site), Targets("x-row-target-ok", site, "net8.0", "net10.0"));
             Scan("x-ok", Site("x-ok"), Beside("x-ok"), ProjectAt("x-ok", site), Targets("x-ok", site, "net8.0"));
             Scan("x-ok-multi", Site("x-ok-multi"), LockTfm("x-ok-multi", "net10.0"), ProjectAt("x-ok-multi", site), Targets("x-ok-multi", site, "net8.0", "net10.0"));
-            Scan("x-ok-deps", Site("x-ok-deps"), Deps("x-ok-deps"), ProjectAt("x-ok-deps", site), Targets("x-ok-deps", site, "net8.0"));
+            var buildCases = new[] { "x-ok-deps", "x-missing-meta", "x-mtime", "x-stale-row", "x-wrong-build", "x-no-hash",
+                "x-empty-state", "x-row-sha", "x-invalid-sha", "x-no-schema", "x-no-state" };
+            foreach (var repo in buildCases)
+            {
+                var deps = Deps(repo);
+                if (repo != "x-no-hash") deps = With(deps, "manifestSha256", new string('a', 64));
+                if (repo == "x-stale-row") deps = With(deps, "freshness", "stale");
+                if (repo == "x-empty-state") deps = With(deps, "freshness", "");
+                if (repo == "x-row-sha") deps = With(deps, "buildCommitSha", sha2);
+                if (repo == "x-invalid-sha")
+                {
+                    var malformed = System.Text.Json.Nodes.JsonNode.Parse(deps)!;
+                    malformed["properties"]!["buildCommitSha"] = 123;
+                    deps = malformed.ToJsonString();
+                }
+                var dir = Scan(repo, Site(repo), deps, ProjectAt(repo, site), Targets(repo, site, "net8.0"));
+                if (repo == "x-missing-meta") continue;
+                var proof = JsonSerializer.SerializeToNode(new ScanEstate.CacheMeta
+                {
+                    ScanMode = "worktree", IndexDepsJson = true, DepsFingerprint = "content-v1:" + new string('b', 64),
+                    BuildFreshness = repo == "x-mtime" ? "fresh" : "fresh-by-build",
+                    BuiltRevision = repo == "x-wrong-build" ? sha2 : "0000000000000000000000000000000000000001"
+                })!.AsObject();
+                if (repo == "x-no-schema") proof.Remove("schemaVersion");
+                if (repo == "x-no-state") proof.Remove("staleScan");
+                File.WriteAllText(Path.Combine(dir, "scan-estate.json"), proof.ToJsonString());
+            }
             Scan("x-ok-nostructure", Site("x-ok-nostructure"), Beside("x-ok-nostructure")); // the scan inventories no project and no target at all
             // a declared reference of the same project, and a central pin
             Scan("x-decl-rev", Site("x-decl-rev"), At(Ref("x-decl-rev", site, 7, widget, "1.0.0", capable, declaration: "include"), sha2));
@@ -6793,6 +6887,7 @@ public static class Program
             }
             var all = new[] { "x-extra", "x-two-extra", "x-only-unknown", "x-lock-norev", "x-lock-rev2", "x-ref-norev", "x-ref-rev2", "x-owner-none", "x-owner-two", "x-owner-parent", "x-target-none", "x-target-unknown", "x-target-other", "x-row-target", "x-row-target-ok", "x-ok", "x-ok-multi", "x-ok-deps", "x-ok-nostructure", "x-decl-rev", "x-decl-target", "x-decl-ok", "x-pin-rev", "x-pin-ok" };
             var fx = Path.Combine(root, "fixtures-x", "corroboration"); Directory.CreateDirectory(fx);
+            all = all.Union(buildCases).ToArray();
             if (IngestInto(fx, all) != 0) throw new Exception("ingest exited non-zero");
             var e = EvidenceOf(fx);
             var locks = JsonSerializer.Deserialize<LockfileRowsV2>(File.ReadAllText(Path.Combine(fx, "input", "lockfile-rows.v2.json")), Json)!;
@@ -6814,6 +6909,8 @@ public static class Program
             Want("control: one project, one target", ShapeOf(e, "x-ok"), "Project=corroborated/-/1/");
             Want("control: a lock row for one of the project's targets", ShapeOf(e, "x-ok-multi"), "Project=corroborated/-/1/");
             Want("control: build output under the project's tree", ShapeOf(e, "x-ok-deps"), "Project=corroborated/-/1/");
+            foreach (var repo in buildCases.Skip(1))
+                Want(repo, ShapeOf(e, repo), "Project=unqualified/-/1/");
             Want("control: the row's own target", ShapeOf(e, "x-row-target-ok"), "Project=corroborated/-/1/net10.0");
             Want("a declaration at another revision", ShapeOf(e, "x-decl-rev"), "Project=unqualified/-/1/,Project=declared/-/2/");
             Want("a declaration for another target", ShapeOf(e, "x-decl-target"), "Project=unqualified/-/1/net10.0,Project=declared/-/1/net8.0");

@@ -919,8 +919,8 @@ public sealed class Engine
             e.ActionType = "unknown";
             // SPEC-019 §5.3: a stale build-resolved closure names both sides (HEAD commit vs build) —
             // it can neither prove exposure (no rule-c edge) nor safety (no closure credit)
-            if (_depsFreshness.GetValueOrDefault(repo) == "stale" && LockOf(repo).Any(r => r.Provenance is not null)) // C21 r7: the predates-commit claim requires a RECORDED stale verdict — absence/none is uncertainty, never a timestamp claim
-                e.Reasons.Add("build evidence stale: deps.json closure predates the current commit — neither exposure nor safety can be proven from it");
+            if (_depsFreshness.GetValueOrDefault(repo) == "stale" && LockOf(repo).Any(r => r.Provenance is not null))
+                e.Reasons.Add("build evidence stale: deps.json closure is not verified for the current commit — neither exposure nor safety can be proven from it");
             e.Reasons.Add("classification unknown: coverage gaps or unresolved exposure — never not-affected without positive evidence");
             kinds.Add("package-evidence.v0");
             e.EvidenceKinds = OrderKinds(kinds); e.Confidence = (rung, corroboration);
@@ -1178,7 +1178,7 @@ public sealed class Engine
             gaps.Add(new PlanGap
             {
                 Subject = $"{repo} declaration not qualified",
-                Detail = $"{declarations.Count} package reference row(s) cannot establish consumption: {string.Join(", ", sites)} — the scan's project-file extractor did not distinguish PackageReference Include from Update, so {repo} is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency",
+                Detail = $"{declarations.Count} package reference row(s) cannot establish consumption: {string.Join(", ", sites)} — the evidence does not qualify these rows as PackageReference Include declarations, so {repo} is NOT classified from these rows and no edit is derived from them. Rescan with a qualifying extractor, or rely on a resolved direct dependency",
             });
         }
         return gaps;
