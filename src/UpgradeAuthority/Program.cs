@@ -8892,6 +8892,315 @@ public static class Program
             });
         });
 
+        // Change only the relevant rows. Compare the full artifacts, not just a wave count.
+        (string Plan, string Report) PlannerOutput(string fixture, Action<Func<string, JsonObject>> mutate, string? archivedRepo = null)
+        {
+            var dir = Disposable(fixture, mutate);
+            try
+            {
+                if (archivedRepo is not null)
+                    File.WriteAllText(Path.Combine(dir, "input", "archived.v0.json"),
+                        JsonSerializer.Serialize(new { schemaVersion = "archived.v0", repos = new[] { archivedRepo } }));
+                var plan = LoadEngine(dir).BuildPlan();
+                return (Canonical.Write(plan), Report.Render(plan));
+            }
+            finally { ForceDelete(dir); }
+        }
+        Case("planner-U1-P (conflicting publication gates consumers; neither last row nor majority wins)", () =>
+        {
+            (string Plan, string Report) Run(params string?[] statuses) =>
+                PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var rows = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    var original = rows.Single(r => (string?)r!["packageId"] == "Contoso.C3")!;
+                    rows.Remove(original);
+                    foreach (var status in statuses)
+                    {
+                        var row = original.DeepClone().AsObject();
+                        if (status is null) row.Remove("publicationStatus"); else row["publicationStatus"] = status;
+                        rows.Add(row);
+                    }
+                });
+            foreach (var status in new[] { "published", "unpublished", "unknown" })
+            {
+                var single = Run(status);
+                if (single != Run(status, status) || single != Run(null, status) || single != Run(status, null))
+                    throw new Exception($"duplicate or absent status changed {status}");
+                if (Root(single.Plan).GetProperty("waves")[1].GetProperty("status").GetString() != (status == "unpublished" ? "conditional" : "ready"))
+                    throw new Exception($"single status changed: {status}");
+            }
+            var conflict = Run("published", "unpublished");
+            if (conflict != Run("unpublished", "published") || conflict != Run("published", "unpublished", "published")
+                || conflict != Run("unknown", "published") || conflict != Run("published", "unknown"))
+                throw new Exception("publication conflict depends on vote order or count");
+            var waves = Root(conflict.Plan).GetProperty("waves");
+            if (waves[0].GetProperty("releaseUnits")[0].GetProperty("publicationStatus").GetProperty("Contoso.C3").GetString() != "unknown"
+                || waves[1].GetProperty("status").GetString() != "conditional"
+                || !waves[1].GetProperty("condition").GetString()!.Contains("conflicting publicationStatus claims for core/Contoso.C3")
+                || !waves[1].GetProperty("prerequisites").EnumerateArray().Select(p => p.GetString()).SequenceEqual(new[]
+                {
+                    "core publishes Contoso.C1 >= 1.1.0 (stated, not verified live)",
+                    "reconcile conflicting publicationStatus claims for core/Contoso.C3 in producer-evidence.v0 and verify publication"
+                })
+                || !conflict.Report.Contains("conflicting publicationStatus")) throw new Exception("disputed claim must block readiness without asserting unpublished");
+        });
+        Case("planner-U1-P-chain (a disputed alias blocks both hops, not an unrelated package)", () =>
+        {
+            foreach (var pkg in new[] { "Contoso.C3", "Contoso.C4" })
+            {
+                var result = PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var producers = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    foreach (var status in new[] { "published", "unpublished" })
+                        producers.Add(new JsonObject { ["repo"] = "core.git", ["packageId"] = pkg, ["publicationStatus"] = status });
+                    producers.Add(new JsonObject { ["repo"] = "app", ["packageId"] = "Contoso.App" });
+                    var px = f("package-evidence.v0.json");
+                    var fact = px["facts"]![0]!.DeepClone();
+                    fact["repo"] = "client";
+                    fact["packageId"] = "Contoso.App";
+                    px["facts"]!.AsArray().Add(fact);
+                    px["scanCoverage"]!.AsArray().Add(new JsonObject { ["repo"] = "client", ["status"] = "complete" });
+                    f("ownership.v0.json")["ownerships"]!.AsArray().Add(new JsonObject { ["repo"] = "client", ["team"] = "team-graph" });
+                });
+                var waves = Root(result.Plan).GetProperty("waves");
+                var client = waves.EnumerateArray().Single(w => w.GetProperty("releaseUnits").EnumerateArray().Any(u => u.GetProperty("repo").GetString() == "client"));
+                // C3 is consumed; C4 is not, but the original C3 is still explicitly unpublished.
+                if (client.GetProperty("status").GetString() != "conditional" ||
+                    !client.GetProperty("condition").GetString()!.Contains(pkg == "Contoso.C3" ? "conflicting publicationStatus claims for core/Contoso.C3" : "awaiting publication of Contoso.C3"))
+                    throw new Exception($"wrong inherited gate for {pkg}");
+            }
+        });
+        Case("planner-U1-P-bridge (unscheduled evidence propagates without scheduling the intermediary)", () =>
+        {
+            foreach (var bridge in new[] { "owned", "unowned", "archived" })
+            foreach (var status in new[] { "published", "unpublished", "conflict" })
+            {
+                var result = PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var producers = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    var c3 = producers.Single(r => (string?)r!["packageId"] == "Contoso.C3")!;
+                    if (status == "published") c3["publicationStatus"] = "published";
+                    if (status == "conflict")
+                        producers.Add(new JsonObject { ["repo"] = "core", ["packageId"] = "Contoso.C3", ["publicationStatus"] = "published" });
+                    producers.Add(new JsonObject { ["repo"] = "app", ["packageId"] = "Bridge", ["publicationStatus"] = "published" });
+                    var px = f("package-evidence.v0.json");
+                    var fact = px["facts"]![0]!.DeepClone();
+                    fact["repo"] = "client";
+                    fact["packageId"] = "Bridge";
+                    fact["path"] = "client.csproj";
+                    px["facts"]!.AsArray().Add(fact);
+                    px["scanCoverage"]!.AsArray().Add(new JsonObject { ["repo"] = "client", ["status"] = "complete" });
+                    var owners = f("ownership.v0.json")["ownerships"]!.AsArray();
+                    if (bridge == "unowned") owners.Remove(owners.Single(r => (string?)r!["repo"] == "app"));
+                    owners.Add(new JsonObject { ["repo"] = "client", ["team"] = "team-graph" });
+                }, bridge == "archived" ? "app" : null);
+                var plan = Root(result.Plan);
+                var waves = plan.GetProperty("waves").EnumerateArray().ToArray();
+                bool ContainsRepo(JsonElement wave, string repo) =>
+                    wave.GetProperty("releaseUnits").EnumerateArray().Any(u => u.GetProperty("repo").GetString() == repo);
+                var client = waves.Single(w => ContainsRepo(w, "client"));
+                if (waves.Count(w => ContainsRepo(w, "app")) != (bridge == "owned" ? 1 : 0) ||
+                    !plan.GetProperty("repos").EnumerateArray().Any(r => r.GetProperty("repo").GetString() == "app") ||
+                    client.GetProperty("status").GetString() != (status == "published" ? "ready" : "conditional"))
+                    throw new Exception($"wrong bridge membership or client status: {bridge}/{status}");
+                if (status == "published") continue;
+                var reason = status == "conflict" ? "conflicting publicationStatus claims for core/Contoso.C3" : "awaiting publication of Contoso.C3";
+                if (!client.GetProperty("condition").GetString()!.Contains(reason) || !result.Report.Contains(reason))
+                    throw new Exception($"lost root gate: {bridge}/{status}");
+                var prerequisite = status == "conflict" ? "reconcile conflicting publicationStatus claims for core/Contoso.C3" : "core publishes Contoso.C3";
+                var carrier = bridge == "owned" ? "app" : "client";
+                var carryingWave = waves.Single(w => ContainsRepo(w, carrier));
+                if (carryingWave.GetProperty("prerequisites").EnumerateArray().Count(p => p.GetString()!.StartsWith(prerequisite, StringComparison.Ordinal)) != 1 ||
+                    !client.GetProperty("prerequisites").EnumerateArray().Any(p => p.GetString()!.StartsWith("app publishes Bridge", StringComparison.Ordinal)))
+                    throw new Exception($"lost publication prerequisite: {bridge}/{status}");
+            }
+        });
+        foreach (var scenario in new[] { "direct-release", "direct-rebuild", "two-gates", "sibling-advice", "depth", "rank" })
+        Case($"planner-U1-P-bridge-{scenario}", () =>
+        {
+            foreach (var owned in new[] { false, true })
+            {
+                var bridge = scenario == "rank" ? "zeta" : "app";
+                var result = PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var producers = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    var owners = f("ownership.v0.json")["ownerships"]!.AsArray();
+                    owners.Remove(owners.Single(r => (string?)r!["repo"] == "app"));
+                    var px = f("package-evidence.v0.json");
+                    var facts = px["facts"]!.AsArray();
+                    var sample = facts[0]!.DeepClone();
+                    facts.Clear();
+                    void Consume(string repo, string pkg)
+                    {
+                        var fact = sample.DeepClone();
+                        fact["repo"] = repo;
+                        fact["packageId"] = pkg;
+                        fact["path"] = repo + ".csproj";
+                        facts.Add(fact);
+                    }
+                    void Produce(string repo, string pkg, string status = "published") =>
+                        producers.Add(new JsonObject { ["repo"] = repo, ["packageId"] = pkg, ["publicationStatus"] = status });
+                    foreach (var repo in new[] { bridge, "client", "mid" })
+                    {
+                        if (repo == "mid" && scenario is not ("direct-rebuild" or "depth")) continue;
+                        if (repo != bridge || owned) owners.Add(new JsonObject { ["repo"] = repo, ["team"] = "team-graph" });
+                        if (repo != "app") px["scanCoverage"]!.AsArray().Add(new JsonObject { ["repo"] = repo, ["status"] = "complete" });
+                    }
+                    Produce(bridge, "Bridge");
+                    Consume("client", "Bridge");
+                    switch (scenario)
+                    {
+                        case "direct-rebuild":
+                            Consume("mid", "Contoso.C1");
+                            Produce("mid", "M1");
+                            Produce("mid", "M2", "unpublished");
+                            Consume(bridge, "M2");
+                            Consume("client", "M1");
+                            break;
+                        case "depth":
+                            Consume("mid", "Contoso.C3");
+                            Produce("mid", "M1");
+                            Consume(bridge, "M1");
+                            break;
+                        case "two-gates":
+                            producers.Single(r => (string?)r!["packageId"] == "Contoso.C2")!["publicationStatus"] = "unpublished";
+                            Consume(bridge, "Contoso.C2");
+                            Consume("client", "Contoso.C3");
+                            break;
+                        case "sibling-advice":
+                            producers.Single(r => (string?)r!["packageId"] == "Contoso.C3")!["publicationStatus"] = "published";
+                            producers.Single(r => (string?)r!["packageId"] == "Contoso.C1")!["publicationStatus"] = "published";
+                            Produce("core", "Contoso.C1", "unpublished");
+                            Consume(bridge, "Contoso.C3");
+                            break;
+                        default:
+                            Consume(bridge, "Contoso.C3");
+                            if (scenario == "direct-release") Consume("client", "Contoso.C1");
+                            break;
+                    }
+                });
+                var waves = Root(result.Plan).GetProperty("waves").EnumerateArray().ToArray();
+                var order = waves.Select(w => w.GetProperty("releaseUnits").EnumerateArray().Single().GetProperty("repo").GetString());
+                var expectedOrder = new List<string> { "core" };
+                if (scenario is "depth" or "direct-rebuild") expectedOrder.Add("mid");
+                if (owned) expectedOrder.Add(bridge);
+                expectedOrder.Add("client");
+                if (!order.SequenceEqual(expectedOrder)) throw new Exception($"wrong scheduled path: {string.Join(",", order)}");
+                var expected = new List<string>();
+                if (scenario == "direct-release") expected.Add("core publishes Contoso.C1 >=");
+                expected.Add(bridge + " publishes Bridge rebuilt");
+                if (scenario == "direct-rebuild") expected.Add("mid publishes M1 rebuilt");
+                if (!owned && scenario != "depth")
+                    expected.Add(scenario switch
+                    {
+                        "direct-rebuild" => "mid publishes M2 (cite:",
+                        "two-gates" => "core publishes Contoso.C2 (cite:",
+                        "sibling-advice" => "reconcile conflicting publicationStatus claims for core/Contoso.C1",
+                        _ => "core publishes Contoso.C3 (cite:"
+                    });
+                if (scenario == "two-gates") expected.Add("core publishes Contoso.C3 (cite:");
+                var actual = waves[^1].GetProperty("prerequisites").EnumerateArray().Select(p => p.GetString()!).ToList();
+                if (waves[^1].GetProperty("status").GetString() != (scenario == "sibling-advice" ? "ready" : "conditional") ||
+                    actual.Count != expected.Count || !actual.Zip(expected).All(p => p.First.StartsWith(p.Second, StringComparison.Ordinal)))
+                    throw new Exception($"owned={owned}: {string.Join("; ", actual)}");
+            }
+        });
+        Case("planner-U1-P-sibling (a disputed target replaces the release prerequisite even without a direct target edge)", () =>
+        {
+            foreach (var disputed in new[] { false, true })
+            {
+                var result = PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var producers = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    producers.Single(r => (string?)r!["packageId"] == "Contoso.C3")!["publicationStatus"] = "published";
+                    var target = producers.Single(r => (string?)r!["packageId"] == "Contoso.C1")!;
+                    target["publicationStatus"] = "published";
+                    if (disputed)
+                    {
+                        var other = target.DeepClone();
+                        other["publicationStatus"] = "unpublished";
+                        producers.Add(other);
+                    }
+                    var facts = f("package-evidence.v0.json")["facts"]!.AsArray();
+                    foreach (var row in facts.Where(r => (string?)r!["packageId"] != "Contoso.C3").ToList()) facts.Remove(row);
+                });
+                var wave = Root(result.Plan).GetProperty("waves")[1];
+                var expected = disputed ? "reconcile conflicting publicationStatus claims for core/Contoso.C1 in producer-evidence.v0 and verify publication"
+                                        : "core publishes Contoso.C1 >= 1.1.0 (stated, not verified live)";
+                if (wave.GetProperty("prerequisites").EnumerateArray().Single().GetString() != expected || !result.Report.Contains(expected))
+                    throw new Exception("lost or misrepresented the target release prerequisite");
+            }
+        });
+        Case("planner-U1-P-mixed (one conflict per identity; no ordinary publish for a disputed target or rebuild for a disputed sibling)", () =>
+        {
+            foreach (var disputed in new[] { "Contoso.C1", "Contoso.C3" })
+            {
+                var result = PlannerOutput("F-graph-coordinated-release", f =>
+                {
+                    var producers = f("producer-evidence.v0.json")["producers"]!.AsArray();
+                    producers.Single(r => (string?)r!["packageId"] == "Contoso.C3")!["publicationStatus"] = "published";
+                    foreach (var status in new[] { "published", "unpublished" })
+                    {
+                        producers.Add(new JsonObject { ["repo"] = "core", ["packageId"] = disputed, ["publicationStatus"] = status });
+                        producers.Add(new JsonObject { ["repo"] = "app", ["packageId"] = "A", ["publicationStatus"] = status });
+                    }
+                    producers.Add(new JsonObject { ["repo"] = "app", ["packageId"] = "B", ["publicationStatus"] = "published" });
+                    var px = f("package-evidence.v0.json");
+                    void Consumer(string repo, params string[] packages)
+                    {
+                        foreach (var pkg in packages)
+                        {
+                            var fact = px["facts"]![0]!.DeepClone();
+                            fact["repo"] = repo;
+                            fact["packageId"] = pkg;
+                            fact["path"] = pkg + ".csproj";
+                            px["facts"]!.AsArray().Add(fact);
+                        }
+                        px["scanCoverage"]!.AsArray().Add(new JsonObject { ["repo"] = repo, ["status"] = "complete" });
+                        f("ownership.v0.json")["ownerships"]!.AsArray().Add(new JsonObject { ["repo"] = repo, ["team"] = "team-graph" });
+                    }
+                    Consumer("other", disputed.ToLowerInvariant());
+                    Consumer("client", "A", "B");
+                });
+                var waves = Root(result.Plan).GetProperty("waves");
+                string[] Requirements(int i) => waves[i].GetProperty("prerequisites").EnumerateArray().Select(p => p.GetString()!).ToArray();
+                var app = Requirements(1);
+                if (app.Count(s => s.StartsWith("reconcile ", StringComparison.Ordinal)) != 1 ||
+                    app.Any(s => s.StartsWith($"core publishes {disputed}", StringComparison.OrdinalIgnoreCase)) ||
+                    !Requirements(2).Any(s => s.StartsWith("app publishes B rebuilt", StringComparison.Ordinal)))
+                    throw new Exception($"incorrect mixed prerequisites for {disputed}");
+            }
+        });
+        Case("planner-U1-C (complete cannot erase gaps; duplicates are idempotent; notes are informational)", () =>
+        {
+            (string Plan, string Report) Run(params string[] observations) =>
+                PlannerOutput("F-graph-partial-evidence", f =>
+                {
+                    var rows = f("package-evidence.v0.json")["scanCoverage"]!.AsArray();
+                    var original = rows.Single(r => (string?)r!["repo"] == "gappy")!;
+                    rows.Remove(original);
+                    foreach (var value in observations)
+                    {
+                        var row = original.DeepClone().AsObject();
+                        if (value != "gaps") { row["status"] = "complete"; row.Remove("gaps"); }
+                        if (value == "note") row["notes"] = new JsonArray("synthetic scan note");
+                        if (value == "alias") row["repo"] = "gappy.git";
+                        rows.Add(row);
+                    }
+                });
+            var gaps = Run("gaps");
+            var complete = Run("complete");
+            if (gaps == complete || !gaps.Report.Contains("gappy coverage") || complete.Report.Contains("gappy coverage"))
+                throw new Exception("coverage control did not discriminate");
+            if (gaps != Run("gaps", "complete") || gaps != Run("complete", "gaps")
+                || gaps != Run("gaps", "alias") || gaps != Run("alias", "gaps")
+                || gaps != Run("gaps", "gaps") || complete != Run("complete", "complete"))
+                throw new Exception("coverage detail depends on order or duplicate count");
+            var noted = Run("note", "gaps");
+            if (noted != Run("gaps", "note") || !noted.Plan.Contains("synthetic scan note") || !noted.Report.Contains("gappy coverage")
+                || Run("note", "complete").Report.Contains("gappy coverage")) throw new Exception("notes lost or promoted to gaps");
+        });
+
         // ---- the CLI contract (§2): --out bytes, sanitized identical, typed usage errors, exit 3 on
         // load errors, unknowns never a failure, unrecognized inputs listed and never read ----
         Case("graph-cli (--out bytes = stdout, no BOM, --sanitized identical; bare --out exit 1; load error exit 3; an unrecognized input is listed under otherInputs where export-campaign refuses; a malformed claim row is refused by the graph and by nothing else)", () =>

@@ -8,6 +8,9 @@ public sealed class UaException(string message) : Exception(message);
 // internal target) — never on fixture identity.
 public sealed class Engine
 {
+    // SPEC-003 section 4.1, also checked by tools/templates.mjs.
+    enum Prerequisite { T1, T4, T5, T6a, T7a, T8a, T9, T11a }
+
     readonly ProducerEvidence _pe; readonly OwnershipFile _ow; readonly PackageEvidence _px;
     readonly DeltaChange _c; readonly List<LockfileRows> _lockRepos = new(); // SPEC-008: 0..n lockfile repos (one entry per repo)
     readonly bool _hasDelta; // estate-first flow: registry/drift/audit load delta-less fixtures; only BuildPlan demands one
@@ -46,6 +49,7 @@ public sealed class Engine
     readonly Dictionary<string, List<LockRow>> _lockRows = new();
     readonly Dictionary<string, ScanCoverage> _coverage = new();
     readonly Dictionary<(string Repo, string Pkg), string> _pubStatus = new();
+    readonly HashSet<(string Repo, string Pkg)> _publicationConflicts = new();
     readonly Dictionary<string, (string Producer, string Pkg)> _dEdge = new();
     // dependency-graph v0 §13B: the repo-structure channel, normalized under this engine's mirrors.
     // READ-ONLY evidence for the graph — no planner rule consults it (every planner path is unchanged).
@@ -196,7 +200,13 @@ public sealed class Engine
             if (!list.Contains(p.PackageId)) list.Add(p.PackageId);
             var repos = _producerRepos.GetValueOrDefault(Pk(p.PackageId)) ?? (_producerRepos[Pk(p.PackageId)] = new());
             if (!repos.Contains(repo)) repos.Add(repo);
-            if (p.PublicationStatus is not null) _pubStatus[(repo, Pk(p.PackageId))] = p.PublicationStatus;
+            if (p.PublicationStatus is { } status)
+            {
+                // Absence makes no claim. Once explicit claims disagree, no later vote resolves them.
+                if (_pubStatus.TryGetValue(foldKey, out var prior) && prior != status)
+                    _publicationConflicts.Add(foldKey);
+                _pubStatus[foldKey] = _publicationConflicts.Contains(foldKey) ? "unknown" : status;
+            }
         }
         foreach (var kv in _produced) kv.Value.Sort(new NaturalComparer());
         if (_pendingFreshness is not null) // SPEC-019: applied AFTER mirrors load (Codex P2 r2); under BOTH the raw
@@ -246,7 +256,21 @@ public sealed class Engine
         }
         foreach (var kv in _unqualified) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId, b.PackageId) is var c && c != 0 ? c : string.CompareOrdinal(a.Path, b.Path));
         foreach (var kv in _facts) kv.Value.Sort((a, b) => string.CompareOrdinal(a.PackageId + "\0" + a.Path, b.PackageId + "\0" + b.Path));
-        foreach (var r in px.ScanCoverage) { r.Repo = Norm(r.Repo); r.Gaps.Sort(StringComparer.Ordinal); _coverage[r.Repo] = r; }
+        foreach (var r in px.ScanCoverage) { r.Repo = Norm(r.Repo); r.Gaps.Sort(StringComparer.Ordinal); }
+        // Keep individual observations intact for the graph. Notes never determine completeness.
+        foreach (var group in px.ScanCoverage.GroupBy(r => r.Repo))
+        {
+            var first = group.First();
+            if (group.Count() == 1) { _coverage[group.Key] = first; continue; }
+            var notes = group.SelectMany(r => r.Notes ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            _coverage[group.Key] = new ScanCoverage
+            {
+                Repo = group.Key,
+                Status = group.All(r => r.Status == "complete") ? "complete" : "gaps",
+                Gaps = group.SelectMany(r => r.Gaps).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList(),
+                Notes = notes.Count == 0 ? null : notes
+            };
+        }
         // Insert in NORMALIZED-repo order: dict enumeration order is load-bearing (First() lookups in
         // BuildRepo), so it must be a function of identity, never repos[] file order (SPEC-008 §6.3).
         var duplicates = new List<string>();
@@ -280,6 +304,8 @@ public sealed class Engine
 
     string Target => _c.PackageName;
     string PubStatusOf(string repo, string pkg) => _pubStatus.GetValueOrDefault((repo, Pk(pkg)), "unknown");
+    bool PublicationGated(string repo, string pkg) =>
+        PubStatusOf(repo, pkg) == "unpublished" || _publicationConflicts.Contains((repo, Pk(pkg)));
     Dictionary<string, List<char>> letters0 = new(); // set at plan start (BuildPlan)
     string OwnershipOf(string repo) => !_team.TryGetValue(repo, out var t) ? "unknown" : t == _ow.SelfTeamId ? "self" : "external";
     string TeamOf(string repo) => _team.GetValueOrDefault(repo, "?");
@@ -473,10 +499,10 @@ public sealed class Engine
             return cp;
         }
 
-        var scheduled = affected.Where(r => OwnershipOf(r) != "unknown" && !IsArchived(r) && classification[r] != "unknown").ToList(); // archived repos: evidence rows stay, wave scheduling goes (they can never take the PR)
+        var scheduled = affected.Where(r => OwnershipOf(r) != "unknown" && !IsArchived(r) && classification[r] != "unknown").ToHashSet(StringComparer.Ordinal);
         bool producerGated = contradiction || producerUnknown;
 
-        // root gate: own unpublished dep, else inherited from deps (transitive propagation).
+        // Root gate: own unpublished or disputed dependency, else inherited from deps.
         // Tracks (pkg, owner-producer) so an inherited gate is verified against the repo owning the status.
         var rootGate = new Dictionary<string, (string? Pkg, string? Owner)>();
         (string?, string?) RootGate(string repo)
@@ -484,23 +510,24 @@ public sealed class Engine
             if (rootGate.TryGetValue(repo, out var g)) return (g.Pkg, g.Owner);
             rootGate[repo] = (null, null); // guard while resolving
             var own = deps.GetValueOrDefault(repo, _noDeps)
-                .Where(d => PubStatusOf(d.Repo, d.Pkg) == "unpublished")
+                .Where(d => PublicationGated(d.Repo, d.Pkg))
                 .OrderBy(d => d.Pkg, StringComparer.Ordinal).Select(d => (d.Pkg, d.Repo)).FirstOrDefault();
             if (own.Pkg is not null) { rootGate[repo] = own; return (own.Pkg, own.Repo); }
-            foreach (var d in deps.GetValueOrDefault(repo, _noDeps).Where(d => scheduled.Contains(d.Repo)).OrderBy(d => d.Repo, StringComparer.Ordinal))
+            // Scheduling controls wave placement, not publication evidence. An archived
+            // or unowned intermediary still carries its upstream gate (cycle-checked above).
+            foreach (var d in deps.GetValueOrDefault(repo, _noDeps).OrderBy(d => d.Repo, StringComparer.Ordinal))
             {
                 var up = RootGate(d.Repo);
-                if (up.Item1 is { } upPkg && up.Item2 is { } upOwn && PubStatusOf(upOwn, upPkg) == "unpublished")
+                if (up.Item1 is { } upPkg && up.Item2 is { } upOwn && PublicationGated(upOwn, upPkg))
                 { rootGate[repo] = (upPkg, upOwn); return (upPkg, upOwn); }
             }
             return (rootGate[repo].Pkg, rootGate[repo].Owner);
         }
-        string? NeedsUnpublished(string repo) => RootGate(repo).Item1;
 
         string StatusOf(string repo) =>
             contradiction ? "provisional" :
             externalProducer is not null || producerUnknown ? "conditional" :
-            NeedsUnpublished(repo) is not null ? "conditional" : "ready";
+            RootGate(repo).Item1 is not null ? "conditional" : "ready";
 
         var depth = new Dictionary<string, int>();
         var inProgress = new HashSet<string>();
@@ -508,8 +535,9 @@ public sealed class Engine
         {
             if (depth.TryGetValue(repo, out var d)) return d;
             if (!inProgress.Add(repo)) throw new UaException($"internal: dependency cycle reached depth computation for {repo} without detection");
-            var ds = deps.GetValueOrDefault(repo, _noDeps).Select(x => x.Repo).Where(scheduled.Contains).ToList();
-            var result = ds.Count == 0 ? 1 : 1 + ds.Max(DepthOf);
+            // Unscheduled nodes have zero weight, not zero ancestry.
+            var upstream = deps.GetValueOrDefault(repo, _noDeps).Select(edge => DepthOf(edge.Repo)).DefaultIfEmpty(0).Max();
+            var result = upstream + (scheduled.Contains(repo) ? 1 : 0);
             inProgress.Remove(repo);
             return depth[repo] = result;
         }
@@ -524,7 +552,7 @@ public sealed class Engine
         foreach (var g in groups)
         {
             var w = new PlanWave { Index = idx++, Status = StatusOf(g.First()) };
-            var prereqs = new List<(int Rank, string Text)>();
+            var prereqs = new List<(Prerequisite Rank, string Text)>();
             bool isClaimantWave = contradiction && g.All(r => producers.Contains(r));
 
             if (w.Status == "provisional") w.BlockedOn = cid;
@@ -533,23 +561,74 @@ public sealed class Engine
                 var gOrd = g.OrderBy(r => r, StringComparer.Ordinal).ToList(); // SPEC-003 §4.2: g enumerates an unordered set — the named repo must be ordinal-first, never fact-file order (F-case permutation catch)
                 if (externalProducer is not null) w.Condition = T6(TeamOf(externalProducer), Target, _c.NewVersion);
                 else if (producerUnknown) w.Condition = T8(Target, gOrd.First(), _c.NewVersion);
-                else if (g.Select(NeedsUnpublished).FirstOrDefault(x => x is not null) is { } pub)
-                    w.Condition = T7(pub, gOrd.First(r => NeedsUnpublished(r) == pub));
+                else
+                {
+                    var consumer = gOrd.First();
+                    if (RootGate(consumer) is (string pub, string owner))
+                        w.Condition = _publicationConflicts.Contains((owner, Pk(pub)))
+                            ? $"resolve conflicting publicationStatus claims for {owner}/{pub} before {consumer} can be ready"
+                            : T7(pub, consumer);
+                }
             }
 
-            if (externalTarget && w.Index == 1) prereqs.Add((1, T5(Target, _c.NewVersion)));
-            if (externalProducer is not null) prereqs.Add((2, T6a(Target, _c.NewVersion)));
-            if (producerUnknown) prereqs.Add((3, T8a(Target, _c.NewVersion)));
-            if (contradiction && !isClaimantWave) prereqs.Add((4, T9(cid, Target, _c.NewVersion)));
-            foreach (var depRepo in contradiction ? Enumerable.Empty<string>() : g.SelectMany(r => deps.GetValueOrDefault(r, _noDeps)).Select(d => d.Repo).Distinct().OrderBy(r => r, StringComparer.Ordinal))
+            if (externalTarget && w.Index == 1) prereqs.Add((Prerequisite.T5, T5(Target, _c.NewVersion)));
+            if (externalProducer is not null) prereqs.Add((Prerequisite.T6a, T6a(Target, _c.NewVersion)));
+            if (producerUnknown) prereqs.Add((Prerequisite.T8a, T8a(Target, _c.NewVersion)));
+            if (contradiction && !isClaimantWave) prereqs.Add((Prerequisite.T9, T9(cid, Target, _c.NewVersion)));
+            if (!contradiction)
             {
-                if (depRepo == externalProducer) continue;
-                var consumed = deps.Where(kv => g.Contains(kv.Key)).SelectMany(kv => kv.Value).Where(d => d.Repo == depRepo).Select(d => d.Pkg).Distinct().OrderBy(p2 => p2, StringComparer.Ordinal).ToList();
-                var unpub = consumed.FirstOrDefault(p2 => PubStatusOf(depRepo, p2) == "unpublished");
-                if (depRepo == producers.FirstOrDefault())
-                    prereqs.Add((0, PubStatusOf(depRepo, Target) == "unpublished" ? T7a(depRepo, Target) : unpub is { } u ? T7a(depRepo, u) : T1(depRepo, Target, _c.NewVersion)));
-                else
-                    prereqs.Add((0, unpub is { } u2 ? T7a(depRepo, u2) : T4(depRepo, consumed[0], Target, _c.NewVersion)));
+                var direct = g.SelectMany(r => deps.GetValueOrDefault(r, _noDeps)).ToList();
+                var publication = new Dictionary<(string Repo, string Key), string>();
+                void AddGate(string repo, string pkg)
+                {
+                    if (!PublicationGated(repo, pkg)) return;
+                    var key = (repo, Pk(pkg));
+                    if (!publication.TryGetValue(key, out var prior) || string.CompareOrdinal(pkg, prior) < 0)
+                        publication[key] = pkg;
+                }
+
+                // Only direct edges choose ordinary release/rebuild prerequisites. Never
+                // allow a carried gate to displace one of them, even for the same producer.
+                foreach (var group in direct.GroupBy(d => d.Repo))
+                {
+                    var repo = group.Key;
+                    if (repo == externalProducer) continue;
+                    var consumed = group.Select(d => d.Pkg).Order(StringComparer.Ordinal).DistinctBy(Pk).ToList();
+                    foreach (var pkg in consumed) AddGate(repo, pkg);
+                    if (repo == producers.FirstOrDefault()) AddGate(repo, Target);
+                    if (consumed.Any(pkg => PubStatusOf(repo, pkg) == "unpublished")) continue;
+                    var ordinary = consumed.FirstOrDefault(pkg => !PublicationGated(repo, pkg));
+                    if (ordinary is null) continue;
+                    if (repo != producers.FirstOrDefault())
+                        prereqs.Add((Prerequisite.T4, T4(repo, ordinary, Target, _c.NewVersion)));
+                    else if (!PublicationGated(repo, Target))
+                        prereqs.Add((Prerequisite.T1, T1(repo, Target, _c.NewVersion)));
+                }
+
+                // Traverse only the missing waves. A sibling can carry target-release
+                // advice even on a ready wave; it does not create a direct target edge.
+                var visited = new HashSet<string>();
+                void CarryGates(string repo)
+                {
+                    if (scheduled.Contains(repo) || !visited.Add(repo)) return;
+                    foreach (var edge in deps.GetValueOrDefault(repo, _noDeps))
+                    {
+                        if (edge.Repo != externalProducer)
+                        {
+                            AddGate(edge.Repo, edge.Pkg);
+                            if (edge.Repo == producers.FirstOrDefault()) AddGate(edge.Repo, Target);
+                        }
+                        CarryGates(edge.Repo);
+                    }
+                }
+                foreach (var edge in direct) CarryGates(edge.Repo);
+                foreach (var (key, pkg) in publication)
+                {
+                    if (_publicationConflicts.Contains(key))
+                        prereqs.Add((Prerequisite.T11a, $"reconcile conflicting publicationStatus claims for {key.Repo}/{pkg} in producer-evidence.v0 and verify publication"));
+                    else
+                        prereqs.Add((Prerequisite.T7a, T7a(key.Repo, pkg)));
+                }
             }
             w.Prerequisites = prereqs.OrderBy(x => x.Rank).ThenBy(x => x.Text, StringComparer.Ordinal).Select(x => x.Text).ToList();
 

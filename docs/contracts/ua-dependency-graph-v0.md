@@ -828,7 +828,13 @@ The edge-attribution half of finding 2 is reproduced on a disposable copy of
   apart from the generator.
 - **No new compiler warnings** — 36 unique before this round, 36 after.
 
-### 20.3 The planner follow-up — tracked, not fixed
+### 20.3 The planner follow-up — historical reproductions
+
+Planner correction since this review: conflicting explicit publication claims now
+read unknown and gate consumers along observed edges, including through unscheduled
+intermediaries (SPEC-003 T11/T11a). For repeated scan records
+of one normalized repo, any gap survives; gap details and informational notes
+are unioned separately. Plan prose still summarizes one gap; the graph reads the original observations.
 
 Two order-sensitivities in the planner came out of this round. Neither is changed here; both belong
 to a planner review.

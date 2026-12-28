@@ -1,8 +1,10 @@
 // Shared: SPEC-003 §4.1 template set. Single source for the formatter
 // (prerequisite ordering) and the validator (exhaustive-mapping check).
-export const TEMPLATE_ORDER = ["T1", "T4", "T5", "T6a", "T7a", "T8a", "T9", "T6", "T7", "T8"];
+export const TEMPLATE_ORDER = ["T1", "T4", "T5", "T6a", "T7a", "T8a", "T9", "T11a", "T6", "T7", "T8", "T11"];
 
 export const TEMPLATES = [
+  ["T11", "resolve conflicting publicationStatus claims for {producer}/{pkg} before {repo} can be ready"],
+  ["T11a", "reconcile conflicting publicationStatus claims for {producer}/{pkg} in producer-evidence.v0 and verify publication"],
   ["T1", "{producer} publishes {pkg} >= {version} (stated, not verified live)"],
   ["T4", "{producer} publishes {pkg} rebuilt against {dep} {depVersion} (stated, not verified live)"],
   ["T5", "{pkg} {version} available from the public feed ({pkg} declared external via producer-evidence.v0; stated, not verified live)"],
