@@ -670,9 +670,9 @@ public static class ScanEstate
                     {
                         // provably-fresh deps.json: compile the satellite at the scanned commit (§3.2)
                         var cleanStart = indexDepsJson && DepsFingerprint(satellite) is null;
-                        var psiB = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+                        var psiB = new System.Diagnostics.ProcessStartInfo("dotnet") { WorkingDirectory = Path.GetFullPath(satellite), UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                         psiB.ArgumentList.Add("build");
-                        psiB.ArgumentList.Add(satellite);
+                        psiB.ArgumentList.Add(psiB.WorkingDirectory);
                         psiB.ArgumentList.Add("--nologo");
                         using var pB = System.Diagnostics.Process.Start(psiB)!;
                         var errB = pB.StandardError.ReadToEndAsync();
@@ -696,9 +696,9 @@ public static class ScanEstate
                 else if (build)
                 {
                     // in-place build: only repos that passed freshness/rescue reach here
-                    var psiB = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+                    var psiB = new System.Diagnostics.ProcessStartInfo("dotnet") { WorkingDirectory = Path.GetFullPath(repoPath), UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
                     psiB.ArgumentList.Add("build");
-                    psiB.ArgumentList.Add(repoPath);
+                    psiB.ArgumentList.Add(psiB.WorkingDirectory);
                     psiB.ArgumentList.Add("--nologo");
                     using var pB = System.Diagnostics.Process.Start(psiB)!;
                     var errB = pB.StandardError.ReadToEndAsync();
